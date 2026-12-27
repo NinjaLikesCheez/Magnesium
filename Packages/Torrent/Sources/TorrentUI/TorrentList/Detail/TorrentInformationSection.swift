@@ -14,8 +14,8 @@ struct TorrentInformationSection: View {
 	init(torrent: StandardTorrent) {
 		items = [
 			.init(label: "Size", value: torrent.size.formatted(Formatters.bytes)),
-			.init(label: "Download Speed", value: torrent.downloadRate.formatted(Formatters.bytes) + "/s"),
-			.init(label: "Upload Speed", value: torrent.uploadRate.formatted(Formatters.bytes) + "/s"),
+			.init(label: "Download Speed", value: Formatters.speed(torrent.downloadRate)),
+			.init(label: "Upload Speed", value: Formatters.speed(torrent.uploadRate)),
 			.init(label: "Downloaded", value: torrent.downloaded.formatted(Formatters.bytes)),
 			.init(label: "Uploaded", value: torrent.uploaded.formatted(Formatters.bytes)),
 			.init(label: "ETA", value: torrent.formattedETA),

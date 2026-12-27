@@ -25,7 +25,7 @@ extension TorrentDetailView {
 
 				ProgressView(value: torrent.progress)
 					.tint(torrent.state.progressColor)
-					.accessibilityLabel("Progress for \(torrent.name)")
+					.accessibilityLabel(String(format: String(localized: "list.progress", bundle: .module), torrent.name))
 
 				Text(torrent.state.localizedString)
 					.font(.subheadline)
@@ -63,9 +63,13 @@ extension TorrentDetailView {
 					}
 				}
 			} label: {
-				Label(torrent.isActive ? "Pause" : "Resume", systemImage: torrent.isActive ? "pause.fill" : "play.fill")
-					.labelStyle(.iconOnly)
-					.frame(maxWidth: .infinity)
+				Label(
+					torrent.isActive
+						? String(localized: "action.pause", bundle: .module) : String(localized: "action.resume", bundle: .module),
+					systemImage: torrent.isActive ? "pause.fill" : "play.fill"
+				)
+				.labelStyle(.iconOnly)
+				.frame(maxWidth: .infinity)
 			}
 			.backport.glassButtonStyle()
 		}
@@ -74,21 +78,24 @@ extension TorrentDetailView {
 			Button {
 				showingRemoveConfirmation = true
 			} label: {
-				Label("Remove Torrent", systemImage: "trash.fill").labelStyle(.iconOnly)
-					.foregroundStyle(.red)
-					.frame(maxWidth: .infinity)
+				Label(String(localized: "action.remove-torrent", bundle: .module), systemImage: "trash.fill").labelStyle(
+					.iconOnly
+				)
+				.foregroundStyle(.red)
+				.frame(maxWidth: .infinity)
 			}
 			.backport.glassButtonStyle()
 			.confirmationDialog(
-				"Remove Torrent",
+				String(localized: "action.remove-torrent", bundle: .module),
 				isPresented: $showingRemoveConfirmation,
 				titleVisibility: .visible
 			) {
-				Button("Remove Torrent, Keep Files", role: .destructive) { remove(data: false) }
-				Button("Remove Torrent and Delete Files", role: .destructive) { remove(data: true) }
+				Button(String(localized: "detail.keep-files", bundle: .module), role: .destructive) { remove(data: false) }
+				Button(String(localized: "detail.delete-files", bundle: .module), role: .destructive) { remove(data: true) }
 				Button("Cancel", role: .cancel) {}
 			} message: {
-				Text("Remove \(torrent.name) from \(torrentManager.serverName)?")
+				Text(
+					String(format: String(localized: "detail.remove", bundle: .module), torrent.name, torrentManager.serverName))
 			}
 		}
 
@@ -111,7 +118,7 @@ extension TorrentDetailView {
 			} label: {
 				HStack {
 					Image(systemName: "document.on.document")
-					Text("Copy Download Folder")
+					Text(String(localized: "action.copy-folder", bundle: .module))
 				}
 				.frame(maxWidth: .infinity)
 			}

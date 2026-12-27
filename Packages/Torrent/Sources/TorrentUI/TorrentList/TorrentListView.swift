@@ -66,23 +66,23 @@ public struct TorrentListView: View {
 				} description: {
 					Text(error.subtitle)
 				} actions: {
-					Button("Retry") { Task { await refresh() } }
+					Button(String(localized: "action.retry", bundle: .module)) { Task { await refresh() } }
 				}
 			} else {
-				ProgressView("Loading torrents")
+				ProgressView(String(localized: "list.loading", bundle: .module))
 			}
 		} else if !manager.searchQuery.isEmpty || preferences.filterOptions != .init() {
 			ContentUnavailableView {
-				Label("No Matches", systemImage: "line.3.horizontal.decrease.circle")
+				Label(String(localized: "list.no-matches", bundle: .module), systemImage: "line.3.horizontal.decrease.circle")
 			} actions: {
-				Button("Clear Search and Filters") {
+				Button(String(localized: "action.clear-filters", bundle: .module)) {
 					manager.searchQuery = ""
 					preferences.filterOptions = .init()
 				}
 			}
 		} else {
 			ContentUnavailableView {
-				Label("No Torrents", systemImage: "tray")
+				Label(String(localized: "list.empty", bundle: .module), systemImage: "tray")
 			} actions: {
 				AddTorrentButton().labelStyle(.titleAndIcon)
 			}

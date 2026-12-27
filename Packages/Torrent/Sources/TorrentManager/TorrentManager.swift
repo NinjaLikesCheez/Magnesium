@@ -201,16 +201,10 @@ extension TorrentManager {
 	}
 
 	public var totalUploadSpeed: String {
-		torrents
-			.values
-			.reduce(into: 0) { $0 += $1.uploadRate }
-			.formatted(Formatters.bytes)
+		Formatters.speed(torrents.values.reduce(into: 0) { $0 += $1.uploadRate })
 	}
 
 	public var totalDownloadSpeed: String {
-		torrents
-			.values
-			.reduce(into: 0) { $0 += $1.downloadRate }
-			.formatted(Formatters.bytes)
+		Formatters.speed(torrents.values.reduce(into: 0) { $0 += $1.downloadRate })
 	}
 }

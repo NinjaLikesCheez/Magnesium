@@ -11,7 +11,7 @@ struct TorrentListRow: View {
 			}
 			ProgressView(value: torrent.progress)
 				.tint(torrent.progressColor)
-				.accessibilityLabel("Progress for \(torrent.name)")
+				.accessibilityLabel(String(format: String(localized: "list.progress", bundle: .module), torrent.name))
 			line(torrent.status, torrent.speed)
 			line(torrent.progressText, torrent.ratioOrETA)
 		}

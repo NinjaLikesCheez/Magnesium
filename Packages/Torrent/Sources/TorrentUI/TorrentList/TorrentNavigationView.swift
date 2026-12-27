@@ -104,7 +104,10 @@ struct TorrentNavigationView: View {
 			ToolbarItem(placement: .primaryAction) {
 				// EditButton()
 				// ^ This doesn't work... because Apple are a small scale start up that can't possibly be expected to make working software
-				Button(editMode.isEditing ? "Done" : "Select") {
+				Button(
+					editMode.isEditing
+						? String(localized: "action.done", bundle: .module) : String(localized: "action.select", bundle: .module)
+				) {
 					withAnimation {
 						editMode = editMode.isEditing ? .inactive : .active
 					}
@@ -114,7 +117,10 @@ struct TorrentNavigationView: View {
 			ToolbarItem(placement: .topBarTrailing) {
 				// EditButton()
 				// ^ This doesn't work... because Apple are a small scale start up that can't possibly be expected to make working software
-				Button(editMode.isEditing ? "Done" : "Select") {
+				Button(
+					editMode.isEditing
+						? String(localized: "action.done", bundle: .module) : String(localized: "action.select", bundle: .module)
+				) {
 					withAnimation {
 						editMode = editMode.isEditing ? .inactive : .active
 					}

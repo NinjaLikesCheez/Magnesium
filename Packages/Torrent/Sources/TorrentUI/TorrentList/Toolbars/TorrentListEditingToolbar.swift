@@ -16,32 +16,35 @@ struct TorrentListEditingActions: View {
 	var body: some View {
 		let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
 		layout {
-			Text("\(targets.count) selected").font(.subheadline).monospacedDigit()
+			Text(String(format: String(localized: "list.selected", bundle: .module), targets.count)).font(.subheadline)
+				.monospacedDigit()
 			Spacer(minLength: 0)
 			HStack {
 				Button {
 					perform(.resume, targets)
 				} label: {
-					Label("Resume", systemImage: "play")
+					Label(String(localized: "action.resume", bundle: .module), systemImage: "play")
 				}
 				Button {
 					perform(.pause, targets)
 				} label: {
-					Label("Pause", systemImage: "pause")
+					Label(String(localized: "action.pause", bundle: .module), systemImage: "pause")
 				}
 				Button(role: .destructive) {
 					removal = targets
 				} label: {
-					Label("Remove", systemImage: "trash")
+					Label(String(localized: "action.remove", bundle: .module), systemImage: "trash")
 				}
 				.confirmationDialog(
-					"Remove \(removal?.count ?? 0) from \(manager.serverName)?",
+					String(format: String(localized: "list.remove", bundle: .module), removal?.count ?? 0, manager.serverName),
 					isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
 					titleVisibility: .visible,
 					presenting: removal
 				) { rows in
-					Button("Remove Torrents, Keep Files", role: .destructive) { perform(.delete, rows) }
-					Button("Remove Torrents and Delete Files", role: .destructive) { perform(.deleteWithData, rows) }
+					Button(String(localized: "list.keep-files", bundle: .module), role: .destructive) { perform(.delete, rows) }
+					Button(String(localized: "list.delete-files", bundle: .module), role: .destructive) {
+						perform(.deleteWithData, rows)
+					}
 				} message: { rows in
 					Text(rows.prefix(3).map(\.name).joined(separator: "\n") + (rows.count > 3 ? "\n…" : ""))
 				}
