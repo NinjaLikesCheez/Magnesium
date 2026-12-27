@@ -329,8 +329,8 @@ struct ErrorHandlingTests {
 			try session.setServer(invalidServer)
 		}
 
-		// Setting an invalid server should result in a nil server selected
-		#expect(session.server?.name == nil)
+		// A failed activation preserves the connected server.
+		#expect(session.server == validServer)
 
 		// Should be able to set another valid server
 		let anotherValidServer = TestDataFactory.createServer(

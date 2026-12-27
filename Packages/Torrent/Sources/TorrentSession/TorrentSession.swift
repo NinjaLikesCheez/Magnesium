@@ -26,19 +26,6 @@ public final class TorrentSession: TorrentSessionProtocol {
 
 	package init(deferredRestoration preferences: TorrentPreferences) {
 		self.preferences = preferences
-
-		let selectedServerID = Observations {
-			preferences.selectedServerID
-		}
-
-		Task { [weak self] in
-			for await id in selectedServerID {
-				guard let self else { return }
-				// Observations also emits the initial value. Only follow subsequent selection changes.
-				guard !needsRestoration, id != server?.id else { continue }
-				try? restoreSelection()
-			}
-		}
 	}
 
 	/// Protected data can become available just before the Keychain is ready. Allow a short
@@ -67,36 +54,39 @@ public final class TorrentSession: TorrentSessionProtocol {
 	private func restoreSelection() throws(TorrentPreferences.Error) {
 		// A failed read must leave the saved selection intact for the next unlock or foreground event.
 		let selected = try preferences.getSelectedServer()
-		try? _setServer(selected)
+		guard let selected else {
+			reset()
+			return
+		}
+		do {
+			try setServer(selected)
+		} catch {
+			// Keep the metadata and selection available for repair.
+			needsRestoration = false
+			restorationError = error
+		}
 	}
 
 	public func setServer(_ server: TorrentServer) throws(Error) {
-		try _setServer(server)
+		let next = try Self.client(server: server)
+		client = next
+		self.server = server
+		needsRestoration = false
+		restorationError = nil
+		if preferences.selectedServerID != server.id {
+			preferences.filterOptions.labels = []
+		}
+		preferences.selectedServerID = server.id
 	}
 
+	public private(set) var restorationError: Error?
+
 	public func reset() {
+		restorationError = nil
 		needsRestoration = false
 		server = nil
 		client = NullTorrentClient()
 		preferences.selectedServerID = nil
-	}
-
-	private func _setServer(_ server: TorrentServer?) throws(Error) {
-		if let server = server {
-			do {
-				client = try TorrentSession.client(server: server)
-				self.server = server
-				needsRestoration = false
-				if preferences.selectedServerID != server.id {
-					preferences.selectedServerID = server.id
-				}
-			} catch {
-				reset()
-				throw error
-			}
-		} else {
-			reset()
-		}
 	}
 }
 
@@ -125,7 +115,7 @@ extension TorrentSession {
 				ErrorReporting.capture(error, feature: .decoding, operation: .serverSettings)
 				throw Error.decodingFailed(error.localizedDescription)
 			} catch {
-				fatalError("Unhandled Error: \(error)")
+				throw .decodingFailed(error.localizedDescription)
 			}
 		case .qbittorrent:
 			let error = Error.notImplemented

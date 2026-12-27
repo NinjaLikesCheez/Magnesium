@@ -8,75 +8,67 @@ public struct TorrentSettingsListView: View {
 	@Environment(TorrentPreferences.self) private var preferences: TorrentPreferences
 
 	@State private var model: Model = .init()
-	@State private var servers: [TorrentServer] = []
-	@State private var selectedRefreshInterval: TimeInterval = 0
-
-	private var automaticallyLookForMagnetLinks: Binding<Bool> {
-		Binding {
-			preferences.automaticallyLookForMagnetLinks
-		} set: { newValue in
-			preferences.automaticallyLookForMagnetLinks = newValue
-		}
-	}
-
 	public var body: some View {
 		List {
-			serverSection
-
-			generalSection
-
-			resetSection
-		}
-		.navigationDestination(item: $model.destination) { destination in
-			switch destination {
-			case .addAServer:
-				AddServerView()
-					.environment(preferences)
-			case let .editServer(server):
-				switch server.type {
-				case .deluge:
-					EditDelugeServerView(server)
-						.environment(model)
-						.environment(preferences)
-						.environment(session)
-				case .qbittorrent:
-					fatalError("Not yet implemented")
+			Section("Servers") {
+				ForEach(preferences.servers) { server in
+					HStack {
+						Button {
+							activate(server)
+						} label: {
+							Label(server.name, systemImage: session.server?.id == server.id ? "checkmark.circle.fill" : "server.rack")
+						}
+						.accessibilityValue(session.server?.id == server.id ? "Connected" : "Connect")
+						.disabled(session.server?.id == server.id || server.type != .deluge)
+						Spacer()
+						Button {
+							do throws(TorrentPreferences.Error) {
+								model.destination = .edit(try preferences.loadCredentials(for: server))
+							} catch { model.error = .preferences(error) }
+						} label: {
+							Label("Edit \(server.name)", systemImage: "info.circle").labelStyle(.iconOnly)
+						}
+					}
+					.buttonStyle(.borderless)
 				}
+				Button("Add Deluge Server") { model.destination = .add }
 			}
+			generalSection
 		}
 		.navigationTitle("Torrent Settings")
-		.onAppear {
-			do throws(TorrentPreferences.Error) {
-				servers = try preferences.getServers()
-				selectedRefreshInterval = preferences.autoRefreshInterval
-			} catch {
-				ErrorReporting.capture(error, feature: .preferences, operation: .loadServers)
-				model.error = .preferences(error)
+		.navigationDestination(item: $model.destination) { destination in
+			Group {
+				switch destination {
+				case .add: EditDelugeServerView()
+				case let .edit(server): EditDelugeServerView(server)
+				}
+			}
+			.environment(preferences)
+			.environment(session)
+		}
+		.panel(item: $model.error) { error in
+			switch error {
+			case let .preferences(value): ErrorPanelCard(error: value) { model.error = nil }
+			case let .session(value): ErrorPanelCard(error: value) { model.error = nil }
 			}
 		}
 	}
 
-	var serverSection: some View {
-		Section("Servers") {
-			ForEach(servers) { server in
-				NavigationButton(server.name) {
-					model.destination = .editServer(server)
-				}
-			}
-
-			Button {
-				model.destination = .addAServer
-			} label: {
-				Text("Add Server")
-			}
-		}
+	private func activate(_ server: TorrentServer) {
+		do {
+			let configuration = try preferences.loadCredentials(for: server)
+			do throws(TorrentSession.Error) {
+				try session.setServer(configuration)
+			} catch { model.error = .session(error) }
+		} catch { model.error = .preferences(error) }
 	}
 
 	var generalSection: some View {
-		Section("General") {
+		@Bindable var preferences = preferences
+		return Section("General") {
 			Picker(
 				"Refresh Interval",
-				selection: $selectedRefreshInterval
+				selection: $preferences.autoRefreshInterval
 			) {
 				Text("Never").tag(0.0)
 				Text("2 seconds").tag(2.0)
@@ -86,13 +78,8 @@ public struct TorrentSettingsListView: View {
 				Text("1 minute").tag(60.0)
 				Text("5 minutes").tag(300.0)
 			}
-			.onChange(of: selectedRefreshInterval) { _, newValue in
-				preferences.autoRefreshInterval = newValue
-			}
 
-			// TODO: model settings in such a way that we can switch on them here and make adding a new setting UI typesafe
-
-			Toggle("Automatically detect magnet links", isOn: automaticallyLookForMagnetLinks)
+			Toggle("Automatically detect magnet links", isOn: $preferences.automaticallyLookForMagnetLinks)
 
 			#if !os(macOS)
 				Button {
@@ -110,46 +97,22 @@ public struct TorrentSettingsListView: View {
 		}
 	}
 
-	var resetSection: some View {
-		Section("Reset") {
-			Button(role: .destructive) {
-				model.destination = nil
-				preferences.reset()
-				session.reset()
-			} label: {
-				Text("Reset - This is for easy debugging")
-			}
-		}
-	}
-}
-
-extension TorrentSettingsListView {
 	@Observable
 	final class Model {
 		var destination: Destination?
 		var error: Error?
 
-		init() {}
-
-		/// Stack-navigation targets for the Settings feature. Genuinely multi-level: the list can
-		/// push `addAServer`, and `addAServer` itself pushes `addNewServer`.
 		@CasePathable
 		enum Destination: Hashable {
-			/// Navigate to edit an existing server's configuration
-			case editServer(TorrentServer)
-
-			/// Navigate to the server selection screen where users can choose which type of server to add
-			case addAServer
+			case add
+			case edit(TorrentServer)
 		}
 
-		/// Modal error presentations for the Settings feature.
 		@CasePathable
 		enum Error: Hashable, Identifiable {
 			case preferences(TorrentPreferences.Error)
-			//			case serverSettings(ServerSettingsError)
-			//			case session(TorrentSession.Error)
-
-			public var id: Self { self }
+			case session(TorrentSession.Error)
+			var id: Self { self }
 		}
 	}
 }

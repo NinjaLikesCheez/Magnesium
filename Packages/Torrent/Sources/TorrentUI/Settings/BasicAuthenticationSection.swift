@@ -8,15 +8,14 @@ import SwiftUI
 
 struct BasicAuthenticationSection: View {
 	@Binding var basicAuthentication: ServerBasicAuthentication
-	@State private var showBasicAuthentication: Bool = false
 
 	var body: some View {
 		Section {
-			Toggle(isOn: $showBasicAuthentication) {
+			Toggle(isOn: $basicAuthentication.enabled) {
 				Text("Enable Basic Authentication")
 			}
 
-			if showBasicAuthentication {
+			if basicAuthentication.enabled {
 				TextField("Username", text: $basicAuthentication.username)
 					.textContentType(.username)
 					.autocorrectionDisabled()

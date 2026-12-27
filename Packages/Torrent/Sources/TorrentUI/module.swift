@@ -52,8 +52,8 @@ public class TorrentModule: MagnesiumFeatureModule, Equatable, Hashable {
 		}
 	}
 
-	public func reset() {
-		preferences.reset()
+	public func reset() throws {
+		try preferences.reset()
 		session.reset()
 	}
 

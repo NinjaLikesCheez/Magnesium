@@ -85,7 +85,9 @@ class TorrentPreferencesTests {
 		preferences.filterOptions = filterOptions
 
 		// Act
-		preferences.reset()
+		testDefaults.set(true, forKey: "otherFeature")
+		try preferences.reset()
+		#expect(testDefaults.bool(forKey: "otherFeature"))
 
 		// Assert - Create new preferences instance to verify persistence was cleared
 		let newPreferences = TorrentPreferences(userDefaults: testDefaults, keychain: InMemoryKeychain())
@@ -285,5 +287,25 @@ class TorrentPreferencesTests {
 		#expect(preferences.filterOptions.labels.contains("tv-shows & series"))
 		#expect(preferences.filterOptions.labels.contains("music/audio"))
 		#expect(preferences.filterOptions.labels.contains("software.apps"))
+	}
+
+	@Test func renameKeepsLegacyAccountAndResetRemovesSecrets() throws {
+		let keychain = InMemoryKeychain()
+		let prefs = TorrentPreferences(userDefaults: testDefaults, keychain: keychain)
+		var server = try JSONDecoder().decode(
+			TorrentServer.self,
+			from: Data(#"{"name":"Home","type":"Deluge","data":""}"#.utf8))
+		server.keychainData = Data([123])
+		try prefs.addOrUpdate(server: server)
+		prefs.selectedServerID = server.id
+		server.name = "Renamed"
+		try prefs.addOrUpdate(server: server)
+		#expect(prefs.servers.count == 1)
+		#expect(try prefs.getSelectedServer() == server)
+		#expect(prefs.servers.first?.keychainData == nil)
+		#expect(keychain.data(for: .server(server)) != nil)
+		try prefs.reset()
+		#expect(keychain.data(for: .server(server)) == nil)
+		#expect(prefs.servers.isEmpty)
 	}
 }

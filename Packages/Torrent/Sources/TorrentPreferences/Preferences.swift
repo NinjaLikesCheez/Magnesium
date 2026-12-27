@@ -16,5 +16,5 @@ public protocol Preferences: AnyObject {
 	func getSelectedServer() throws -> TorrentServer?
 	func remove(server: TorrentServer) throws
 	func removeServers() throws
-	func reset()
+	func reset() throws
 }

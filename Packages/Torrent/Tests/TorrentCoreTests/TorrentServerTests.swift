@@ -30,7 +30,7 @@ struct TorrentServerTests {
 		#expect(server.type == type)
 		#expect(server.data == data)
 		#expect(server.keychainData == keychainData)
-		#expect(server.id == name)  // id should be the same as name
+		#expect(UUID(uuidString: server.id) != nil)
 	}
 
 	@Test("Server initialization with nil keychainData")
@@ -53,7 +53,7 @@ struct TorrentServerTests {
 		#expect(server.type == type)
 		#expect(server.data == data)
 		#expect(server.keychainData == nil)
-		#expect(server.id == name)
+		#expect(UUID(uuidString: server.id) != nil)
 	}
 
 	@Test("Server initialization with different ServerTypes")
@@ -166,6 +166,7 @@ struct TorrentServerTests {
 
 		// Assert
 		#expect(server.name == "Minimal Server")
+		#expect(server.id == "Minimal Server")
 		#expect(server.type == .deluge)
 		#expect(server.keychainData == nil)
 	}
@@ -196,18 +197,19 @@ struct TorrentServerTests {
 		let serverName = "Identifiable Test Server"
 		let server = TestDataFactory.createServer(name: serverName)
 
-		#expect(server.id == serverName)
-		#expect(server.id == server.name)
+		var renamed = server
+		renamed.name = "Renamed"
+		#expect(renamed.id == server.id)
 	}
 
-	@Test("Server id uniqueness based on name")
+	@Test("Server ids are independent of name")
 	func serverIdUniquenessBasedOnName() {
 		let server1 = TestDataFactory.createServer(name: "Server 1")
 		let server2 = TestDataFactory.createServer(name: "Server 2")
 		let server3 = TestDataFactory.createServer(name: "Server 1")  // Same name as server1
 
 		#expect(server1.id != server2.id)
-		#expect(server1.id == server3.id)  // Same name = same id
+		#expect(server1.id != server3.id)
 	}
 
 	// MARK: - Equality and Hashing Tests
@@ -225,6 +227,7 @@ struct TorrentServerTests {
 		)
 
 		let server2 = TorrentServer(
+			id: server1.id,
 			name: "Test Server",
 			type: .deluge,
 			data: data,
@@ -291,6 +294,7 @@ struct TorrentServerTests {
 		)
 
 		let server2 = TorrentServer(
+			id: server1.id,
 			name: "Test Server",
 			type: .deluge,
 			data: data,
@@ -308,11 +312,7 @@ struct TorrentServerTests {
 			data: Data("hash test data".utf8)
 		)
 
-		let server2 = TestDataFactory.createServer(
-			name: "Hash Test Server",
-			type: .deluge,
-			data: Data("hash test data".utf8)
-		)
+		let server2 = server1
 
 		// Equal servers should have equal hash values
 		#expect(server1 == server2)
@@ -349,7 +349,7 @@ struct TorrentServerTests {
 		)
 
 		#expect(server.name == "")
-		#expect(server.id == "")  // id should be empty string
+		#expect(UUID(uuidString: server.id) != nil)
 	}
 
 	@Test("Server with empty data")
@@ -386,7 +386,7 @@ struct TorrentServerTests {
 		)
 
 		#expect(server.name == unicodeName)
-		#expect(server.id == unicodeName)
+		#expect(UUID(uuidString: server.id) != nil)
 		#expect(server.data == unicodeData)
 	}
 
@@ -396,6 +396,6 @@ struct TorrentServerTests {
 		let server = TestDataFactory.createServer(name: specialName)
 
 		#expect(server.name == specialName)
-		#expect(server.id == specialName)
+		#expect(UUID(uuidString: server.id) != nil)
 	}
 }

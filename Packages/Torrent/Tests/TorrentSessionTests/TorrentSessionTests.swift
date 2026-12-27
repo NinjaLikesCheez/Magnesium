@@ -538,6 +538,17 @@ final class SessionRestorationTests {
 		#expect(keychain.reads == [.server(servers[1])])
 	}
 
+	@Test func failedWritePreservesOriginalCredentials() throws {
+		var replacement = servers[1]
+		replacement.name = "Renamed"
+		replacement.keychainData = Data([1])
+		keychain.failWrites = true
+		#expect(throws: TorrentPreferences.Error.keychain(.unknown)) {
+			try preferences.addOrUpdate(server: replacement)
+		}
+		#expect(try preferences.getSelectedServer() == servers[1])
+	}
+
 	@Test("An explicit reset cancels pending restoration")
 	func resetWhileLocked() async throws {
 		let session = TorrentSession(deferredRestoration: preferences)
@@ -572,7 +583,10 @@ private final class LockableKeychain: Keychain {
 		return storage.data(for: query)
 	}
 
-	func set(_ data: Data, for query: KeychainQuery) {
+	var failWrites = false
+
+	func set(_ data: Data, for query: KeychainQuery) throws(KeychainError) {
+		if failWrites { throw .unknown }
 		storage.set(data, for: query)
 	}
 

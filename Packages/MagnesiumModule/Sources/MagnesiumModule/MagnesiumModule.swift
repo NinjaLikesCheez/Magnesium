@@ -17,7 +17,7 @@ public protocol MagnesiumFeatureModule<EntryPoint, SettingsFlow, OnboardingFlow>
 	var settings: SettingsFlow { get }
 	var onboarding: OnboardingFlow { get }
 
-	func reset()
+	func reset() throws
 }
 
 extension MagnesiumFeatureModule {

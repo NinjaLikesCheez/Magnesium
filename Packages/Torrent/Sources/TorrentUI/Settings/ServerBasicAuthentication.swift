@@ -1,18 +1,22 @@
+import CommonUI
 import Deluge
 import Observation
+import SwiftNavigation
+import SwiftUI
 
-@Observable
-class ServerBasicAuthentication {
+struct ServerBasicAuthentication {
+	var enabled = false
 	var username: String = ""
 	var password: String = ""
 
 	init(username: String? = nil, password: String? = nil) {
+		enabled = username != nil && password != nil
 		self.username = username ?? ""
 		self.password = password ?? ""
 	}
 
 	func toAPIClient() -> BasicAuthentication? {
-		guard !username.isEmpty && !password.isEmpty else {
+		guard enabled, !username.isEmpty && !password.isEmpty else {
 			return nil
 		}
 
