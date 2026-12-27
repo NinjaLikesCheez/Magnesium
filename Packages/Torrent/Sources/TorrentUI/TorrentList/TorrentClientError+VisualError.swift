@@ -2,7 +2,20 @@ import CommonUI
 import Observation
 import SwiftUINavigation
 
-extension TorrentClientError: VisualError {
+public struct ClientFailure: VisualError, Identifiable {
+	public var id: Self { self }
+	public let title: String
+	public let subtitle: String
+	public let systemName: String
+
+	init(_ error: TorrentClientError) {
+		title = error.title
+		subtitle = error.subtitle
+		systemName = error.systemName
+	}
+}
+
+extension TorrentClientError {
 	public var title: String {
 		switch self {
 		case .nullImplementation:
@@ -41,46 +54,4 @@ extension TorrentClientError: VisualError {
 			return qbitError.subtitle
 		}
 	}
-
-	public func hash(into hasher: inout Hasher) {
-		switch self {
-		case .nullImplementation:
-			hasher.combine("nullImplementation")
-		case .invalidLinkAdded:
-			hasher.combine("invalidLinkAdded")
-		case let .deluge(delugeError):
-			hasher.combine("deluge")
-			hasher.combine(delugeError.title)
-			hasher.combine(delugeError.subtitle)
-			hasher.combine(delugeError.systemName)
-		case let .qbittorrent(qbitError):
-			hasher.combine("qbittorrent")
-			hasher.combine(qbitError.title)
-			hasher.combine(qbitError.subtitle)
-			hasher.combine(qbitError.systemName)
-		}
-	}
-}
-
-// MARK: - Torrent client errors
-// TODO: Move this into Torrent and make Deluge and QBittorrent errors equatable and hashable...
-extension TorrentClientError: Equatable {
-	public static func == (lhs: TorrentClientError, rhs: TorrentClientError) -> Bool {
-		switch (lhs, rhs) {
-		case (.nullImplementation, .nullImplementation):
-			true
-		case (.invalidLinkAdded, .invalidLinkAdded):
-			true
-		case let (.deluge(lhsError), .deluge(rhsError)):
-			lhsError == rhsError
-		case let (.qbittorrent(lhsError), .qbittorrent(rhsError)):
-			lhsError == rhsError
-		default:
-			false
-		}
-	}
-}
-
-extension TorrentClientError: Identifiable {
-	public var id: Self { self }
 }

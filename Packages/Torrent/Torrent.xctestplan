@@ -44,6 +44,13 @@
     {
       "target" : {
         "containerPath" : "container:Package.swift",
+        "identifier" : "TorrentUITests",
+        "name" : "TorrentUITests"
+      }
+    },
+    {
+      "target" : {
+        "containerPath" : "container:Package.swift",
         "identifier" : "TorrentManagerTests",
         "name" : "TorrentManagerTests"
       }

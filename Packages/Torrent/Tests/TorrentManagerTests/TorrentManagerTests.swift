@@ -80,9 +80,7 @@ class TorrentManagerTests {
 
 		// Verify labels are sorted by name
 		let sortedLabels = testLabels.sorted { $0.name < $1.name }
-		for (index, label) in sortedLabels.enumerated() {
-			#expect(torrentManager.labels[index].name == label.name)
-		}
+		#expect(torrentManager.labels == sortedLabels)
 	}
 
 	@Test("Refresh with delta updates existing torrents")
@@ -335,7 +333,7 @@ class TorrentManagerTests {
 
 		// Assert
 		let filtered = torrentManager.filteredTorrents
-		#expect(filtered.count == 3)
+		try #require(filtered.count == 3)
 		#expect(filtered[0].name == "A Torrent")
 		#expect(filtered[1].name == "M Torrent")
 		#expect(filtered[2].name == "Z Torrent")

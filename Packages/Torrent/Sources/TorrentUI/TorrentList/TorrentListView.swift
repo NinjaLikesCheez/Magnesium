@@ -139,7 +139,7 @@ extension TorrentListView {
 		/// Records a client failure for Sentry, then presents it in the error panel.
 		public func present(_ error: TorrentClientError, operation: ErrorReporting.Operation) {
 			ErrorReporting.capture(error, feature: .client, operation: operation)
-			self.error = .clientError(error)
+			self.error = .clientError(ClientFailure(error))
 		}
 
 		/// Records a file-import failure for Sentry, then presents it in the error panel.
@@ -167,7 +167,7 @@ extension TorrentListView {
 		/// Modal error presentations for the TorrentList feature.
 		@CasePathable
 		public enum Error: Hashable {
-			case clientError(TorrentClientError)
+			case clientError(ClientFailure)
 			case fileImportError(FileImportError)  // fileImport API throws any Error... so manually build it
 		}
 

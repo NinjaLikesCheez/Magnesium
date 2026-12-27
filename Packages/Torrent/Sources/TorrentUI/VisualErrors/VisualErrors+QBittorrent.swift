@@ -8,50 +8,13 @@ import Common
 import QBittorrent
 
 // MARK: - QBittorrent procotol extensions
-extension QBittorrent.ResponseError: @retroactive Equatable {
-	public static func == (lhs: QBittorrent.ResponseError, rhs: QBittorrent.ResponseError) -> Bool {
-		switch (lhs, rhs) {
-		case let (.message(lhsMessage), .message(rhsMessage)):
-			lhsMessage == rhsMessage
-		case (.unauthenticated, .unauthenticated):
-			true
-		case (.torrentAlreadyInSession, .torrentAlreadyInSession):
-			true
-		case let (.unknown(lhsError), .unknown(rhsError)):
-			lhsError.localizedDescription == rhsError.localizedDescription
-		default:
-			false
-		}
-	}
-}
-
-extension QBittorrent.ResponseError: @retroactive Hashable {
-	public func hash(into hasher: inout Hasher) {
-		switch self {
-		case let .message(message):
-			hasher.combine(0)
-			hasher.combine(message)
-		case .unauthenticated:
-			hasher.combine(1)
-		case .torrentAlreadyInSession:
-			hasher.combine(2)
-		case let .unknown(error):
-			hasher.combine(3)
-			hasher.combine(error.localizedDescription)
-		case .conflict:
-			hasher.combine(4)
-		case .fails:
-			hasher.combine(5)
-		}
-	}
-}
 
 // MARK: - QBittorrent Visual Errors
-extension QBittorrent.ResponseError: @retroactive VisualError {
-	public var title: String {
+extension QBittorrent.ResponseError: FailureDescription {
+	var title: String {
 		switch self {
 		case .message:
-			"Deluge Error"
+			"qBittorrent Error"
 		case .unauthenticated:
 			"Couldn't Authenticate"
 		case .torrentAlreadyInSession:
@@ -65,7 +28,7 @@ extension QBittorrent.ResponseError: @retroactive VisualError {
 		}
 	}
 
-	public var systemName: String {
+	var systemName: String {
 		switch self {
 		case .message:
 			"exclamationmark.triangle"
@@ -82,7 +45,7 @@ extension QBittorrent.ResponseError: @retroactive VisualError {
 		}
 	}
 
-	public var subtitle: String {
+	var subtitle: String {
 		switch self {
 		case let .message(message):
 			"\(message ?? "Unknown Error")"

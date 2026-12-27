@@ -47,14 +47,14 @@ public final class SystemKeychain: Keychain {
 		}
 
 		if status != errSecSuccess {
-			os_log("%@: Failed to copy keychain item (%d). Query: %@", #function, status, String(describing: query))
+			os_log("%@: Failed to copy keychain item (%d)", #function, status)
 			let error = KeychainError.system(status)
 			ErrorReporting.capture(error, feature: .keychain, operation: .get)
 			throw error
 		}
 
 		guard let data = result as? Data else {
-			os_log("%@: Failed to cast result to data (%d). Query: %@", #function, status, String(describing: query))
+			os_log("%@: Failed to cast result to data (%d)", #function, status)
 			let error = KeychainError.unknown
 			ErrorReporting.capture(error, feature: .keychain, operation: .get)
 			throw error
@@ -66,7 +66,7 @@ public final class SystemKeychain: Keychain {
 	private func add(query: [String: Any]) throws(KeychainError) {
 		let status = SecItemAdd(query as CFDictionary, nil)
 		guard status == errSecSuccess else {
-			os_log("%@: Failed to add keychain item (%d). Query: %@", #function, status, String(describing: query))
+			os_log("%@: Failed to add keychain item (%d)", #function, status)
 			let error = KeychainError.system(status)
 			ErrorReporting.capture(error, feature: .keychain, operation: .add)
 			throw error
@@ -76,7 +76,7 @@ public final class SystemKeychain: Keychain {
 	private func delete(query: [String: Any]) throws(KeychainError) {
 		let status = SecItemDelete(query as CFDictionary)
 		guard status == errSecSuccess || status == errSecItemNotFound else {
-			os_log("%@: Failed to delete keychain item (%d). Query: %@", #function, status, String(describing: query))
+			os_log("%@: Failed to delete keychain item (%d)", #function, status)
 			let error = KeychainError.system(status)
 			ErrorReporting.capture(error, feature: .keychain, operation: .delete)
 			throw error

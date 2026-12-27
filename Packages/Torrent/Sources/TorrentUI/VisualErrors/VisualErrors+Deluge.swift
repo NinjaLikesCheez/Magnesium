@@ -8,44 +8,8 @@ import Common
 import Deluge
 
 // MARK: - Deluge errors
-extension Deluge.ResponseError: @retroactive Hashable {
-	public func hash(into hasher: inout Hasher) {
-		switch self {
-		case let .message(message):
-			hasher.combine(0)
-			hasher.combine(message)
-		case .unauthenticated:
-			hasher.combine(1)
-		case .unconnected:
-			hasher.combine(2)
-		case .torrentAlreadyInSession:
-			hasher.combine(3)
-		case let .unknown(error):
-			hasher.combine(4)
-			hasher.combine(error.localizedDescription)
-		case .unknownMethod:
-			hasher.combine(5)
-		}
-	}
-}
-extension Deluge.ResponseError: @retroactive Equatable {
-	public static func == (lhs: Deluge.ResponseError, rhs: Deluge.ResponseError) -> Bool {
-		switch (lhs, rhs) {
-		case let (.message(lhsMessage), .message(rhsMessage)):
-			lhsMessage == rhsMessage
-		case (.unauthenticated, .unauthenticated):
-			true
-		case (.torrentAlreadyInSession, .torrentAlreadyInSession):
-			true
-		case let (.unknown(lhsError), .unknown(rhsError)):
-			lhsError.localizedDescription == rhsError.localizedDescription
-		default:
-			false
-		}
-	}
-}
-extension Deluge.ResponseError: @retroactive VisualError {
-	public var title: String {
+extension Deluge.ResponseError: FailureDescription {
+	var title: String {
 		switch self {
 		case .message:
 			"Deluge Error"
@@ -62,7 +26,7 @@ extension Deluge.ResponseError: @retroactive VisualError {
 		}
 	}
 
-	public var systemName: String {
+	var systemName: String {
 		switch self {
 		case .message:
 			"exclamationmark.triangle"
@@ -79,7 +43,7 @@ extension Deluge.ResponseError: @retroactive VisualError {
 		}
 	}
 
-	public var subtitle: String {
+	var subtitle: String {
 		switch self {
 		case let .message(message):
 			"\(message ?? "Unknown Error")"
@@ -98,8 +62,8 @@ extension Deluge.ResponseError: @retroactive VisualError {
 }
 
 // MARK: - Request errors
-extension RequestError: @retroactive VisualError {
-	public var title: String {
+extension RequestError: FailureDescription {
+	var title: String {
 		switch self {
 		case .urlError:
 			"URL Error"
@@ -110,7 +74,7 @@ extension RequestError: @retroactive VisualError {
 		}
 	}
 
-	public var systemName: String {
+	var systemName: String {
 		switch self {
 		case .urlError:
 			"network.slash"
@@ -119,7 +83,7 @@ extension RequestError: @retroactive VisualError {
 		}
 	}
 
-	public var subtitle: String {
+	var subtitle: String {
 		switch self {
 		case let .urlError(error):
 			error.localizedDescription
@@ -127,37 +91,6 @@ extension RequestError: @retroactive VisualError {
 			error.localizedDescription
 		case let .invalidRequest(error):
 			error.localizedDescription
-		}
-	}
-}
-
-// TODO: Move into API Client
-extension RequestError: @retroactive Equatable {
-	public static func == (lhs: RequestError, rhs: RequestError) -> Bool {
-		switch (lhs, rhs) {
-		case let (.urlError(lhsError), .urlError(rhsError)):
-			lhsError.localizedDescription == rhsError.localizedDescription
-		case let (.unknown(lhsError), .unknown(rhsError)):
-			lhsError.localizedDescription == rhsError.localizedDescription
-		default:
-			false
-		}
-	}
-}
-
-// TODO: Move into API Client
-extension RequestError: @retroactive Hashable {
-	public func hash(into hasher: inout Hasher) {
-		switch self {
-		case let .urlError(error):
-			hasher.combine(0)
-			hasher.combine(error.localizedDescription)
-		case let .unknown(error):
-			hasher.combine(1)
-			hasher.combine(error.localizedDescription)
-		case let .invalidRequest(error):
-			hasher.combine(2)
-			hasher.combine(error.localizedDescription)
 		}
 	}
 }

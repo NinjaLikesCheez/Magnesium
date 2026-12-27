@@ -53,6 +53,10 @@ public enum ErrorReporting {
 		public var feature: Feature
 		public var operation: Operation?
 
+		public var diagnosticName: String {
+			"Magnesium.\(feature.rawValue).\(operation?.rawValue ?? "unknown")"
+		}
+
 		public init(feature: Feature, operation: Operation? = nil) {
 			self.feature = feature
 			self.operation = operation
