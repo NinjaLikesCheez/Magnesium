@@ -2,12 +2,14 @@ import Common
 import Deluge
 import Foundation
 import Observation
+import Security
 import TorrentPreferences
 
 @Observable
 public final class TorrentSession: TorrentSessionProtocol {
 	public private(set) var server: TorrentServer?
-	private var preferences: TorrentPreferences
+	private let preferences: TorrentPreferences
+	package private(set) var needsRestoration = true
 
 	public private(set) var client: any TorrentClient = NullTorrentClient()
 
@@ -17,20 +19,55 @@ public final class TorrentSession: TorrentSessionProtocol {
 		case notImplemented
 	}
 
-	public init(_ preferences: TorrentPreferences) {
-		self.preferences = preferences
-		try? _setServer(try? preferences.getSelectedServer())
+	public convenience init(_ preferences: TorrentPreferences) {
+		self.init(deferredRestoration: preferences)
+		try? restoreSelection()
+	}
 
-		// TODO: fix this... sendable nonsense
+	package init(deferredRestoration preferences: TorrentPreferences) {
+		self.preferences = preferences
+
 		let selectedServerID = Observations {
 			preferences.selectedServerID
 		}
 
-		Task {
-			for await _ in selectedServerID {
-				try? self._setServer(try preferences.getSelectedServer())
+		Task { [weak self] in
+			for await id in selectedServerID {
+				guard let self else { return }
+				// Observations also emits the initial value. Only follow subsequent selection changes.
+				guard !needsRestoration, id != server?.id else { continue }
+				try? restoreSelection()
 			}
 		}
+	}
+
+	/// Protected data can become available just before the Keychain is ready. Allow a short
+	/// grace period, then let the caller offer a retry instead of waiting indefinitely.
+	package func restoreIfNeeded(isProtectedDataAvailable: () -> Bool) async throws(TorrentPreferences.Error) {
+		var delays = [Duration.milliseconds(250), .milliseconds(750)].makeIterator()
+		while needsRestoration, !Task.isCancelled, isProtectedDataAvailable() {
+			do {
+				try restoreSelection()
+				return
+			} catch {
+				guard case let .keychain(.system(status)) = error,
+					status == errSecInteractionNotAllowed || status == errSecNotAvailable,
+					let delay = delays.next()
+				else { throw error }
+
+				do {
+					try await Task.sleep(for: delay)
+				} catch {
+					return
+				}
+			}
+		}
+	}
+
+	private func restoreSelection() throws(TorrentPreferences.Error) {
+		// A failed read must leave the saved selection intact for the next unlock or foreground event.
+		let selected = try preferences.getSelectedServer()
+		try? _setServer(selected)
 	}
 
 	public func setServer(_ server: TorrentServer) throws(Error) {
@@ -38,6 +75,7 @@ public final class TorrentSession: TorrentSessionProtocol {
 	}
 
 	public func reset() {
+		needsRestoration = false
 		server = nil
 		client = NullTorrentClient()
 		preferences.selectedServerID = nil
@@ -48,7 +86,10 @@ public final class TorrentSession: TorrentSessionProtocol {
 			do {
 				client = try TorrentSession.client(server: server)
 				self.server = server
-				preferences.selectedServerID = server.id
+				needsRestoration = false
+				if preferences.selectedServerID != server.id {
+					preferences.selectedServerID = server.id
+				}
 			} catch {
 				reset()
 				throw error
