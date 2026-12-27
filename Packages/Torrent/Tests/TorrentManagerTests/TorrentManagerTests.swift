@@ -620,6 +620,34 @@ class TorrentManagerTests {
 		#expect(mockClient.removeCallCount == 0)
 	}
 
+	@Test func successfulCommandWithFailedRefreshDoesNotThrow() async throws {
+		let row = TestDataFactory.createStandardTorrent()
+		try await load([row])
+		mockClient.refreshError = .deluge(.response(.unconnected))
+		try await torrentManager.delete([row], removeData: true)
+		#expect(mockClient.removeCallCount == 1)
+		#expect(torrentManager.refreshError != nil)
+	}
+
+	@Test func partialRemovalReportsFailedIDsAndReconciles() async throws {
+		let rows = TestDataFactory.createMultipleTorrents(count: 2)
+		try await load(rows)
+		mockClient.removeResult = .failure(.removalFailed([rows[1].hash]))
+		mockClient.refreshResult = ([rows[1]], [])
+		do {
+			try await torrentManager.delete(rows, removeData: false)
+			Issue.record("Expected partial failure")
+		} catch {
+			guard case let .removalFailed(ids) = error else {
+				Issue.record("Expected failed IDs")
+				return
+			}
+			#expect(ids == [rows[1].hash])
+		}
+		#expect(torrentManager.torrents.count == 1)
+		#expect(mockClient.refreshCallCount == 1)
+	}
+
 	@Test func newestRequestWins() async throws {
 		let gate = RefreshGate()
 		mockClient.beforeRefresh = { await gate.wait() }

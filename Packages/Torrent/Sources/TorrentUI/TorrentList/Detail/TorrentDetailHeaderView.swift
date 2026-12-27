@@ -42,7 +42,7 @@ extension TorrentDetailView {
 					removeButton
 				}
 
-				copyFilePathButton
+				copyFolderButton
 			}
 		}
 
@@ -104,20 +104,13 @@ extension TorrentDetailView {
 			}
 		}
 
-		var copyFilePathButton: some View {
+		var copyFolderButton: some View {
 			Button {
-				Task {
-					do throws(TorrentClientError) {
-						let paths = try await torrentManager.paths(for: torrent)
-						UIPasteboard.general.string = torrent.downloadPath + "/" + paths[0]
-					} catch {
-						model.present(error, operation: .copyPath)
-					}
-				}
+				UIPasteboard.general.string = torrent.downloadPath
 			} label: {
 				HStack {
 					Image(systemName: "document.on.document")
-					Text("Copy File Path")
+					Text("Copy Download Folder")
 				}
 				.frame(maxWidth: .infinity)
 			}

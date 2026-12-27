@@ -54,37 +54,63 @@ public final class TorrentManager {
 	public func resume(_ torrents: [StandardTorrent]) async throws(TorrentClientError) {
 		try validate(torrents)
 		try await client.resume(torrents)
-		try await refresh()
+		await reconcile()
 	}
 
 	public func pause(_ torrents: [StandardTorrent]) async throws(TorrentClientError) {
 		try validate(torrents)
 		try await client.pause(torrents)
-		try await refresh()
+		await reconcile()
 	}
 
 	public func delete(_ torrents: [StandardTorrent], removeData: Bool) async throws(TorrentClientError) {
 		try validate(torrents)
-		try await client.remove(torrents, removeData)
-		try await refresh()
+		do {
+			try await client.remove(torrents, removeData)
+		} catch {
+			if case .removalFailed = error { await reconcile() }
+			throw error
+		}
+		await reconcile()
 	}
 
 	public func addLink(_ link: String) async throws(TorrentClientError) {
 		guard isCurrent else { throw .staleSelection }
-		try await client.addLink(link)
-		try await refresh()
+		guard let source = TorrentSource(link: link) else { throw .invalidLinkAdded }
+		try await client.add(source)
+		await reconcile()
 	}
 
 	public func verify(_ torrents: [StandardTorrent]) async throws(TorrentClientError) {
 		try validate(torrents)
 		try await client.verify(torrents)
-		try await refresh()
+		await reconcile()
 	}
 
 	public func updateTrackers(_ torrents: [StandardTorrent]) async throws(TorrentClientError) {
 		try validate(torrents)
 		try await client.updateTrackers(torrents)
-		try await refresh()
+		await reconcile()
+	}
+
+	/// Refresh failure is displayed as stale data. Never report a committed command as failed.
+	private func reconcile() async {
+		do { try await refresh() } catch { ErrorReporting.capture(error, feature: .client, operation: .refresh) }
+	}
+
+	public func importFiles(_ urls: [URL]) async -> [String] {
+		var failures: [String] = []
+		for url in urls {
+			guard isCurrent, !Task.isCancelled else { break }
+			guard url.startAccessingSecurityScopedResource() else {
+				failures.append(url.lastPathComponent)
+				continue
+			}
+			defer { url.stopAccessingSecurityScopedResource() }
+			do { try await client.add(.file(url)) } catch { failures.append(url.lastPathComponent) }
+		}
+		if failures.count < urls.count { await reconcile() }
+		return failures
 	}
 
 	public func paths(for torrent: StandardTorrent) async throws(TorrentClientError) -> [String] {

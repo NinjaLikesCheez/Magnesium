@@ -428,7 +428,7 @@ class TorrentSessionTests {
 		// Test all methods throw nullImplementation
 		await expectNullImplementation { _ = try await nullClient.refresh() }
 		await expectNullImplementation { _ = try await nullClient.refreshFiles(testTorrent) }
-		await expectNullImplementation { try await nullClient.addLink("http://example.com") }
+		await expectNullImplementation { try await nullClient.add(.web(URL(string: "https://example.com")!)) }
 		await expectNullImplementation { _ = try await nullClient.paths(testTorrent) }
 		await expectNullImplementation { try await nullClient.pause([testTorrent]) }
 		await expectNullImplementation { try await nullClient.resume([testTorrent]) }

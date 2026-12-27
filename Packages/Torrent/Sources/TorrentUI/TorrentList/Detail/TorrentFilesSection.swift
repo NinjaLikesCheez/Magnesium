@@ -1,10 +1,3 @@
-//
-//  TorrentFilesSection.swift
-//  Magnesium
-//
-//  Created by ninji on 10/04/2025.
-//
-
 import Common
 import SwiftUI
 
@@ -13,32 +6,43 @@ struct TorrentFilesSection: View {
 	@Environment(TorrentDetailView.Model.self) private var model
 
 	var torrent: StandardTorrent
-	@State private var files: [StandardTorrentFile] = []
-	// TODO: add priority changing
+	@State private var files: [StandardTorrentFile]?
+	@State private var retry = 0
 
 	var body: some View {
-		Section {
-			ForEach(files) { file in
-				HStack {
-					VStack(alignment: .leading) {
-						Text("\(file.name)")
-						Text("\(file.size.formatted(Formatters.bytes))) (\(file.progress.formatted(Formatters.percentage)))")
-							.font(.subheadline)
-							.foregroundStyle(.secondary)
+		Section("Files") {
+			if let files {
+				if files.isEmpty {
+					Button("No file information. Retry") { retry += 1 }
+				}
+				ForEach(files) { file in
+					HStack {
+						VStack(alignment: .leading) {
+							Text(file.path)
+							Text(file.localizedProgress).font(.subheadline).foregroundStyle(.secondary)
+						}
+						Spacer()
+						Button {
+							UIPasteboard.general.string = file.fullPath(in: torrent.downloadPath)
+						} label: {
+							Label("Copy path for \(file.name)", systemImage: "doc.on.doc").labelStyle(.iconOnly)
+						}
 					}
 				}
+			} else {
+				ProgressView("Loading files")
 			}
-		} header: {
-			Text("Files")
-				.font(.headline)
 		}
-		.onAppear {
-			Task {
-				do throws(TorrentClientError) {
-					files = try await manager.refreshFiles(for: torrent)
-				} catch {
-					model.present(error, operation: .refreshFiles)
-				}
+		.task(id: retry) {
+			files = nil
+			do throws(TorrentClientError) {
+				let result = try await manager.refreshFiles(for: torrent)
+				guard !Task.isCancelled else { return }
+				files = result.sorted { $0.index < $1.index }
+			} catch {
+				guard !Task.isCancelled else { return }
+				files = []
+				model.present(error, operation: .refreshFiles)
 			}
 		}
 	}

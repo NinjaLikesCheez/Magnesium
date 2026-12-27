@@ -14,7 +14,8 @@ extension DelugeTorrentFile {
 			name: name,
 			size: size,
 			progress: progress,
-			priority: priority.standard
+			priority: priority.standard,
+			path: path
 		)
 	}
 }

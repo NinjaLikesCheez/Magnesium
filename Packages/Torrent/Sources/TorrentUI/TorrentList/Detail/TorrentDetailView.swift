@@ -22,7 +22,7 @@ struct TorrentDetailView: View {
 
 			TorrentTrackerSection(torrent: torrent)
 
-			TorrentFilesSection(torrent: torrent)
+			TorrentFilesSection(torrent: torrent).id(ObjectIdentifier(torrent))
 		}
 		.buttonStyle(BorderlessButtonStyle())
 		.navigationTitle("Info")
