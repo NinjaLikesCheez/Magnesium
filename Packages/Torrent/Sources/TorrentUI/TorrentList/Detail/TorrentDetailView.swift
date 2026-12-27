@@ -72,7 +72,7 @@ struct TorrentDetailView: View {
 				Label("Update Tracker", systemImage: "antenna.radiowaves.left.and.right")
 			}
 		} label: {
-			Image(systemName: "ellipsis")
+			Label("Torrent Actions", systemImage: "ellipsis").labelStyle(.iconOnly)
 		}
 		.disabled(isPerformingOverflowAction)
 	}

@@ -3,122 +3,95 @@ import SwiftUI
 import SwiftUINavigation
 
 public struct TorrentListView: View {
-	@Environment(TorrentSession.self) private var session: TorrentSession
 	@Environment(Model.self) private var model
-	@Environment(TorrentManager.self) var manager
-	@Environment(\.userInterfaceIdiom) var userInterfaceIdiom
-
-	@State private var editingSelections: Set<String> = []
-	@State private var isSearchActive = false
-
+	@Environment(TorrentManager.self) private var manager
+	@Environment(TorrentPreferences.self) private var preferences
 	@Binding var selections: Set<String>
 	@Binding var editMode: EditMode
-
-	var selectedTorrents: Set<StandardTorrent> {
-		Set(manager.filteredTorrents.filter { selections.contains($0.id) })
-	}
+	let rows: [StandardTorrent]
+	let targets: [StandardTorrent]
+	let activate: (StandardTorrent) -> Void
 
 	public var body: some View {
-		//		let _ = Self._printChanges()
 		@Bindable var manager = manager
-
-		torrentList
-			.environment(\.editMode, $editMode)
-			.refreshable { await refresh() }
-			// Must sit inside the searchable scope, so before .searchable in the chain.
-			.background { SearchActivityReader(isSearchActive: $isSearchActive) }
-			.searchable(text: $manager.searchQuery)
-			.safeAreaBar(edge: .bottom) { editingActionsBar }
-			.navigationTitle(manager.serverName)
-			.overlay {
-				if manager.filteredTorrents.isEmpty && !manager.searchQuery.isEmpty {
-					ContentUnavailableView.search
-				} else if manager.filteredTorrents.isEmpty {
-					ContentUnavailableView(
-						"No Results",
-						systemImage: "line.3.horizontal.decrease.circle",
-						description: Text("Check the filters or try add a torrent.")
-					)
-				}
-			}
-	}
-
-	var torrentList: some View {
-		List(manager.filteredTorrents, selection: $selections) { torrent in
-			HStack {
-				TorrentListRow(torrent: .init(torrent: torrent))
-					// This type **must** match whatever the selection's element is
-					.tag(torrent.id)
-			}
-			// this is required for the tap gesture to cover the whole row
-			.contentShape(Rectangle())
-			.onTapGesture {
+		List(selection: editMode.isEditing ? $selections : nil) {
+			ForEach(rows) { torrent in
 				if editMode.isEditing {
-					selections.insert(torrent.id)
+					TorrentListRow(torrent: .init(torrent: torrent)).tag(torrent.id)
 				} else {
-					if userInterfaceIdiom == .pad || userInterfaceIdiom == .mac {
-						selections = [torrent.id]
-					} else {
-						model.destination = .detail(torrent)
+					Button {
+						activate(torrent)
+					} label: {
+						TorrentListRow(torrent: .init(torrent: torrent))
 					}
+					.buttonStyle(.plain)
+					.listRowBackground(selections.contains(torrent.id) ? Color.accentColor.opacity(0.14) : nil)
 				}
 			}
 		}
-	}
-
-	/// Keeps the multi-select actions reachable while searching: the expanded search field takes over
-	/// the entire bottom bar, hiding TorrentListEditingToolbar, so float the same actions above it.
-	/// The searchQuery check covers the field staying expanded with committed text after focus is lost.
-	@ViewBuilder
-	var editingActionsBar: some View {
-		if editMode.isEditing && (isSearchActive || !manager.searchQuery.isEmpty) {
-			HStack(spacing: 28) {
-				TorrentListEditingActions(editMode: $editMode, selectedTorrents: selectedTorrents)
+		.environment(\.editMode, $editMode)
+		.refreshable { await refresh() }
+		.searchable(text: $manager.searchQuery)
+		.navigationTitle(manager.serverName)
+		.overlay { if rows.isEmpty { emptyState } }
+		.safeAreaInset(edge: .top) {
+			if let date = manager.lastSuccess, manager.refreshError != nil {
+				Button {
+					Task { await refresh() }
+				} label: {
+					Label(
+						"Last updated \(date.formatted(date: .omitted, time: .standard)) · Retry",
+						systemImage: "exclamationmark.triangle"
+					)
+					.font(.subheadline)
+					.frame(maxWidth: .infinity)
+					.padding(8)
+					.background(.regularMaterial)
+				}
+				.disabled(manager.isRefreshing)
 			}
-			.padding(.horizontal, 24)
-			.padding(.vertical, 14)
-			.glassEffect()
-			// Match the monochrome icons of the bottom-bar toolbar these actions mirror.
-			.tint(.primary)
+		}
+		.safeAreaBar(edge: .bottom) {
+			if editMode.isEditing {
+				TorrentListEditingActions(editMode: $editMode, selections: $selections, targets: targets)
+			}
 		}
 	}
 
-	func refresh() async {
+	@ViewBuilder private var emptyState: some View {
+		if manager.lastSuccess == nil {
+			if let error = manager.refreshError, !manager.isRefreshing {
+				ContentUnavailableView {
+					Label(error.title, systemImage: error.systemName)
+				} description: {
+					Text(error.subtitle)
+				} actions: {
+					Button("Retry") { Task { await refresh() } }
+				}
+			} else {
+				ProgressView("Loading torrents")
+			}
+		} else if !manager.searchQuery.isEmpty || preferences.filterOptions != .init() {
+			ContentUnavailableView {
+				Label("No Matches", systemImage: "line.3.horizontal.decrease.circle")
+			} actions: {
+				Button("Clear Search and Filters") {
+					manager.searchQuery = ""
+					preferences.filterOptions = .init()
+				}
+			}
+		} else {
+			ContentUnavailableView {
+				Label("No Torrents", systemImage: "tray")
+			} actions: {
+				AddTorrentButton().labelStyle(.titleAndIcon)
+			}
+		}
+	}
+
+	private func refresh() async {
 		do { try await manager.refresh() } catch { model.present(error, operation: .refresh) }
 	}
-}
-
-/// Mirrors the `isSearching` environment value (only readable inside a searchable scope) out to a
-/// binding, so the view that owns `.searchable` can react to search becoming active.
-private struct SearchActivityReader: View {
-	@Environment(\.isSearching) private var isSearching
-
-	@Binding var isSearchActive: Bool
-
-	var body: some View {
-		Color.clear
-			.onChange(of: isSearching, initial: true) { _, newValue in
-				isSearchActive = newValue
-			}
-	}
-}
-
-#Preview {
-	@Previewable
-	@State var torrents = [StandardTorrent]()
-	@Previewable
-	@State var labels = [StandardLabel]()
-	@Previewable
-	@State var searchQuery = ""
-	@Previewable
-	@State var selections = Set<String>()
-	@Previewable
-	@State var error: String?
-
-	@Previewable
-	@State var editMode: EditMode = .inactive
-
-	TorrentListView(selections: $selections, editMode: $editMode)
 }
 
 extension TorrentListView {
@@ -127,7 +100,30 @@ extension TorrentListView {
 		public var error: Error?
 		public var destination: Destination?
 
+		var selections: Set<String> = []
+
 		public init() {}
+
+		func targets(in rows: [StandardTorrent]) -> [StandardTorrent] {
+			guard !selections.isEmpty else { return [] }
+			return rows.filter { selections.contains($0.id) }
+		}
+
+		func activate(_ row: StandardTorrent, compact: Bool) {
+			selections = compact ? [] : [row.id]
+			destination = compact ? .detail(row) : nil
+		}
+
+		func resize(compact: Bool, visible: [StandardTorrent]) {
+			if compact {
+				let rows = targets(in: visible)
+				selections.removeAll()
+				if rows.count == 1, let row = rows.first { destination = .detail(row) }
+			} else if case let .detail(row) = destination {
+				selections = visible.contains(where: { $0 === row }) ? [row.id] : []
+				destination = nil
+			}
+		}
 
 		/// Records a client failure for Sentry, then presents it in the error panel.
 		public func present(_ error: TorrentClientError, operation: ErrorReporting.Operation) {
@@ -138,15 +134,7 @@ extension TorrentListView {
 		/// Records a file-import failure for Sentry, then presents it in the error panel.
 		public func presentFileImport(_ message: String) {
 			let error = FileImportError(message)
-			ErrorReporting.capture(
-				NSError(
-					domain: "FileImportError",
-					code: 1,
-					userInfo: [NSLocalizedDescriptionKey: message]
-				),
-				feature: .fileImport,
-				operation: .`import`
-			)
+			ErrorReporting.capture(error, feature: .fileImport, operation: .import)
 			self.error = .fileImportError(error)
 		}
 
@@ -159,13 +147,18 @@ extension TorrentListView {
 
 		/// Modal error presentations for the TorrentList feature.
 		@CasePathable
-		public enum Error: Hashable {
+		public enum Error: Hashable, Identifiable {
+			public var id: Self { self }
+
 			case clientError(ClientFailure)
 			case fileImportError(FileImportError)  // fileImport API throws any Error... so manually build it
 		}
 
 		/// A file-import failure message. `id` is the message itself since these carry no other identity.
-		public struct FileImportError: Hashable, Identifiable {
+		public struct FileImportError: VisualError, Identifiable {
+			public var title: String { "File Import Error" }
+			public var systemName: String { "square.and.arrow.down.badge.xmark" }
+			public var subtitle: String { message }
 			public var id: String { message }
 			public let message: String
 

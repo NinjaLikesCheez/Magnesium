@@ -11,74 +11,68 @@ struct TorrentNavigationView: View {
 	@Environment(TorrentManager.self) var torrentManager
 	@Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-	// BEWARE: this needs to be whatever the id of StandardTorrent is. Otherwise, SwiftUI will not show editing multiselect!
-	@State private var selections: Set<String> = []
-	@State private var columnVisibility: NavigationSplitViewVisibility = .all
+	@Environment(TorrentListView.Model.self) private var model
 	@State private var editMode: EditMode = .inactive
 
-	var selectedTorrents: Set<StandardTorrent> {
-		Set(torrentManager.filteredTorrents.filter { selections.contains($0.id) })
-	}
-
 	var body: some View {
-		if horizontalSizeClass == .compact {
-			contentView
-		} else {
-			splitView
-		}
-	}
-
-	var contentView: some View {
-		TorrentListView(selections: $selections, editMode: $editMode)
-			// Safe here because search sits in the bottom bar (see `searchToolbarItem`): minimize collapses
-			// search into a trailing button that expands on tap, without touching the top-bar items (#69).
-			#if !os(tvOS)
-				.searchToolbarBehavior(.minimize)
-			#endif
-			.toolbar {
-				selectToolbarItem
-
-				if !editMode.isEditing {
-					topBarTrailingSpacer
-					addTorrentToolbarItem
-				}
-
-				if editMode.isEditing {
-					TorrentListEditingToolbar(
-						editMode: $editMode,
-						selectedTorrents: selectedTorrents
-					)
-				} else {
-					TorrentListStatusToolbar()
-				}
-
-				searchToolbarItem
-			}
-	}
-
-	var splitView: some View {
-		NavigationSplitView {
-			contentView
-		} detail: {
-			if selections.isEmpty {
-				ContentUnavailableView(
-					"No selection",
-					systemImage: "filemenu.and.selection",
-					description: Text("Select a torrent to see details about it")
-				)
-			} else if let torrent = selectedTorrents.first {
-				TorrentDetailView(
-					torrent: torrent
-				)
+		let rows = torrentManager.filteredTorrents
+		let targets = model.targets(in: rows)
+		let compact = horizontalSizeClass == .compact
+		Group {
+			if compact {
+				content(rows, targets: targets, compact: true)
 			} else {
-				ContentUnavailableView(
-					"Multiple selections",
-					systemImage: "filemenu.and.selection",
-					description: Text("Select a single torrent to see details about it")
-				)
+				NavigationSplitView {
+					content(rows, targets: targets, compact: false)
+				} detail: {
+					detail(targets)
+				}
+				.navigationSplitViewStyle(.balanced)
 			}
 		}
-		.navigationSplitViewStyle(.balanced)
+		.onChange(of: rows.map(\.id)) { _, visible in
+			// A filtered-out item must never be silently included in a batch action.
+			model.selections.formIntersection(visible)
+		}
+		.onChange(of: editMode) { _, _ in model.selections.removeAll() }
+		.onChange(of: compact) { _, isCompact in
+			guard !editMode.isEditing else { return }
+			model.resize(compact: isCompact, visible: rows)
+		}
+	}
+
+	private func content(_ rows: [StandardTorrent], targets: [StandardTorrent], compact: Bool) -> some View {
+		@Bindable var model = model
+		return TorrentListView(
+			selections: $model.selections,
+			editMode: $editMode,
+			rows: rows,
+			targets: targets
+		) { torrent in
+			model.activate(torrent, compact: compact)
+		}
+		.searchToolbarBehavior(.minimize)
+		.toolbar {
+			selectToolbarItem
+			if !editMode.isEditing {
+				topBarTrailingSpacer
+				addTorrentToolbarItem
+				TorrentListStatusToolbar()
+			}
+			searchToolbarItem
+		}
+	}
+
+	@ViewBuilder private func detail(_ targets: [StandardTorrent]) -> some View {
+		if targets.count == 1, let torrent = targets.first {
+			TorrentDetailView(torrent: torrent).id(ObjectIdentifier(torrent))
+		} else {
+			ContentUnavailableView(
+				targets.isEmpty ? "No Selection" : "Multiple Selections",
+				systemImage: "filemenu.and.selection",
+				description: Text("Select a single torrent to see its details.")
+			)
+		}
 	}
 
 	/// Keeps Select and Add rendering as two distinct glass controls instead of merging into one pill.

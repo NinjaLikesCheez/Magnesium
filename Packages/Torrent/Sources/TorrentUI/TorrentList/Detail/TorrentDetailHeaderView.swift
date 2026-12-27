@@ -5,10 +5,10 @@ extension TorrentDetailView {
 	struct HeaderView: View {
 		@Environment(TorrentManager.self) var torrentManager
 		@Environment(TorrentDetailView.Model.self) private var model
-		@Environment(\.dismiss) var dismiss
 
 		var torrent: StandardTorrent
 
+		@State private var busy = false
 		@State private var showingRemoveConfirmation = false
 
 		var body: some View {
@@ -25,6 +25,7 @@ extension TorrentDetailView {
 
 				ProgressView(value: torrent.progress)
 					.tint(torrent.state.progressColor)
+					.accessibilityLabel("Progress for \(torrent.name)")
 
 				Text(torrent.state.localizedString)
 					.font(.subheadline)
@@ -41,6 +42,7 @@ extension TorrentDetailView {
 
 					removeButton
 				}
+				.disabled(busy)
 
 				copyFolderButton
 			}
@@ -48,16 +50,21 @@ extension TorrentDetailView {
 
 		var pauseResumeButton: some View {
 			Button {
+				guard !busy else { return }
+				busy = true
+				let pause = torrent.isActive
 				Task {
+					defer { busy = false }
 					do throws(TorrentClientError) {
-						torrent.isActive
+						pause
 							? try await torrentManager.pause([torrent]) : try await torrentManager.resume([torrent])
 					} catch {
-						model.present(error, operation: torrent.isActive ? .pause : .resume)
+						model.present(error, operation: pause ? .pause : .resume)
 					}
 				}
 			} label: {
-				Image(systemName: torrent.isActive ? "pause.fill" : "play.fill")
+				Label(torrent.isActive ? "Pause" : "Resume", systemImage: torrent.isActive ? "pause.fill" : "play.fill")
+					.labelStyle(.iconOnly)
 					.frame(maxWidth: .infinity)
 			}
 			.backport.glassButtonStyle()
@@ -67,7 +74,7 @@ extension TorrentDetailView {
 			Button {
 				showingRemoveConfirmation = true
 			} label: {
-				Image(systemName: "trash.fill")
+				Label("Remove Torrent", systemImage: "trash.fill").labelStyle(.iconOnly)
 					.foregroundStyle(.red)
 					.frame(maxWidth: .infinity)
 			}
@@ -77,30 +84,24 @@ extension TorrentDetailView {
 				isPresented: $showingRemoveConfirmation,
 				titleVisibility: .visible
 			) {
-				Button("Remove Torrent", role: .destructive) {
-					Task {
-						do throws(TorrentClientError) {
-							try await torrentManager.delete([torrent], removeData: false)
-							dismiss()
-						} catch {
-							model.present(error, operation: .delete)
-						}
-					}
-				}
-
-				Button("Remove Torrent and Data", role: .destructive) {
-					Task {
-						do throws(TorrentClientError) {
-							try await torrentManager.delete([torrent], removeData: true)
-							dismiss()
-						} catch {
-							model.present(error, operation: .deleteWithData)
-						}
-					}
-				}
+				Button("Remove Torrent, Keep Files", role: .destructive) { remove(data: false) }
+				Button("Remove Torrent and Delete Files", role: .destructive) { remove(data: true) }
 				Button("Cancel", role: .cancel) {}
 			} message: {
-				Text("Choose how to remove this torrent")
+				Text("Remove \(torrent.name) from \(torrentManager.serverName)?")
+			}
+		}
+
+		private func remove(data: Bool) {
+			guard !busy else { return }
+			busy = true
+			Task {
+				defer { busy = false }
+				do throws(TorrentClientError) {
+					try await torrentManager.delete([torrent], removeData: data)
+				} catch {
+					model.present(error, operation: data ? .deleteWithData : .delete)
+				}
 			}
 		}
 

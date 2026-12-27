@@ -68,10 +68,23 @@ public final class TorrentManager {
 		do {
 			try await client.remove(torrents, removeData)
 		} catch {
-			if case .removalFailed = error { await reconcile() }
+			if case let .removalFailed(ids) = error {
+				let failed = Set(ids)
+				discardRemoved(torrents.filter { !failed.contains($0.hash) })
+				await reconcile()
+			}
 			throw error
 		}
+		discardRemoved(torrents)
 		await reconcile()
+	}
+
+	/// A successful delete invalidates the detail immediately, even when the follow-up read fails.
+	private func discardRemoved(_ rows: [StandardTorrent]) {
+		guard isCurrent else { return }
+		for row in rows where torrents[row.hash] === row {
+			torrents.removeValue(forKey: row.hash)
+		}
 	}
 
 	public func addLink(_ link: String) async throws(TorrentClientError) {

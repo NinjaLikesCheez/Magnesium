@@ -627,6 +627,11 @@ class TorrentManagerTests {
 		try await torrentManager.delete([row], removeData: true)
 		#expect(mockClient.removeCallCount == 1)
 		#expect(torrentManager.refreshError != nil)
+		#expect(torrentManager.torrents.isEmpty)
+		await #expect(throws: TorrentClientError.self) {
+			try await torrentManager.delete([row], removeData: true)
+		}
+		#expect(mockClient.removeCallCount == 1)
 	}
 
 	@Test func partialRemovalReportsFailedIDsAndReconciles() async throws {
