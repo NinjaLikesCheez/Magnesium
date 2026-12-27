@@ -9,6 +9,7 @@ final class MockTorrentSession: TorrentSessionProtocol {
 	// MARK: - TorrentSessionProtocol Properties
 
 	private(set) var server: TorrentServer?
+	public private(set) var activationID = UUID()
 	private(set) var client: any TorrentClient = NullTorrentClient()
 
 	// MARK: - Mock Configuration
@@ -30,6 +31,7 @@ final class MockTorrentSession: TorrentSessionProtocol {
 		switch setServerResult {
 		case .success:
 			self.server = server
+			activationID = UUID()
 			return
 		case .failure(let error):
 			throw error
@@ -39,6 +41,7 @@ final class MockTorrentSession: TorrentSessionProtocol {
 	func reset() {
 		resetCallCount += 1
 		server = nil
+		activationID = UUID()
 		client = NullTorrentClient()
 	}
 
@@ -66,6 +69,7 @@ final class MockTorrentSession: TorrentSessionProtocol {
 
 	func resetMock() {
 		server = nil
+		activationID = UUID()
 		client = NullTorrentClient()
 		setServerResult = .success(())
 		setServerCallCount = 0

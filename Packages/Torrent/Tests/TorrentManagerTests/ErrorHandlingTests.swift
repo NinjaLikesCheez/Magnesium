@@ -267,31 +267,15 @@ struct ErrorHandlingTests {
 
 	// MARK: - Resource Cleanup Error Handling Tests
 
-	@Test("TorrentManager timer cleanup on deallocation")
-	func torrentManagerTimerCleanupOnDeallocation() async throws {
-		var torrentManager: TorrentManager? = {
-			let mockPreferences = TorrentPreferences(
-				userDefaults: UserDefaults(suiteName: "test-\(UUID().uuidString)")!, keychain: InMemoryKeychain())
-			let mockSession = MockTorrentSession(TorrentPreferences(keychain: InMemoryKeychain()))
-			let mockClient = MockTorrentClient()
-
-			mockSession.setMockClient(mockClient)
-			mockPreferences.autoRefreshInterval = 0.1  // Very short interval
-
-			return TorrentManager(session: mockSession, preferences: mockPreferences)
-		}()
-
-		// Let the timer run briefly
-		try await Task.sleep(nanoseconds: 200_000_000)  // 0.2 seconds
-
-		// Deallocate the manager
-		torrentManager = nil
-
-		// Wait a bit more to ensure timer would have fired if not cleaned up
-		try await Task.sleep(nanoseconds: 200_000_000)  // 0.2 seconds
-
-		// If we get here without crashes, timer cleanup worked
-		#expect(torrentManager == nil)
+	@Test func managerIsReleasedWithPollingEnabled() {
+		let preferences = TorrentPreferences(
+			userDefaults: UserDefaults(suiteName: UUID().uuidString), keychain: InMemoryKeychain())
+		let session = MockTorrentSession(preferences)
+		session.setMockClient(MockTorrentClient())
+		var manager: TorrentManager? = TorrentManager(session: session, preferences: preferences)
+		weak let reference = manager
+		manager = nil
+		#expect(reference == nil)
 	}
 
 	// MARK: - Error Recovery Tests

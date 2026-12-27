@@ -8,7 +8,10 @@ import TorrentPreferences
 @Observable
 public final class TorrentSession: TorrentSessionProtocol {
 	public private(set) var server: TorrentServer?
+	public private(set) var activationID = UUID()
 	private let preferences: TorrentPreferences
+	@ObservationIgnored package var onActivation: (() -> Void)?
+	private let makeClient: @MainActor (TorrentServer) throws(Error) -> any TorrentClient
 	package private(set) var needsRestoration = true
 
 	public private(set) var client: any TorrentClient = NullTorrentClient()
@@ -24,7 +27,11 @@ public final class TorrentSession: TorrentSessionProtocol {
 		try? restoreSelection()
 	}
 
-	package init(deferredRestoration preferences: TorrentPreferences) {
+	package init(
+		deferredRestoration preferences: TorrentPreferences,
+		makeClient: @escaping @MainActor (TorrentServer) throws(Error) -> any TorrentClient = TorrentSession.client(server:)
+	) {
+		self.makeClient = makeClient
 		self.preferences = preferences
 	}
 
@@ -68,7 +75,7 @@ public final class TorrentSession: TorrentSessionProtocol {
 	}
 
 	public func setServer(_ server: TorrentServer) throws(Error) {
-		let next = try Self.client(server: server)
+		let next = try makeClient(server)
 		client = next
 		self.server = server
 		needsRestoration = false
@@ -77,6 +84,8 @@ public final class TorrentSession: TorrentSessionProtocol {
 			preferences.filterOptions.labels = []
 		}
 		preferences.selectedServerID = server.id
+		activationID = UUID()
+		onActivation?()
 	}
 
 	public private(set) var restorationError: Error?
@@ -87,11 +96,13 @@ public final class TorrentSession: TorrentSessionProtocol {
 		server = nil
 		client = NullTorrentClient()
 		preferences.selectedServerID = nil
+		activationID = UUID()
+		onActivation?()
 	}
 }
 
 extension TorrentSession {
-	static func client(server: TorrentServer) throws(Error) -> any TorrentClient {
+	package static func client(server: TorrentServer) throws(Error) -> any TorrentClient {
 		switch server.type {
 		case .deluge:
 			let decoder = JSONDecoder()

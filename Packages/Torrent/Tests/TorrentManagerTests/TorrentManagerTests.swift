@@ -108,6 +108,7 @@ class TorrentManagerTests {
 		// Verify that existing torrents were updated rather than replaced
 		// This is critical for UI performance as it avoids unnecessary view updates
 		#expect(torrentManager.torrents.count == 2)
+		#expect(torrentManager.torrents["hash1"] === initialTorrents.first)
 		#expect(torrentManager.torrents["hash1"]?.progress == 0.8)
 		#expect(torrentManager.torrents["hash2"]?.progress == 0.6)
 		#expect(mockClient.refreshCallCount == 2)
@@ -169,12 +170,19 @@ class TorrentManagerTests {
 		#expect(mockClient.refreshCallCount == 1)
 	}
 
+	private func load(_ torrents: [StandardTorrent]) async throws {
+		mockClient.refreshResult = (torrents, [])
+		try await torrentManager.refresh()
+		mockClient.refreshCallCount = 0
+	}
+
 	// MARK: - Torrent Action Tests
 
 	@Test("Resume torrents calls session and refreshes")
 	func resumeTorrentsCallsSessionAndRefreshes() async throws {
 		// Arrange
 		let testTorrents = TestDataFactory.createMultipleTorrents(count: 2)
+		try await load(testTorrents)
 		mockClient.refreshResult = (testTorrents, [])
 
 		// Act
@@ -190,6 +198,7 @@ class TorrentManagerTests {
 	func pauseTorrentsCallsSessionAndRefreshes() async throws {
 		// Arrange
 		let testTorrents = TestDataFactory.createMultipleTorrents(count: 2)
+		try await load(testTorrents)
 		mockClient.refreshResult = (testTorrents, [])
 
 		// Act
@@ -205,6 +214,7 @@ class TorrentManagerTests {
 	func deleteTorrentsCallsSessionAndRefreshes() async throws {
 		// Arrange
 		let testTorrents = TestDataFactory.createMultipleTorrents(count: 2)
+		try await load(testTorrents)
 		mockClient.refreshResult = ([], [])  // Empty after deletion
 
 		// Act
@@ -222,6 +232,7 @@ class TorrentManagerTests {
 	func verifyTorrentsCallsSessionAndRefreshes() async throws {
 		// Arrange
 		let testTorrents = TestDataFactory.createMultipleTorrents(count: 2)
+		try await load(testTorrents)
 		mockClient.refreshResult = (testTorrents, [])
 
 		// Act
@@ -237,6 +248,7 @@ class TorrentManagerTests {
 	func updateTrackersCallsSessionAndRefreshes() async throws {
 		// Arrange
 		let testTorrents = TestDataFactory.createMultipleTorrents(count: 2)
+		try await load(testTorrents)
 		mockClient.refreshResult = (testTorrents, [])
 
 		// Act
@@ -269,6 +281,7 @@ class TorrentManagerTests {
 	func pathsForTorrentCallsSession() async throws {
 		// Arrange
 		let testTorrent = TestDataFactory.createStandardTorrent()
+		try await load([testTorrent])
 		let expectedPaths = ["/path/to/file1.txt", "/path/to/file2.txt"]
 		mockClient.pathsResult = expectedPaths
 
@@ -284,6 +297,7 @@ class TorrentManagerTests {
 	func refreshFilesForTorrentCallsSession() async throws {
 		// Arrange
 		let testTorrent = TestDataFactory.createStandardTorrent()
+		try await load([testTorrent])
 		let expectedFiles = TestDataFactory.createMultipleTorrentFiles(count: 3)
 		mockClient.refreshFilesResult = expectedFiles
 
@@ -460,6 +474,7 @@ class TorrentManagerTests {
 	func torrentActionsHandleClientErrorsGracefully() async throws {
 		// Arrange
 		let testTorrents = TestDataFactory.createMultipleTorrents(count: 1)
+		try await load(testTorrents)
 		mockClient.resumeResult = .failure(TorrentClientError.deluge(.response(.unauthenticated)))
 
 		// Act & Assert
@@ -475,6 +490,7 @@ class TorrentManagerTests {
 	func verifyHandlesClientErrorsGracefully() async throws {
 		// Arrange
 		let testTorrents = TestDataFactory.createMultipleTorrents(count: 1)
+		try await load(testTorrents)
 		mockClient.verifyResult = .failure(TorrentClientError.deluge(.response(.unauthenticated)))
 
 		// Act & Assert
@@ -490,6 +506,7 @@ class TorrentManagerTests {
 	func updateTrackersHandlesClientErrorsGracefully() async throws {
 		// Arrange
 		let testTorrents = TestDataFactory.createMultipleTorrents(count: 1)
+		try await load(testTorrents)
 		mockClient.updateTrackersResult = .failure(TorrentClientError.deluge(.response(.unauthenticated)))
 
 		// Act & Assert
@@ -571,5 +588,73 @@ class TorrentManagerTests {
 		let filtered = torrentManager.filteredTorrents
 		#expect(filtered.count == 1)
 		#expect(filtered.first?.name == "Movie [2024] 4K")
+	}
+
+	@Test func switchRejectsLateSnapshotAndOldCommands() async throws {
+		let old = TestDataFactory.createStandardTorrent(hash: "shared", name: "Old")
+		try await load([old])
+		mockClient.refreshResult = ([], [])
+		let gate = RefreshGate()
+		mockClient.beforeRefresh = { await gate.wait() }
+		let pending = Task { try await torrentManager.refresh() }
+		await gate.started()
+
+		let next = MockTorrentClient()
+		try mockSession.setServer(TestDataFactory.createServer(name: "Next"))
+		mockSession.setMockClient(next)
+		let current = TorrentManager(session: mockSession, preferences: mockPreferences)
+		let new = TestDataFactory.createStandardTorrent(hash: "shared", name: "New")
+		next.refreshResult = ([new], [])
+		try await current.refresh()
+		gate.resume()
+		try await pending.value
+
+		#expect(torrentManager.torrents["shared"] === old)
+		#expect(current.torrents["shared"] === new)
+		for manager in [torrentManager, current] {
+			await #expect(throws: TorrentClientError.self) {
+				try await manager.delete([old], removeData: true)
+			}
+		}
+		#expect(next.removeCallCount == 0)
+		#expect(mockClient.removeCallCount == 0)
+	}
+
+	@Test func newestRequestWins() async throws {
+		let gate = RefreshGate()
+		mockClient.beforeRefresh = { await gate.wait() }
+		let pending = Task { try await torrentManager.refresh() }
+		await gate.started()
+		mockClient.beforeRefresh = nil
+		try await load([TestDataFactory.createStandardTorrent()])
+		gate.resume()
+		try await pending.value
+		#expect(torrentManager.torrents.count == 1)
+	}
+
+	@Test func pollingSleepsBetweenLoadsAndStopsOnCancellation() async {
+		await torrentManager.poll(interval: 2) { duration in
+			#expect(duration == .seconds(2))
+			throw CancellationError()
+		}
+		#expect(mockClient.refreshCallCount == 1)
+	}
+}
+
+@MainActor
+private final class RefreshGate {
+	private var continuation: CheckedContinuation<Void, Never>?
+
+	func wait() async {
+		await withCheckedContinuation { continuation = $0 }
+	}
+
+	func started() async {
+		while continuation == nil { await Task.yield() }
+	}
+
+	func resume() {
+		continuation?.resume()
+		continuation = nil
 	}
 }

@@ -14,8 +14,11 @@ public struct TorrentMapper {
 		)
 	}
 
-	private static func filter(_ values: [StandardTorrent], using filter: TorrentFilterOptions, query: String)
-		-> [StandardTorrent] {
+	private static func filter(
+		_ values: [StandardTorrent],
+		using filter: TorrentFilterOptions,
+		query: String
+	) -> [StandardTorrent] {
 		var filtered = values
 
 		if !filter.states.isEmpty {
@@ -33,8 +36,9 @@ public struct TorrentMapper {
 		if !query.isEmpty {
 			let trimmed = (query as NSString).trimmingCharacters(in: CharacterSet.whitespaces)
 			if !trimmed.isEmpty {
+				let needle = normalize(trimmed)
 				filtered = filtered.filter { value in
-					Self.search(needle: trimmed, haystack: value.name)
+					normalize(value.name).contains(needle)
 				}
 			}
 		}
@@ -42,15 +46,8 @@ public struct TorrentMapper {
 		return filtered
 	}
 
-	private static func search(needle: String, haystack: String) -> Bool {
-		let delimiters = CharacterSet([" ", ".", "-", "_"])
-		let normalizedNeedle = needle.lowercased().components(separatedBy: delimiters).joined(separator: " ")
-		let normalizedHaystack = haystack.lowercased().components(separatedBy: delimiters).joined(separator: " ")
-		return normalizedHaystack.contains(normalizedNeedle)
-	}
-
-	static func sort(_ values: [StandardTorrent]) {
-
+	private static func normalize(_ text: String) -> String {
+		text.lowercased().components(separatedBy: CharacterSet([" ", ".", "-", "_"])).joined(separator: " ")
 	}
 
 	private static func sort(

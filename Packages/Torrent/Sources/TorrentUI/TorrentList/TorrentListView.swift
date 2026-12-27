@@ -24,13 +24,12 @@ public struct TorrentListView: View {
 
 		torrentList
 			.environment(\.editMode, $editMode)
-			.refreshable { refresh() }
-			.onAppear { refresh() }
+			.refreshable { await refresh() }
 			// Must sit inside the searchable scope, so before .searchable in the chain.
 			.background { SearchActivityReader(isSearchActive: $isSearchActive) }
 			.searchable(text: $manager.searchQuery)
 			.safeAreaBar(edge: .bottom) { editingActionsBar }
-			.navigationTitle(session.server?.name ?? "Torrents")
+			.navigationTitle(manager.serverName)
 			.overlay {
 				if manager.filteredTorrents.isEmpty && !manager.searchQuery.isEmpty {
 					ContentUnavailableView.search
@@ -84,14 +83,8 @@ public struct TorrentListView: View {
 		}
 	}
 
-	func refresh() {
-		Task {
-			do throws(TorrentClientError) {
-				try await manager.refresh()
-			} catch {
-				model.present(error, operation: .refresh)
-			}
-		}
+	func refresh() async {
+		do { try await manager.refresh() } catch { model.present(error, operation: .refresh) }
 	}
 }
 
