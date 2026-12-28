@@ -2,7 +2,15 @@ import SonarrAPI
 import SwiftUI
 
 @MainActor @Observable final class Lookup {
-	var term = "" { didSet { token = nil; rows = []; message = nil; busy = false } }
+	var term = "" {
+		didSet {
+			guard term != oldValue else { return }
+			token = nil
+			rows = []
+			message = nil
+			busy = !term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+		}
+	}
 	var rows: [LookupHit] = []
 	var busy = false
 	var message: String?
@@ -14,14 +22,16 @@ import SwiftUI
 		token = current
 		busy = true
 		message = nil
-		defer { if token == current { busy = false } }
+
 		do {
 			try await Task.sleep(for: delay)
 			let hits = try await client.lookup(query)
 			guard token == current, !Task.isCancelled else { return }
 			rows = hits
+			busy = false
 		} catch {
 			guard token == current, !Task.isCancelled, !(error is CancellationError) else { return }
+			busy = false
 			if case Failure.server(429) = error {
 				message = "Too many searches. Wait a moment and retry."
 			} else {
