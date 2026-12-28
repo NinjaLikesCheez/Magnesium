@@ -72,6 +72,8 @@ jobs:
             scheme: Common-Package
           - package: MagnesiumModule
             scheme: MagnesiumModule
+          - package: Sonarr
+            scheme: Sonarr-Package
           - package: Torrent
             scheme: Torrent-Package
     steps:

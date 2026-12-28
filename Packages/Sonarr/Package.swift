@@ -11,6 +11,8 @@ let package = Package(
 	dependencies: [.package(path: "../MagnesiumModule")],
 	targets: [
 		.target(name: "SonarrAPI"),
+		.testTarget(name: "SonarrAPITests", dependencies: ["SonarrAPI"]),
+		.testTarget(name: "SonarrUITests", dependencies: ["SonarrUI"]),
 		.target(
 			name: "SonarrUI",
 			dependencies: ["MagnesiumModule", "SonarrAPI"],

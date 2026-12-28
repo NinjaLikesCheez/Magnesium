@@ -1,0 +1,129 @@
+import Foundation
+
+public enum Failure: Error, Equatable {
+	case address, key, path, login, tls, offline, timeout, redirect, unsupported, invalidResponse
+	case validation([FieldIssue]), server(Int)
+}
+
+public struct FieldIssue: Decodable, Sendable, Equatable {
+	public let propertyName: String
+	public let errorCode: String?
+}
+
+public struct Page<Record: Decodable & Sendable>: Decodable, Sendable {
+	public let page, pageSize, totalRecords: Int
+	public let records: [Record]
+}
+
+public struct Status: Decodable, Sendable {
+	public let appName, version: String
+	public let instanceName: String?
+	public var supportsLibrary: Bool { version.hasPrefix("4.") }
+}
+
+final class RedirectBlocker: NSObject, URLSessionTaskDelegate {
+	func urlSession(
+		_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+		newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+	) {
+		completionHandler(nil)
+	}
+}
+
+public struct Client: Sendable {
+	public typealias Transport = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
+	private let base: URL
+	private let key: @Sendable () async throws -> String
+	private let transport: Transport
+	private static let session: URLSession = {
+		let config = URLSessionConfiguration.ephemeral
+		config.urlCache = nil
+		config.httpCookieStorage = nil
+		config.urlCredentialStorage = nil
+		return URLSession(configuration: config)
+	}()
+
+	public init(
+		address: String, key: @escaping @Sendable () async throws -> String,
+		transport: Transport? = nil
+	) throws {
+		guard let url = URL(string: address, encodingInvalidCharacters: false),
+			["http", "https"].contains(url.scheme?.lowercased()), url.host?.isEmpty == false,
+			url.user == nil, url.password == nil, url.query == nil, url.fragment == nil
+		else { throw Failure.address }
+		self.base = url.appending(path: "api/v3")
+		self.key = key
+		self.transport =
+			transport ?? { request in
+				let (data, response) = try await Self.session.data(for: request, delegate: RedirectBlocker())
+				guard let http = response as? HTTPURLResponse else { throw Failure.invalidResponse }
+				return (data, http)
+			}
+	}
+
+	public func probe() async throws -> Status {
+		let status: Status = try await get("system/status")
+		guard status.appName.lowercased() == "sonarr", status.supportsLibrary else { throw Failure.unsupported }
+		return status
+	}
+
+	public func get<Value: Decodable & Sendable>(_ path: String, query: [URLQueryItem] = []) async throws -> Value {
+		let data = try await fetch(path, query: query)
+		guard let value = try? JSONDecoder().decode(Value.self, from: data) else { throw Failure.invalidResponse }
+		try Task.checkCancellation()
+		return value
+	}
+
+	public typealias Query = [URLQueryItem]
+	public func fetch(_ path: String, query: Query = [], method: String = "GET", body: Data? = nil) async throws -> Data {
+		try Task.checkCancellation()
+		guard !path.contains(".."), !path.contains(":"), !path.hasPrefix("/"),
+			!query.contains(where: { $0.name.lowercased() == "apikey" })
+		else { throw Failure.path }
+		let url = base.appending(path: path).appending(queryItems: query)
+		var request = URLRequest(url: url)
+		request.httpMethod = method
+		request.httpBody = body
+		if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+		do {
+			let secret = try await key()
+			guard !secret.isEmpty, secret.utf8.allSatisfy({ (33...126).contains($0) }) else { throw Failure.key }
+			request.setValue(secret, forHTTPHeaderField: "X-Api-Key")
+			try Task.checkCancellation()
+			let (data, response) = try await transport(request)
+			try Task.checkCancellation()
+			return try Self.validate(data, response)
+		} catch {
+			if Task.isCancelled || error is CancellationError { throw CancellationError() }
+			if let failure = error as? Failure { throw failure }
+			switch (error as? URLError)?.code {
+			case .cancelled: throw CancellationError()
+			case .timedOut: throw Failure.timeout
+			case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
+				.serverCertificateHasUnknownRoot, .serverCertificateNotYetValid, .clientCertificateRejected,
+				.clientCertificateRequired:
+				throw Failure.tls
+			default: throw Failure.offline
+			}
+		}
+	}
+
+	private static func validate(_ data: Data, _ response: HTTPURLResponse) throws -> Data {
+		switch response.statusCode {
+		case 200..<300:
+			let prefix = String(bytes: data.prefix(128), encoding: .utf8) ?? ""
+			let markup = prefix.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<")
+			if response.mimeType == "text/html" || markup {
+				throw Failure.login
+			}
+			return data
+		case 300..<400: throw Failure.redirect
+		case 401, 403: throw Failure.key
+		case 404: throw Failure.path
+		case 400:
+			if let issues = try? JSONDecoder().decode([FieldIssue].self, from: data) { throw Failure.validation(issues) }
+			fallthrough
+		default: throw Failure.server(response.statusCode)
+		}
+	}
+}
