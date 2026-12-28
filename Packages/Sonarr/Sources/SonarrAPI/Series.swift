@@ -1,0 +1,24 @@
+import Foundation
+
+public struct Series: Decodable, Sendable, Identifiable {
+	public let id: Int
+	public let title: String
+	public let year: Int?
+	public let monitored: Bool
+	public let status, added, nextAiring: String?
+	public let alternateTitles: [NamedTitle]?
+	public let statistics: ProgressStats?
+	public struct NamedTitle: Decodable, Sendable { public let title: String }
+}
+
+public struct ProgressStats: Decodable, Sendable {
+	public let episodeCount, episodeFileCount: Int
+	public let sizeOnDisk: Int64?
+	public var missing: Int { max(0, episodeCount - episodeFileCount) }
+	public var fraction: Double? { episodeCount > 0 ? min(1, Double(episodeFileCount) / Double(episodeCount)) : nil }
+}
+
+extension Client {
+	public func series() async throws -> [Series] { try await get("series") }
+	public func poster(_ id: Int) async throws -> Data { try await fetch("mediacover/\(id)/poster-250.jpg") }
+}

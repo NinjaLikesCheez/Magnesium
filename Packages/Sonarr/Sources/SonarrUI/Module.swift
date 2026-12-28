@@ -13,6 +13,7 @@ extension ModuleDefinition {
 			allowsMultiple: true,
 			cleanup: { id in
 				try Vault(id: id, store: store).forget()
+				UserDefaults.standard.removeObject(forKey: Library.preferenceKey(id))
 			},
 			make: { id in
 				SonarrModule(session: Session(vault: Vault(id: id, store: store)))
@@ -22,6 +23,7 @@ extension ModuleDefinition {
 
 @Observable @MainActor final class Session {
 	let vault: Vault
+	private(set) var library: Library?
 	private(set) var client: Client?
 	private(set) var revision = UUID()
 	private(set) var restored = false
@@ -31,12 +33,15 @@ extension ModuleDefinition {
 		guard !restored else { return }
 		do {
 			client = try vault.load()?.client()
+			library = client.map { Library(id: vault.id, client: $0) }
 			restored = true
 			problem = nil
 		} catch { problem = Problem(error) }
 	}
 	func reconnect() {
 		revision = UUID()
+		library?.stop()
+		library = nil
 		client = nil
 		restored = false
 		restore()
@@ -50,8 +55,8 @@ private struct SonarrModule: MagnesiumFeatureModule {
 			Group {
 				if let problem = session.problem {
 					ProblemView(problem: problem, retry: session.restore)
-				} else if session.client != nil {
-					ContentUnavailableView("Connected", systemImage: "tv")
+				} else if let library = session.library {
+					LibraryView(model: library)
 				} else if session.restored {
 					ConnectionForm(vault: session.vault, name: name, changed: session.reconnect)
 				} else {
