@@ -7,7 +7,7 @@ import SwiftUI
 extension ModuleDefinition {
 	public static func torrents(defaults: UserDefaults, keychain: any Keychain = SystemKeychain()) -> Self {
 		Self(
-			id: "torrents", title: "Torrents", systemImage: "arrow.down.circle", summary: "Deluge servers",
+			id: "torrents", title: "Torrents", icon: Image("DelugeLogo", bundle: .module), summary: "Deluge servers",
 			migrate: {
 				let preferences = TorrentPreferences(userDefaults: defaults, keychain: keychain)
 				return !preferences.servers.isEmpty

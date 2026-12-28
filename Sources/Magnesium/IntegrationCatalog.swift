@@ -1,3 +1,4 @@
+import Foundation
 import LidarrUI
 import MagnesiumModule
 import ProwlarrUI
@@ -7,10 +8,10 @@ import TorrentUI
 
 extension IntegrationStore {
 	@MainActor
-	static func live() -> IntegrationStore {
+	static func live(defaults: UserDefaults = .standard) -> IntegrationStore {
 		IntegrationStore(
-			catalog: [.torrents(defaults: .standard), .sonarr, .radarr, .lidarr, .prowlarr],
-			defaults: .standard
+			catalog: [.torrents(defaults: defaults), .sonarr, .radarr, .lidarr, .prowlarr],
+			defaults: defaults
 		)
 	}
 }

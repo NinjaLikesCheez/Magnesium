@@ -1,7 +1,8 @@
 import MagnesiumModule
+import SwiftUI
 
 extension ModuleDefinition {
 	public static var lidarr: Self {
-		.preview(id: "lidarr", title: "Lidarr", systemImage: "music.note", summary: "Music")
+		.preview(id: "lidarr", title: "Lidarr", icon: Image("LidarrLogo", bundle: .module), summary: "Music")
 	}
 }

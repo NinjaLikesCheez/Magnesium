@@ -1,6 +1,12 @@
 import MagnesiumModule
 import SwiftUI
 
+extension ModuleDefinition {
+	var rowIcon: some View {
+		icon.resizable().scaledToFit().frame(width: 32, height: 32).accessibilityHidden(true)
+	}
+}
+
 struct IntegrationCatalogSection: View {
 	@Environment(IntegrationStore.self) private var integrations
 	var didAdd: () -> Void = {}
@@ -12,11 +18,7 @@ struct IntegrationCatalogSection: View {
 					if integrations.add(definition.id) != nil { didAdd() }
 				} label: {
 					HStack(spacing: 12) {
-						Image(systemName: definition.systemImage)
-							.font(.title2)
-							.frame(width: 32)
-							.foregroundStyle(.tint)
-							.accessibilityHidden(true)
+						definition.rowIcon
 						VStack(alignment: .leading, spacing: 3) {
 							Text(definition.title).font(.body.weight(.medium))
 							Text(definition.isPreview ? "\(definition.summary) · Preview" : definition.summary)

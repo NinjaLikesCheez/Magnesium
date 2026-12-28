@@ -75,8 +75,9 @@ struct SettingsListView: View {
 				Button {
 					model.destination = .settings(item.id)
 				} label: {
-					HStack {
-						Label(item.name, systemImage: item.definition.systemImage)
+					HStack(spacing: 12) {
+						item.definition.rowIcon
+						Text(item.name)
 						Spacer()
 						Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary)
 					}
