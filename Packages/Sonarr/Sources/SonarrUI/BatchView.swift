@@ -45,6 +45,7 @@ struct BatchView: View {
 							Text(show.title); Text(show.path ?? "").font(.caption)
 						}
 					}
+					NavigationLink("Review Renames") { OrganizeView(library: library, shows: selected) }
 					NavigationLink("Remove Selected Series") { RemoveShows(library: library, shows: selected) }
 					Button("Apply Changes") { review = true }.disabled((try? draft.payload(ids)) == nil)
 				}
