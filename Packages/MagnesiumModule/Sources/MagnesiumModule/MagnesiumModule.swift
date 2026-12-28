@@ -1,25 +1,64 @@
-// The Swift Programming Language
-// https://docs.swift.org/swift-book
 import SwiftUI
 
+/// A module owns its entire navigation stack, including setup and recovery.
+/// Settings are pushed onto the host's settings stack.
 @MainActor
-public protocol MagnesiumFeatureModule<EntryPoint, SettingsFlow, OnboardingFlow>: Identifiable {
-	associatedtype EntryPoint: View
-	associatedtype SettingsFlow: View
-	associatedtype OnboardingFlow: View
+public protocol MagnesiumFeatureModule {
+	associatedtype Root: View
+	associatedtype Settings: View
 
-	var name: String { get }
-	var icon: Image { get }
-
-	var isEnabled: Bool { get }
-
-	var entry: EntryPoint { get }
-	var settings: SettingsFlow { get }
-	var onboarding: OnboardingFlow { get }
-
-	func reset() throws
+	func root(name: String, menu: AnyView) -> Root
+	var settings: Settings { get }
 }
 
-extension MagnesiumFeatureModule {
-	var id: String { name }
+/// Metadata is available without starting a session or constructing a feature.
+@MainActor
+public struct ModuleDefinition: Identifiable {
+	public let id: String
+	public let title: String
+	public let systemImage: String
+	public let summary: String
+	public let isPreview: Bool
+	public let allowsMultiple: Bool
+	let migrate: @MainActor () -> Bool
+	let make: @MainActor (UUID) -> any MagnesiumFeatureModule
+
+	public init(
+		id: String, title: String, systemImage: String, summary: String,
+		isPreview: Bool = false, allowsMultiple: Bool = false,
+		migrate: @escaping @MainActor () -> Bool = { false },
+		make: @escaping @MainActor (UUID) -> any MagnesiumFeatureModule
+	) {
+		self.id = id
+		self.title = title
+		self.systemImage = systemImage
+		self.summary = summary
+		self.isPreview = isPreview
+		self.allowsMultiple = allowsMultiple
+		self.migrate = migrate
+		self.make = make
+	}
+}
+
+/// The switcher stays on the root screen, leaving pushed screens' back buttons alone.
+public struct ModuleStack<Content: View>: View {
+	private let menu: AnyView
+	private let content: Content
+
+	public init(menu: AnyView, @ViewBuilder content: () -> Content) {
+		self.menu = menu
+		self.content = content()
+	}
+
+	public var body: some View {
+		NavigationStack {
+			content.toolbar {
+				#if os(macOS)
+					ToolbarItem(placement: .navigation) { menu }
+				#else
+					ToolbarItem(placement: .topBarLeading) { menu }
+				#endif
+			}
+		}
+	}
 }

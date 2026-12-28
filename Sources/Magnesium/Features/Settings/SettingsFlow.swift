@@ -6,7 +6,6 @@
 //
 
 import SwiftUI
-import TorrentUI
 
 struct SettingsFlow: View {
 	var body: some View {

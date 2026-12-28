@@ -1,13 +1,13 @@
 import Common
 import Logging
+import MagnesiumModule
 import Sentry
 import SentrySwiftUI
 import SwiftUI
-import TorrentUI
 
 @main
 struct MagnesiumApp: App {
-	@State var appModules: AppModules = .shared
+	@State private var integrations = IntegrationStore.live()
 
 	init() {
 		SentrySDK.start { options in
@@ -57,7 +57,7 @@ struct MagnesiumApp: App {
 	var body: some Scene {
 		WindowGroup {
 			AppView()
-				.environment(appModules)
+				.environment(integrations)
 				.sentryTrace()
 		}
 	}

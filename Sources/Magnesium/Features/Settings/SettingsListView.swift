@@ -1,69 +1,116 @@
-import Common
-import CommonUI
+import MagnesiumModule
 import SwiftUI
 import SwiftUINavigation
-import TorrentUI
 
-public struct SettingsListView: View {
-	@Environment(AppModules.self) private var modules: AppModules
+struct SettingsListView: View {
+	@Environment(IntegrationStore.self) private var integrations
 	@Environment(\.dismiss) private var dismiss
-
+	@Environment(\.editMode) private var editMode
 	@State private var model = Model()
 
-	public var body: some View {
-		@Bindable var model = model
-
+	var body: some View {
 		List {
-			modulesSection
+			if !integrations.installed.isEmpty {
+				installedSection
+			}
+			if editMode?.wrappedValue.isEditing != true {
+				IntegrationCatalogSection { dismiss() }
+			}
 		}
-		.navigationTitle("Settings")
-		.navigationDestination(item: $model.destination.moduleSettings) { moduleType in
-			switch moduleType {
-			case let .torrent(module):
-				module.settings
+		.navigationTitle("Integrations")
+		.navigationDestination(item: $model.destination.settings) { id in
+			if let item = integrations.installed.first(where: { $0.id == id }) {
+				item.settings
+					.toolbar {
+						Button("Rename", systemImage: "pencil") {
+							model.name = item.name
+							model.sheet = .rename(item)
+						}
+					}
+					.sheet(item: $model.sheet.rename) { item in
+						renameForm(item)
+					}
 			}
 		}
 		.toolbar {
-			#if os(macOS)
-				ToolbarItem(placement: .primaryAction) {
-					Button("Done") {
-						dismiss()
-					}
-				}
-			#else
-				ToolbarItem(placement: .topBarTrailing) {
-					Button("Done") {
-						dismiss()
-					}
-				}
-			#endif
-		}
-	}
-
-	var modulesSection: some View {
-		Section("Modules") {
-			ForEach(modules.modules) { module in
-				NavigationButton(module.rawValue.name) {
-					model.destination = .moduleSettings(module)
-				}
+			ToolbarItem(placement: .cancellationAction) {
+				if !integrations.installed.isEmpty { EditButton() }
+			}
+			ToolbarItem(placement: .confirmationAction) {
+				Button("Close", systemImage: "xmark") { dismiss() }
 			}
 		}
 	}
 
-}
+	private func renameForm(_ item: Integration) -> some View {
+		NavigationStack {
+			Form {
+				Section {
+					TextField("Name", text: $model.name)
+				} footer: {
+					Text("Choose a unique name for this integration.")
+				}
+			}
+			.navigationTitle("Rename Integration")
+			.navigationBarTitleDisplayMode(.inline)
+			.toolbar {
+				ToolbarItem(placement: .cancellationAction) {
+					Button("Cancel") { model.sheet = nil }
+				}
+				ToolbarItem(placement: .confirmationAction) {
+					Button("Save") {
+						integrations.rename(item.id, to: model.name)
+						model.sheet = nil
+					}
+					.disabled(!integrations.canRename(item.id, to: model.name))
+				}
+			}
+		}
+		.presentationDetents([.medium, .large])
+	}
 
-extension SettingsListView {
+	private var installedSection: some View {
+		Section {
+			ForEach(integrations.installed) { item in
+				Button {
+					model.destination = .settings(item.id)
+				} label: {
+					HStack {
+						Label(item.name, systemImage: item.definition.systemImage)
+						Spacer()
+						Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary)
+					}
+					.contentShape(Rectangle())
+				}
+				.buttonStyle(.plain)
+			}
+			.onMove(perform: integrations.move)
+			.onDelete { offsets in
+				let items = integrations.installed
+				for offset in offsets { integrations.remove(items[offset].id) }
+				if integrations.installed.isEmpty { editMode?.wrappedValue = .inactive }
+			}
+		} header: {
+			Text("My Integrations")
+		} footer: {
+			Text("Tap an integration for settings. Edit to reorder or remove. Removing an integration keeps saved servers.")
+		}
+	}
+
 	@Observable
 	final class Model {
 		var destination: Destination?
+		var sheet: Sheet?
+		var name = ""
 
-		init() {}
-
-		/// Navigation destinations for the Settings feature.
 		@CasePathable
-		enum Destination: Hashable {
-			case moduleSettings(AppModules.ModuleType)
+		enum Sheet {
+			case rename(Integration)
 		}
 
+		@CasePathable
+		enum Destination: Hashable {
+			case settings(UUID)
+		}
 	}
 }

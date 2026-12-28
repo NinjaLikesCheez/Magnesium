@@ -232,7 +232,6 @@ struct FormattersTests {
 		@Test("Byte formatter handles different locales")
 		@MainActor
 		func byteFormatterHandlesDifferentLocales() {
-			Current.locale = Locale(identifier: "fr_FR")
 			// Test that byte formatter works regardless of locale
 			let result = 1024.formatted(Formatters.bytes.locale(.init(identifier: "fr_FR")))
 
