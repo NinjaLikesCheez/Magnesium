@@ -5,6 +5,7 @@ struct ServerPreferences: View {
 	let client: Client
 	let server: String
 	let section: ServerConfig
+	var backupOnly = false
 	@State var unixHost = false
 	@State var examples: [String: String]?
 	@State var previewFailure: String?
@@ -24,7 +25,13 @@ struct ServerPreferences: View {
 			if let message { Text(message) }
 			if let draft {
 				switch section {
-				case .host: hostSettings
+				case .host:
+					if backupOnly {
+						entry("backupFolder", "Folder"); entry("backupInterval", "Interval (days)")
+						entry("backupRetention", "Retention (days)")
+					} else {
+						hostSettings
+					}
 				case .ui: web
 				case .naming: naming
 				case .media: media
