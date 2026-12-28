@@ -163,7 +163,7 @@ jobs:
       - name: Build
         run: |
           xcodebuild build \
-            -project Magnesium.xcodeproj \
+            -project Magnesium.xcodeproj -onlyUsePackageVersionsFromResolvedFile \
             -scheme Magnesium \
             -destination "${{ matrix.destination }}" \
             CODE_SIGNING_ALLOWED=NO \
@@ -217,7 +217,7 @@ jobs:
       - name: Run app-level tests
         run: |
           xcodebuild test \
-            -project Magnesium.xcodeproj \
+            -project Magnesium.xcodeproj -onlyUsePackageVersionsFromResolvedFile \
             -scheme Magnesium \
             -only-testing:MagnesiumTests \
             -destination "platform=iOS Simulator,name=iPhone 17" \

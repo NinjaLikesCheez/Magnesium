@@ -70,6 +70,13 @@
     {
       "target" : {
         "containerPath" : "container:Packages\/Torrent",
+        "identifier" : "TorrentUITests",
+        "name" : "TorrentUITests"
+      }
+    },
+    {
+      "target" : {
+        "containerPath" : "container:Packages\/Torrent",
         "identifier" : "TorrentManagerTests",
         "name" : "TorrentManagerTests"
       }

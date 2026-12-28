@@ -37,6 +37,7 @@ public struct Panel<Item: PanelItem, PanelContent: View>: ViewModifier {
 	/// (e.g. a "Done" button's action) plays the close animation first instead of instantly
 	/// tearing down the cover.
 	@State private var presentedItem: Item?
+	@State private var dismissal: Task<Void, Never>?
 
 	private var panelSpringResponse: Double {
 		isPresented ? 0.25 : 0.15
@@ -88,6 +89,11 @@ public struct Panel<Item: PanelItem, PanelContent: View>: ViewModifier {
 			}
 			.onChange(of: self.item) { _, newItem in
 				if let newItem {
+					dismissal?.cancel()
+					if presentedItem != nil {
+						presentPanel(for: newItem)
+						return
+					}
 					self.content = AnyView(contentBuilder(newItem))
 					if self.presentedItem == nil {
 						// Suppress animation on the `fullScreenCover` presentation itself so
@@ -111,11 +117,9 @@ public struct Panel<Item: PanelItem, PanelContent: View>: ViewModifier {
 	private func presentPanel(for item: Item) {
 		self.content = AnyView(self.contentBuilder(item))
 
-		Task {
-			withAnimation {
-				self.isPresented = true
-				self.panelOpenAnimationProgress = 1.0
-			}
+		withAnimation {
+			self.isPresented = true
+			self.panelOpenAnimationProgress = 1.0
 		}
 	}
 
@@ -127,8 +131,10 @@ public struct Panel<Item: PanelItem, PanelContent: View>: ViewModifier {
 			self.panelOpenAnimationProgress = 0.0
 		}
 
-		Task {
+		dismissal?.cancel()
+		dismissal = Task { @MainActor in
 			try? await Task.sleep(for: .seconds(panelSpringResponse))
+			guard !Task.isCancelled, item == nil else { return }
 			self.presentedItem = nil
 		}
 	}

@@ -117,7 +117,7 @@ extension TorrentDetailView {
 		/// Records a client failure for Sentry, then presents it in the error panel.
 		public func present(_ error: TorrentClientError, operation: ErrorReporting.Operation) {
 			ErrorReporting.capture(error, feature: .client, operation: operation)
-			self.error = .clientError(error)
+			self.error = .clientError(ClientFailure(error))
 		}
 
 		/// Stack-navigation targets for the TorrentDetail screen. Currently a leaf with nothing to
@@ -128,7 +128,7 @@ extension TorrentDetailView {
 		/// Modal error presentations for the TorrentDetail screen.
 		@CasePathable
 		public enum Error: Hashable {
-			case clientError(TorrentClientError)
+			case clientError(ClientFailure)
 		}
 
 		@CasePathable

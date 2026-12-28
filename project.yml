@@ -1,6 +1,7 @@
 name: Magnesium
 options:
   minimumXcodeGenVersion: 2.42.0
+  postGenCommand: mkdir -p Magnesium.xcodeproj/project.xcworkspace/xcshareddata/swiftpm && cp config/Package.resolved Magnesium.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 configFiles:
   Debug: config/Debug.xcconfig
   Release: config/Release.xcconfig
@@ -20,7 +21,7 @@ packages:
   QBittorrent:
     # path: ../QBittorrent-Swift
     url: https://github.com/NinjaLikesCheez/QBittorrent-Swift
-    branch: main
+    exactVersion: 0.0.2
   swift-navigation:
     url: https://github.com/pointfreeco/swift-navigation
     from: 2.4.1
@@ -33,7 +34,7 @@ packages:
     from: 1.6.2
   Sentry:
     url: https://github.com/getsentry/sentry-cocoa
-    from: 9.21.0
+    exactVersion: 9.21.0
 targets:
   Magnesium:
     type: application
