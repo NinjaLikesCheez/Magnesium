@@ -59,6 +59,7 @@ struct ServerSection<Value: Sendable, Content: View>: View {
 struct ServerOverview: View {
 	let client: Client
 	let jobs: Jobs
+	@State private var aggregate: LibraryStats?
 	@State var support: Client.Compatibility?
 	@State private var status = ServerSnapshot<HostStatus>()
 	@State private var health = ServerSnapshot<[HealthNotice]>()
@@ -70,6 +71,7 @@ struct ServerOverview: View {
 			ServerSection(title: "Authenticated status", snapshot: status, refresh: readStatus) { host in
 				LabeledContent(host.instanceName ?? "Sonarr", value: host.version)
 				field("Branch", host.branch)
+				if let aggregate { NavigationLink("Library Statistics") { StatisticsView(client: client, initial: aggregate) } }
 				if host.version.hasPrefix("5.") {
 					Text(
 						support == .previewReads
@@ -139,7 +141,11 @@ struct ServerOverview: View {
 	}
 	private func readStatus() async {
 		await status.refresh { try await client.hostStatus() }
-		if status.value?.version.hasPrefix("5.") == true { support = try? await client.compatibility() }
+		aggregate = nil
+		if status.value?.version.hasPrefix("5.") == true {
+			support = try? await client.compatibility()
+			if support == .previewReads { aggregate = try? await client.statistics(StatsFilter()) }
+		}
 	}
 	private func readHealth() async { await health.refresh { try await client.health() } }
 	private func readDisks() async { await disks.refresh { try await client.storage() } }
