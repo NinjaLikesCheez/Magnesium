@@ -5,6 +5,7 @@ struct BackupsView: View {
 	let client: Client
 	let jobs: Jobs
 	let server: String
+	let changed: () -> Void
 	@State private var rows: [Wire] = []
 	@State private var busy = false
 	@State private var message = ""
@@ -18,6 +19,7 @@ struct BackupsView: View {
 				if busy { ProgressView() }
 				if !message.isEmpty { Text(message) }
 				Button("Create Backup") { Task { await run(create: true) } }
+				NavigationLink("Recovery") { Recovery(client: client, server: server, rows: rows, changed: changed) }
 				NavigationLink("Backup Schedule") {
 					ServerPreferences(client: client, server: server, section: .host, backupOnly: true)
 				}
