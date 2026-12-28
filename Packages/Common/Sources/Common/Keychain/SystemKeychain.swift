@@ -22,11 +22,13 @@ public final class SystemKeychain: Keychain {
 	}
 
 	public func set(_ data: Data, for query: KeychainQuery) throws(KeychainError) {
-		let rawQuery = query.rawQuery(with: [
-			kSecValueData as String: data
-		])
-		try delete(query: rawQuery)
-		try add(query: rawQuery)
+		let attributes = [kSecValueData as String: data]
+		let status = SecItemUpdate(query.rawQuery() as CFDictionary, attributes as CFDictionary)
+		if status == errSecItemNotFound {
+			try add(query: query.rawQuery(with: attributes))
+		} else if status != errSecSuccess {
+			throw .system(status)
+		}
 		changeSubject.send(.updated(query, data))
 	}
 

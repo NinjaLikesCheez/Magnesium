@@ -15,24 +15,12 @@ public struct SettingsListView: View {
 
 		List {
 			modulesSection
-
-			resetSection
 		}
 		.navigationTitle("Settings")
 		.navigationDestination(item: $model.destination.moduleSettings) { moduleType in
 			switch moduleType {
 			case let .torrent(module):
 				module.settings
-			}
-		}
-		.panel(item: $model.error) { error in
-			switch error {
-			case let .preferences(error):
-				ErrorPanelCard(error: error, primaryButtonAction: { model.error = nil })
-			case let .serverSettings(error):
-				ErrorPanelCard(error: error, primaryButtonAction: { model.error = nil })
-			case let .session(error):
-				ErrorPanelCard(error: error, primaryButtonAction: { model.error = nil })
 			}
 		}
 		.toolbar {
@@ -62,28 +50,12 @@ public struct SettingsListView: View {
 		}
 	}
 
-	var resetSection: some View {
-		Section("Reset") {
-			Button(role: .destructive) {
-				model.destination = nil
-
-				for module in modules {
-					module.rawValue.reset()
-				}
-
-				dismiss()
-			} label: {
-				Text("Reset - This is for easy debugging")
-			}
-		}
-	}
 }
 
 extension SettingsListView {
 	@Observable
 	final class Model {
 		var destination: Destination?
-		var error: Error?
 
 		init() {}
 
@@ -93,19 +65,5 @@ extension SettingsListView {
 			case moduleSettings(AppModules.ModuleType)
 		}
 
-		/// Modal error presentations for the Settings feature.
-		@CasePathable
-		enum Error: Hashable, Identifiable {
-			case preferences(TorrentPreferences.Error)
-			case serverSettings(ServerSettingsError)
-			case session(TorrentSession.Error)
-
-			var id: Self { self }
-		}
 	}
-}
-
-#Preview {
-	SettingsFlow()
-		.environment(TorrentSession(TorrentPreferences(keychain: InMemoryKeychain())))
 }

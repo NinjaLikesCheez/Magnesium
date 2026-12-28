@@ -10,6 +10,7 @@ import CommonUI
 import SwiftUI
 import SwiftUINavigation
 import TorrentUI
+
 #if canImport(UIKit)
 	import UIKit
 #endif
@@ -88,6 +89,9 @@ struct AppView: View {
 					image: "exclamationmark.triangle"
 				)
 			}
+		}
+		.onChange(of: modules.torrent.isEnabled) { _, enabled in
+			if !enabled { model.sheet = nil }
 		}
 		.panel(item: $model.error.restore) { error in
 			ErrorPanelCard(error: error, primaryButtonTitle: "Retry") {

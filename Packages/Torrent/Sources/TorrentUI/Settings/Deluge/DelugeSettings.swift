@@ -10,45 +10,44 @@ import Foundation
 import Observation
 import TorrentSession
 
-// TODO: this could probably live elsewhere
+struct DelugeSettings {
+	var id = UUID().uuidString
+	var name = ""
+	var address = ""
+	var password = ""
+	var basicAuthentication = ServerBasicAuthentication()
 
-@MainActor
-@Observable
-class DelugeSettings {
-	var name: String
-	var address: String
-	var password: String
-	var basicAuthentication: ServerBasicAuthentication
+	init() {}
 
-	init(name: String, address: String, password: String, basicAuthentication: ServerBasicAuthentication) {
-		self.name = name
-		self.address = address
-		self.password = password
-		self.basicAuthentication = basicAuthentication
+	init(server: TorrentServer) {
+		id = server.id
+		name = server.name
+		let decoder = JSONDecoder()
+		if let settings = try? decoder.decode(DelugeServerSettings.self, from: server.data) {
+			address = settings.url.absoluteString
+		}
+		if let data = server.keychainData, let secrets = try? decoder.decode(DelugeKeychainData.self, from: data) {
+			password = secrets.password
+			basicAuthentication = secrets.basicAuthentication?.toServerBasicAuthentication() ?? .init()
+		}
 	}
 
-	init() {
-		#if DEBUG
-			self.name = "Deluge"
-			self.address = "http://proxyman.debug:8112"
-			self.password = "deluge"
-			self.basicAuthentication = .init()
-		#else
-			self.name = ""
-			self.address = ""
-			self.password = ""
-			self.basicAuthentication = .init()
-		#endif
+	private var url: URL? {
+		guard let url = URL(string: address, encodingInvalidCharacters: false),
+			let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
+			let host = url.host, !host.isEmpty, url.user == nil, url.password == nil
+		else { return nil }
+		return url
 	}
 
 	var isValid: Bool {
-		!name.isEmpty && !address.isEmpty && !password.isEmpty
-			&& (basicAuthentication.username.isEmpty || !basicAuthentication.password.isEmpty)
-			|| (!basicAuthentication.username.isEmpty && !basicAuthentication.password.isEmpty)
+		!name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && url != nil && !password.isEmpty
+			&& (!basicAuthentication.enabled || basicAuthentication.toAPIClient() != nil)
 	}
 
+	@MainActor
 	func makeServer() async throws(ServerSettingsError) -> TorrentServer {
-		guard let url = URL(string: address) else {
+		guard isValid, let url else {
 			throw .invalidState(message: "Invalid URL, ensure you add http(s)://")
 		}
 
@@ -90,7 +89,8 @@ class DelugeSettings {
 		}
 
 		return .init(
-			name: name,
+			id: id,
+			name: name.trimmingCharacters(in: .whitespacesAndNewlines),
 			type: .deluge,
 			data: data,
 			keychainData: keychainData

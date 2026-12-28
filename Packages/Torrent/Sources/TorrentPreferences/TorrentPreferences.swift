@@ -14,7 +14,6 @@ import ObservableDefaults
 public final class TorrentPreferences: Preferences {
 	public var autoRefreshInterval: TimeInterval = 2.0
 
-	// TODO: Create a fork of observable defaults that allows you to transform before storing or something - servers can have keychainData which should be stored in the keychain and not in defaults
 	public var servers: [TorrentServer] = []
 
 	public var selectedServerID: String?
@@ -76,15 +75,6 @@ public extension TorrentPreferences {
 }
 
 public extension TorrentPreferences {
-	private func updateSelectedServerID() throws(Error) {
-		guard let server = try getSelectedServer() else {
-			selectedServerID = nil
-			return
-		}
-
-		selectedServerID = server.id
-	}
-
 	func getSelectedServer() throws(Error) -> TorrentServer? {
 		let servers = servers
 		let selectedID = selectedServerID
@@ -96,7 +86,7 @@ public extension TorrentPreferences {
 		try servers.map(loadCredentials)
 	}
 
-	private func loadCredentials(for server: TorrentServer) throws(Error) -> TorrentServer {
+	func loadCredentials(for server: TorrentServer) throws(Error) -> TorrentServer {
 		var server = server
 		do {
 			server.keychainData = try keychain.data(for: .server(server))
@@ -107,38 +97,31 @@ public extension TorrentPreferences {
 	}
 
 	func addOrUpdate(server: TorrentServer) throws(Error) {
-		var servers = try getServers()
+		var metadata = server
+		metadata.keychainData = nil
+		if let data = server.keychainData {
+			do {
+				try keychain.set(data, for: .server(server))
+			} catch {
+				throw .keychain(error)
+			}
+		}
 
 		if let index = servers.firstIndex(where: { $0.id == server.id }) {
-			servers[index] = server
+			servers[index] = metadata
 		} else {
-			servers.append(server)
+			servers.append(metadata)
 		}
-
-		do {
-			try keychain.removeData(for: .server(server))
-
-			if let data = server.keychainData {
-				try keychain.set(data, for: .server(server))
-			}
-		} catch {
-			throw .keychain(error)
-		}
-
-		self.servers = servers
-		try updateSelectedServerID()
 	}
 
 	func remove(server: TorrentServer) throws(Error) {
-		var servers = try getServers()
-		servers.removeAll { $0.id == server.id }
 		do {
 			try keychain.removeData(for: .server(server))
 		} catch {
 			throw .keychain(error)
 		}
-		self.servers = servers
-		try updateSelectedServerID()
+		servers.removeAll { $0.id == server.id }
+		if selectedServerID == server.id { selectedServerID = nil }
 	}
 
 	func removeServers() throws(Error) {
@@ -151,14 +134,12 @@ public extension TorrentPreferences {
 		selectedServerID = nil
 	}
 
-	func reset() {
-		guard let bundleIdentifier = Bundle.main.bundleIdentifier else { return }
-		_userDefaults.removePersistentDomain(forName: bundleIdentifier)
-
-		// In tests, the above doesn't work
-		for (key, _) in _userDefaults.dictionaryRepresentation() {
-			_userDefaults.removeObject(forKey: key)
-		}
+	func reset() throws(Error) {
+		try removeServers()
+		autoRefreshInterval = 2
+		automaticallyLookForMagnetLinks = false
+		sortOption = .init(property: .dateAdded)
+		filterOptions = .init()
 	}
 }
 

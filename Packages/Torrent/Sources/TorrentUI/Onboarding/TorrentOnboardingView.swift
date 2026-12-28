@@ -2,68 +2,42 @@ import SwiftUI
 
 struct TorrentOnboardingView: View {
 	@Environment(TorrentOnboardingFlow.Model.self) var model
+	@Environment(TorrentPreferences.self) var preferences
+	@Environment(TorrentSession.self) var session
 	@Environment(\.horizontalSizeClass) var horizontalSizeClass
+	@Environment(\.accessibilityReduceMotion) var reduceMotion
 
 	var body: some View {
-		VStack {
-			appIcon
-			headlineText
-			subtitleText
-			addClientsButton
-		}
-	}
-
-	var appIcon: some View {
-		Image("Icon")
-			.resizable()
-			.scaledToFit()
-			.cornerRadius(15)
-			.padding([.horizontal, .top], 50)
-	}
-
-	var headlineText: some View {
-		AnimatedMeshGradientView()
-			.mask {
+		ScrollView {
+			VStack(spacing: 20) {
+				Image("Icon").resizable().scaledToFit().frame(maxWidth: 180).accessibilityHidden(true)
 				Text("Magnesium")
-					.font(.system(size: 50))
-					.fontWeight(.bold)
-			}
-	}
-
-	var subtitleText: some View {
-		Text("To start, add your first torrent client")
-			.font(.subheadline)
-			.foregroundStyle(.secondary)
-	}
-
-	var addClientsButton: some View {
-		GeometryReader { reader in
-			VStack {
-				ForEach(TorrentServerType.allCases) { type in
-					Button {
-						if horizontalSizeClass == .compact {
-							model.destination = .addNewServer(type)
-						} else {
-							// On larger screens, a sheet looks better
-							model.sheet = .addNewServer(type)
+					.font(.largeTitle.bold())
+					.overlay {
+						if !reduceMotion {
+							AnimatedMeshGradientView().mask { Text("Magnesium").font(.largeTitle.bold()) }
 						}
-					} label: {
-						Text(type.rawValue)
-							.fontWeight(.bold)
-							.frame(maxWidth: .infinity)
-							.padding()
 					}
-					.backport.glassButtonStyle()
-					.buttonBorderShape(.capsule)
-					//					.padding(.vertical, 10)
-					.frame(maxWidth: reader.size.width * 0.5)
+				if let error = session.restorationError {
+					Text(error.title).font(.headline)
+					Text(error.subtitle)
+				} else {
+					Text(preferences.servers.isEmpty ? "Add your first torrent client" : "Choose a server to connect")
 				}
+				if !preferences.servers.isEmpty {
+					Button("Manage Servers") { show(.manage) }
+				}
+				Button("Add Deluge Server") { show(.addDeluge) }
 			}
-			.frame(width: reader.size.width, alignment: .center)
+			.buttonStyle(.glass)
+			.multilineTextAlignment(.center)
+			.padding()
+			.frame(maxWidth: .infinity)
 		}
+		.defaultScrollAnchor(.center, for: .alignment)
 	}
-}
 
-#Preview {
-	TorrentOnboardingView()
+	private func show(_ destination: TorrentOnboardingFlow.Model.Destination) {
+		if horizontalSizeClass == .compact { model.destination = destination } else { model.sheet = destination }
+	}
 }
