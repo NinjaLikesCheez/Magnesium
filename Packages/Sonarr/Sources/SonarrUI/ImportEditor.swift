@@ -51,7 +51,7 @@ struct ImportEditor: View {
 				if let problem { Text(problem).foregroundStyle(.red) }
 				Section {
 					Text("Only the values you change apply to these \(files.rows.count) files. Rechecking does not import files.")
-					DisclosureGroup("Current matches") { ForEach(files.rows) { ImportLabel(row: $0) } }
+					SonarrDisclosure("Current matches") { ForEach(files.rows) { ImportLabel(row: $0) } }
 				}
 				Section("Match") {
 					Picker("Series", selection: $showID) {
@@ -67,7 +67,7 @@ struct ImportEditor: View {
 								Text(number == 0 ? "Specials" : "Season \(number)").tag(Optional(number))
 							}
 						}.onChange(of: season) { matches = [] }
-						DisclosureGroup("Episodes (\(matches.count) chosen)") {
+						SonarrDisclosure("Episodes (\(matches.count) chosen)") {
 							ForEach(available.filter { season == nil || $0.seasonNumber == season }) { episode in
 								Toggle(episode.activityTitle(type: nil), isOn: member($matches, episode.id))
 							}
@@ -95,7 +95,7 @@ struct ImportEditor: View {
 				} label: {
 					Text(busy ? "Checking…" : "Recheck Matches").frame(maxWidth: .infinity)
 				}
-				.buttonStyle(.borderedProminent).controlSize(.large).padding().background(.bar)
+				.buttonStyle(.borderedProminent).controlSize(.large).padding().sonarrBar()
 				.disabled(busy || (showID == nil && files.rows.contains { $0.series == nil }))
 			}
 			.task(id: showID) {
@@ -118,7 +118,7 @@ struct ImportEditor: View {
 					Text(qualities.first { $0.quality.id == id }?.quality.name ?? "#\(id)").tag(Optional(id))
 				}
 			}
-			DisclosureGroup("Languages (\(languageIDs.count) chosen)") {
+			SonarrDisclosure("Languages (\(languageIDs.count) chosen)") {
 				ForEach(languages.compactMap(\.id), id: \.self) { id in
 					Toggle(languages.first { $0.id == id }?.name ?? "#\(id)", isOn: member($languageIDs, id))
 				}

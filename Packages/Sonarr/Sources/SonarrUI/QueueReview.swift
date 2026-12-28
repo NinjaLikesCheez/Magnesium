@@ -71,7 +71,7 @@ struct QueueReviewSheet: View {
 						confirm = true
 					} label: {
 						Text(busy ? "Updating…" : title).frame(maxWidth: .infinity)
-					}.buttonStyle(.borderedProminent).controlSize(.large).disabled(!valid).padding().background(.bar)
+					}.buttonStyle(.borderedProminent).controlSize(.large).disabled(!valid).padding().sonarrBar()
 				}
 			}
 			.confirmationDialog("\(title) on \(library.serverName)?", isPresented: $confirm, titleVisibility: .visible) {

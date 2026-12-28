@@ -60,7 +60,7 @@ struct GrabSheet: View {
 					} label: {
 						Text(busy ? "Submitting…" : item.flagged || choices.override ? "Override and Download" : "Download")
 							.frame(maxWidth: .infinity)
-					}.buttonStyle(.borderedProminent).controlSize(.large).disabled(!ready).padding().background(.bar)
+					}.buttonStyle(.borderedProminent).controlSize(.large).disabled(!ready).padding().sonarrBar()
 				}
 			}
 			.confirmationDialog("Download on \(library.serverName)?", isPresented: $confirm, titleVisibility: .visible) {
@@ -95,7 +95,7 @@ struct GrabSheet: View {
 			ForEach(shows) { Text($0.title).tag(Optional($0.id)) }
 		}
 		Section("Episodes") {
-			DisclosureGroup("Selected: \(choices.episodes.count)") {
+			SonarrDisclosure("Selected: \(choices.episodes.count)") {
 				ForEach(episodes) { episode in
 					Toggle(episode.activityTitle(type: nil), isOn: binding($choices.episodes, episode.id))
 				}
@@ -107,7 +107,7 @@ struct GrabSheet: View {
 				Text(qualities.first { $0.quality.id == id }?.quality.name ?? "#\(id)").tag(Optional(id))
 			}
 		}
-		DisclosureGroup("Languages: \(choices.languages.count)") {
+		SonarrDisclosure("Languages: \(choices.languages.count)") {
 			ForEach(languages.compactMap(\.id), id: \.self) { id in
 				Toggle(languages.first { $0.id == id }?.name ?? "#\(id)", isOn: binding($choices.languages, id))
 			}

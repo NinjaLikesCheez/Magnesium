@@ -64,7 +64,11 @@ struct AddSeriesForm: View {
 		Form {
 			Section {
 				AddSeriesHeader(show: hit.record)
-					.listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
+					.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+					#if !os(tvOS)
+						.listRowSeparator(.hidden)
+					#endif
+
 			}
 			#if os(iOS)
 				.listSectionMargins(.horizontal, 0)

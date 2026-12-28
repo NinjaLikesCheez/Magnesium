@@ -149,7 +149,7 @@ struct ManualReview: View {
 					} label: {
 						Text(busy ? "Importing…" : "Import Selected (\(files.rows.count))").frame(maxWidth: .infinity)
 					}
-					.buttonStyle(.borderedProminent).controlSize(.large).padding().background(.bar).disabled(busy || conflict)
+					.buttonStyle(.borderedProminent).controlSize(.large).padding().sonarrBar().disabled(busy || conflict)
 				}
 				.confirmationDialog("Import on \(library.serverName)?", isPresented: $confirm, titleVisibility: .visible) {
 					Button("Import Selected", role: .destructive) { submit() }

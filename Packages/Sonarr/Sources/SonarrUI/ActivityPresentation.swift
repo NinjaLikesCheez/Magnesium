@@ -71,7 +71,11 @@ struct ActivityHeader: View {
 			} poster: {
 				ActivityCover(id: id, library: library)
 			}
-			.listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
+			.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+			#if !os(tvOS)
+				.listRowSeparator(.hidden)
+			#endif
+
 			.task(id: phase == .active ? id : nil) {
 				guard phase == .active, let id else { return }
 				let image = try? await library.covers.image(id, client: library.client, kind: .fanart)
@@ -121,7 +125,7 @@ struct ActivityFilters<Value: Equatable, Fields: View>: View {
 							Text("Apply").frame(maxWidth: .infinity)
 						}
 						.buttonStyle(.borderedProminent)
-					}.controlSize(.large).padding().background(.bar)
+					}.controlSize(.large).padding().sonarrBar()
 				}
 			}
 			#if os(iOS)

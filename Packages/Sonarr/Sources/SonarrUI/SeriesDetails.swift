@@ -71,7 +71,11 @@ struct SeriesDetails: View {
 					.monitorSwipe(current.monitored) { update(.series(!current.monitored)) }
 					.listRowInsets(EdgeInsets())
 					.listRowBackground(Color.clear)
-					.listRowSeparator(.hidden)
+
+					#if !os(tvOS)
+						.listRowSeparator(.hidden)
+					#endif
+
 			}
 			#if os(iOS)
 				.listSectionMargins(.horizontal, 0)

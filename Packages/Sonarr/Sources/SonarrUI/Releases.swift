@@ -61,9 +61,13 @@ struct ReleasesView: View {
 							ReleaseDetails(item: item) { selected = item }
 						} label: {
 							ReleaseLabel(item: item)
-						}.swipeActions(edge: .trailing, allowsFullSwipe: false) {
-							Button("Download", systemImage: "arrow.down.circle") { selected = item }.tint(.blue)
 						}
+						#if !os(tvOS)
+							.swipeActions(edge: .trailing, allowsFullSwipe: false) {
+								Button("Download", systemImage: "arrow.down.circle") { selected = item }.tint(.blue)
+							}
+						#endif
+
 					}
 				} else if let problem {
 					ProblemView(problem: problem) { retry = UUID() }
@@ -139,9 +143,9 @@ struct ReleaseDetails: View {
 	var body: some View {
 		List {
 			ReleaseLabel(item: item)
-			Text(item.title).textSelection(.enabled)
+			Text(item.title).selectableText()
 			if item.flagged {
-				DisclosureGroup("Reasons") {
+				SonarrDisclosure("Reasons") {
 					ForEach(item.rejections ?? [], id: \.self) { Text($0) }
 				}
 			}
@@ -170,7 +174,7 @@ struct ReleaseDetails: View {
 		}.navigationTitle("Release")
 			.safeAreaInset(edge: .bottom) {
 				Button(action: review) { Label("Review Download", systemImage: "arrow.down.circle").frame(maxWidth: .infinity) }
-					.buttonStyle(.borderedProminent).controlSize(.large).padding().background(.bar)
+					.buttonStyle(.borderedProminent).controlSize(.large).padding().sonarrBar()
 			}
 	}
 }
