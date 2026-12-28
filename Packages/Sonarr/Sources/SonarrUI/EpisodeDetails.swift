@@ -63,6 +63,7 @@ struct EpisodeDetails: View {
 		#if os(iOS)
 			.navigationBarTitleDisplayMode(.inline)
 			.contentMargins(.top, activitySeries == nil ? nil : 0, for: .scrollContent)
+			.ignoresSafeArea(.container, edges: activitySeries == nil ? [] : .top)
 		#endif
 		.task(id: phase == .active ? retry : nil) {
 			if phase == .active, episode.hasFile, model.files == nil { await model.loadFiles(seriesID, client: client) }

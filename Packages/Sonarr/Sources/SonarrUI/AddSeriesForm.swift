@@ -103,6 +103,7 @@ struct AddSeriesForm: View {
 		#if os(iOS)
 			.navigationBarTitleDisplayMode(.inline)
 			.contentMargins(.top, 0, for: .scrollContent)
+			.ignoresSafeArea(.container, edges: .top)
 			.toolbar {
 				ToolbarItem(placement: .topBarTrailing) {
 					Button("Add", action: add).buttonStyle(.borderedProminent).disabled(!canAdd)

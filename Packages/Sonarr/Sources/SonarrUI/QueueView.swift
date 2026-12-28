@@ -174,6 +174,7 @@ private struct QueueInformation: View {
 		#if os(iOS)
 			.navigationBarTitleDisplayMode(.inline)
 			.contentMargins(.top, 0, for: .scrollContent)
+			.ignoresSafeArea(.container, edges: .top)
 		#endif
 		.task(id: row.id) {
 			guard let id = row.artworkID, let download = row.downloadId else { return }

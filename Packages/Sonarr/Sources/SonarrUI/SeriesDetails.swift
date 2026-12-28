@@ -106,6 +106,7 @@ struct SeriesDetails: View {
 		#if os(iOS)
 			.navigationBarTitleDisplayMode(.inline)
 			.contentMargins(.top, 0, for: .scrollContent)
+			.ignoresSafeArea(.container, edges: .top)
 		#endif
 		.confirmSearch($search, library: library)
 		.safeAreaInset(edge: .bottom) { if selecting { bulkBar } }

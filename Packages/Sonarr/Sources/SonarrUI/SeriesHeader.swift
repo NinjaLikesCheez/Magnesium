@@ -74,6 +74,7 @@ struct SeriesHero<Backdrop: View, Cover: View>: View {
 	@ViewBuilder let poster: () -> Cover
 	@Environment(\.dynamicTypeSize) private var size
 	@State private var expanded = false
+	@State private var captionHeight: CGFloat = 0
 	@State private var fullHeight: CGFloat = 0
 	@State private var limitedHeight: CGFloat = 0
 
@@ -91,17 +92,18 @@ struct SeriesHero<Backdrop: View, Cover: View>: View {
 						.subheadline.weight(.medium)
 					).foregroundStyle(.white.opacity(0.9))
 				}.fixedSize(horizontal: false, vertical: true)
+					.onGeometryChange(for: CGFloat.self) {
+						$0.size.height
+					} action: {
+						captionHeight = $0
+					}
 			}
 			.foregroundStyle(.white)
 			.padding(20)
-			.frame(maxWidth: .infinity, minHeight: 296, alignment: .bottomLeading)
+			.frame(maxWidth: .infinity, minHeight: 350, alignment: .bottomLeading)
 			.background {
 				Color(white: 0.18).overlay { backdrop() }.clipped()
-					.overlay {
-						LinearGradient(
-							colors: [.black.opacity(0.08), .black.opacity(0.35), .black.opacity(0.95)], startPoint: .top,
-							endPoint: .bottom)
-					}
+					.overlay { HeroFade(captionHeight: captionHeight) }
 					.accessibilityHidden(true)
 			}
 			if let overview, !overview.isEmpty {
@@ -149,5 +151,38 @@ struct EpisodeStatus: View {
 			Image(systemName: symbol).foregroundStyle(
 				episode.hasFile ? Color.teal : availability == "Missing" ? Color.orange : Color.secondary)
 		}.font(.subheadline).accessibilityLabel([availability, quality].compactMap { $0 }.joined(separator: ", "))
+	}
+}
+
+struct HeroFade: View {
+	let captionHeight: CGFloat
+	@Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+	@Environment(\.colorSchemeContrast) private var contrast
+	var body: some View {
+		GeometryReader { proxy in
+			let start = Self.fadeStart(height: proxy.size.height, caption: captionHeight)
+			let emphasized = reduceTransparency || contrast == .increased
+			if !reduceTransparency {
+				Rectangle().fill(.ultraThinMaterial)
+					.mask(
+						LinearGradient(
+							stops: [
+								.init(color: .black, location: 0),
+								.init(color: .black.opacity(0.85), location: min(start, 0.22)),
+								.init(color: .clear, location: min(start, 0.40)),
+								.init(color: .clear, location: start),
+								.init(color: .black, location: min(start + 0.36, 1)),
+							], startPoint: .top, endPoint: .bottom))
+			}
+			LinearGradient(
+				stops: [
+					.init(color: .clear, location: start),
+					.init(color: .black.opacity(emphasized ? 0.8 : 0.56), location: start + 0.28),
+					.init(color: .black.opacity(emphasized ? 0.96 : 0.78), location: 1),
+				], startPoint: .top, endPoint: .bottom)
+		}.allowsHitTesting(false)
+	}
+	nonisolated static func fadeStart(height: CGFloat, caption: CGFloat) -> CGFloat {
+		max(0, min(0.55, 1 - (caption + 120) / max(1, height)))
 	}
 }
