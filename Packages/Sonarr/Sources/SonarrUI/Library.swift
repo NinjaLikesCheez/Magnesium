@@ -137,7 +137,7 @@ struct LibraryView: View {
 			filtered = true
 		}
 		.navigationDestination(item: $model.selected) { id in
-			if let show = model.shows?.first(where: { $0.id == id }) { Text(show.title) }
+			if let show = model.shows?.first(where: { $0.id == id }) { SeriesDetails(show: show, client: model.client) }
 		}
 	}
 	private struct FilterKey: Equatable {

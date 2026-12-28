@@ -8,6 +8,12 @@ public struct Series: Decodable, Sendable, Identifiable {
 	public let status, added, nextAiring: String?
 	public let alternateTitles: [NamedTitle]?
 	public let statistics: ProgressStats?
+	public let network, overview, certification, seriesType, path, imdbId: String?
+	public let runtime, qualityProfileId, tvdbId: Int?
+	public let genres: [String]?
+	public let tags: [Int]?
+	public let ratings: Rating?
+	public let seasons: [Season]?
 	public struct NamedTitle: Decodable, Sendable { public let title: String }
 }
 

@@ -1,0 +1,76 @@
+import SonarrAPI
+import SwiftUI
+
+struct EpisodeDetails: View {
+	let episode: Episode
+	let type: String?
+	let model: Details
+	let client: Client
+	let seriesID: Int
+	@State private var retry = UUID()
+	@Environment(\.scenePhase) private var phase
+
+	var body: some View {
+		List {
+			Section(episode.numbering(type: type)) {
+				if let url = episode.images?.first?.address { Still(url: url) }
+				if let date = episode.airtime {
+					Text(date.formatted(date: .long, time: .shortened))
+				} else if let date = episode.airDate {
+					Text(date)
+				}
+				Text(episode.monitored ? "Monitored" : "Unmonitored")
+				Text(episode.availability(at: .now))
+				if let overview = episode.overview { Text(overview) }
+			}
+			Section("Episode file") {
+				if let file = model.files?.file(for: episode) {
+					fileInfo(file)
+				} else if !episode.hasFile {
+					Text("No file imported")
+				} else if let issue = model.fileProblem {
+					ProblemView(problem: issue) { retry = UUID() }
+				} else if model.files == nil {
+					ProgressView("Loading file")
+				} else {
+					Text("Referenced file not found")
+				}
+			}
+		}
+		.navigationTitle(episode.title ?? "Episode")
+		.task(id: phase == .active ? retry : nil) {
+			if phase == .active, episode.hasFile, model.files == nil { await model.loadFiles(seriesID, client: client) }
+		}
+	}
+
+	@ViewBuilder private func fileInfo(_ file: EpisodeFile) -> some View {
+		let shared = (model.episodes ?? []).filter { $0.episodeFileId == file.id && $0.id != episode.id }
+		if !shared.isEmpty {
+			LabeledContent("Shared with", value: shared.map { $0.numbering(type: type) }.joined(separator: ", "))
+		}
+		if let path = file.relativePath { Text(path) }
+		Text(file.size, format: .byteCount(style: .file))
+		if let quality = file.quality?.quality?.name { LabeledContent("Quality", value: quality) }
+		if let revision = file.quality?.revision {
+			Text("Revision \(revision.version ?? 1) · Real \(revision.real ?? 0)")
+		}
+		if let languages = file.languages {
+			LabeledContent("Languages", value: languages.compactMap(\.name).joined(separator: ", "))
+		}
+		if let group = file.releaseGroup { LabeledContent("Release group", value: group) }
+		if let formats = file.customFormats, !formats.isEmpty {
+			LabeledContent("Formats", value: formats.compactMap(\.name).joined(separator: ", "))
+		}
+		if let score = file.customFormatScore { Text("Format score: \(score)") }
+		if let below = file.qualityCutoffNotMet { Text(below ? "Below cutoff" : "Cutoff met") }
+		if let streams = file.mediaInfo {
+			LabeledContent("Video", value: [streams.resolution, streams.videoCodec].compactMap { $0 }.joined(separator: " "))
+			LabeledContent(
+				"Audio",
+				value: [streams.audioCodec, streams.audioChannels?.formatted(), streams.audioLanguages]
+					.compactMap { $0 }.joined(separator: " "))
+			if let count = streams.audioStreamCount { Text("\(count) audio streams") }
+			if let subtitles = streams.subtitles { LabeledContent("Subtitles", value: subtitles) }
+		}
+	}
+}
