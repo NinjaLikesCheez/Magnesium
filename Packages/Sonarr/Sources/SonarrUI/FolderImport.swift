@@ -19,7 +19,7 @@ struct FolderImport: View {
 			Section("Defaults") { settings($defaults, $type) }
 			ForEach($rows) { $row in
 				Section {
-					DisclosureGroup(row.path) {
+					SonarrDisclosure(LocalizedStringKey(row.path)) {
 						TextField("Search", text: $row.term)
 						Button("Find Matches") { Task { await search(row.path) } }
 						ForEach(row.hits) { hit in
