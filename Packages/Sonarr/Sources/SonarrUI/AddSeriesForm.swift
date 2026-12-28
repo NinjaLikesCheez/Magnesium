@@ -46,7 +46,7 @@ struct AddSeriesForm: View {
 	@State private var tags: [Named] = []
 	@State private var loaded = false
 	@State private var saving = false
-	@State private var confirmed = false
+
 	@State private var initial = true
 	@State private var errorText: String?
 	@State private var reload = UUID()
@@ -62,7 +62,13 @@ struct AddSeriesForm: View {
 	}
 	var body: some View {
 		Form {
-			LookupCard(hit: hit, installed: false)
+			Section {
+				AddSeriesHeader(show: hit.record)
+					.listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
+			}
+			#if os(iOS)
+				.listSectionMargins(.horizontal, 0)
+			#endif
 			if let errorText {
 				Section {
 					Text(errorText); Button("Reload Server Options") { reload = UUID() }
@@ -83,13 +89,26 @@ struct AddSeriesForm: View {
 					} footer: {
 						Text("Enabled searches can start downloads immediately.")
 					}
-					Button("Review and Add") { confirmed = true }.disabled(request == nil)
+					Section {
+						Button(action: add) { Text("Add").frame(maxWidth: .infinity, minHeight: 44) }
+							.buttonStyle(.borderedProminent).disabled(!canAdd)
+							.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+					}
 				}
 			} else if errorText == nil {
 				ProgressView("Loading server options")
 			}
 		}
 		.navigationTitle("Add Series")
+		#if os(iOS)
+			.navigationBarTitleDisplayMode(.inline)
+			.contentMargins(.top, 0, for: .scrollContent)
+			.toolbar {
+				ToolbarItem(placement: .topBarTrailing) {
+					Button("Add", action: add).buttonStyle(.borderedProminent).disabled(!canAdd)
+				}
+			}
+		#endif
 		.disabled(saving)
 		.interactiveDismissDisabled(saving)
 		.navigationBarBackButtonHidden(saving)
@@ -99,20 +118,12 @@ struct AddSeriesForm: View {
 			}
 		}
 		.task(id: reload) { await load() }
-		.confirmationDialog("Add \(hit.record.title)?", isPresented: $confirmed, titleVisibility: .visible) {
-			Button("Add Series") {
-				guard !saving, let request else { return }
-				saving = true
-				Task { await submit(request) }
-			}
-		} message: {
-			if let request {
-				let missing = options.missing ? "Search" : "Skip"
-				let upgrades = options.upgrades ? "Search" : "Skip"
-				let actions = "Missing episodes: \(missing)\nUpgrades: \(upgrades)"
-				Text("\(request.suggestedPath)\n\(options.monitor.label)\n\(actions)")
-			}
-		}
+	}
+	private var canAdd: Bool { loaded && !saving && request != nil }
+	private func add() {
+		guard canAdd, let request else { return }
+		saving = true
+		Task { await submit(request) }
 	}
 	private var location: some View {
 		Section {

@@ -11,8 +11,16 @@ public struct LookupHit: Identifiable, Sendable {
 		public let year: Int?
 		public let originalLanguage: Named?
 		public let seasons: [Season]?
-		public var poster: URL? {
-			guard let remotePoster, let url = URL(string: remotePoster), url.scheme == "https",
+		private struct Artwork: Decodable, Sendable {
+			let coverType, remoteUrl: String?
+		}
+		private let images: [Artwork]?
+		public var poster: URL? { Self.artworkURL(remotePoster) }
+		public var fanart: URL? {
+			images?.first { $0.coverType?.lowercased() == "fanart" }.flatMap { Self.artworkURL($0.remoteUrl) }
+		}
+		private static func artworkURL(_ remotePoster: String?) -> URL? {
+			guard let remotePoster, let url = URL(string: remotePoster), url.scheme == "https", url.host?.isEmpty == false,
 				url.user == nil, url.password == nil, url.query == nil, url.fragment == nil
 			else { return nil }
 			return url

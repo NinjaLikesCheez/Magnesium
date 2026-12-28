@@ -64,3 +64,14 @@ import Testing
 	let next = try await cache.data(8, client: client)
 	#expect(next == Data([2]))
 }
+
+@Test func lookupHeaderAcceptsOnlyPublicHTTPSArtworkWithoutCredentials() throws {
+	func artwork(_ url: String) throws -> URL? {
+		let json = #"{"tvdbId":1,"title":"Sky","images":[{"coverType":"fanart","remoteUrl":"\#(url)"}]}"#
+		return try JSONDecoder().decode(LookupHit.Record.self, from: Data(json.utf8)).fanart
+	}
+	#expect(try artwork("https://example.invalid/art.jpg")?.lastPathComponent == "art.jpg")
+	#expect(try artwork("http://example.invalid/art.jpg") == nil)
+	#expect(try artwork("https://example.invalid/art.jpg?key=private") == nil)
+	#expect(try artwork("https://user@example.invalid/art.jpg") == nil)
+}
