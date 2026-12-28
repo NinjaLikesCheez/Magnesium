@@ -46,6 +46,7 @@ struct EpisodeDetails: View {
 				}.disabled(library.monitorBusy).monitorSwipe(monitored, action: toggle)
 				if activitySeries == nil, let overview = episode.overview, !overview.isEmpty { Text(overview) }
 			}
+			NavigationLink("Episode History") { HistoryView(library: library, scope: .episode(episode.id)) }
 			Section("Episode file") {
 				if let file = model.files?.file(for: episode) {
 					fileInfo(file)

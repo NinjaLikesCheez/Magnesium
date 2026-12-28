@@ -3,13 +3,14 @@ import SonarrAPI
 import SwiftUI
 
 enum SonarrTab: String, Codable, CaseIterable {
-	case series, calendar, queue, wanted
+	case series, calendar, queue, wanted, history
 	var icon: String {
 		switch self {
 		case .series: "tv"
 		case .calendar: "calendar"
 		case .queue: "arrow.down.circle"
 		case .wanted: "tray.full"
+		case .history: "clock"
 		}
 	}
 }
@@ -95,6 +96,7 @@ struct SonarrTabs: View {
 						switch tab {
 						case .series: LibraryView(model: library).navigationTitle(name)
 						case .calendar: ScheduleView(model: schedule, library: library).navigationTitle("Calendar")
+						case .history: HistoryView(library: library)
 						case .wanted: WantedView(library: library).navigationTitle("Wanted")
 						case .queue: QueueView(library: library).navigationTitle("Queue")
 						}

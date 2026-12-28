@@ -174,6 +174,9 @@ private struct QueueInformation: View {
 					}
 				}
 			}
+			if let download = row.downloadId, !download.isEmpty {
+				NavigationLink("Download History") { HistoryView(library: library, scope: .download(download)) }
+			}
 			Section("Download") { fields }
 		}
 		.navigationTitle("Download")
