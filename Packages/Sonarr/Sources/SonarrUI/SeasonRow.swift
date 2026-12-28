@@ -35,12 +35,9 @@ struct SeasonRow: View {
 				VStack(alignment: .leading, spacing: 4) {
 					HStack(spacing: 5) {
 						Text(number == 0 ? "Specials" : "Season \(number)").font(.headline)
-						if let monitored = season?.monitored {
-							Image(systemName: monitored ? "bookmark.fill" : "bookmark.slash").font(.caption2).foregroundStyle(
-								.secondary
-							)
-							.accessibilityLabel(monitored ? "Monitored" : "Unmonitored")
-						}
+					}
+					if episodes.contains(where: { $0.monitored }) && episodes.contains(where: { !$0.monitored }) {
+						Text("Mixed").font(.caption).foregroundStyle(.secondary)
 					}
 					if let bytes = stats?.sizeOnDisk, bytes > 0 {
 						Text(bytes, format: .byteCount(style: .file)).font(.caption).foregroundStyle(.secondary)

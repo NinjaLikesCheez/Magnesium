@@ -66,6 +66,17 @@ private struct SonarrModule: MagnesiumFeatureModule {
 						ModuleStack(menu: menu) { ScheduleView(model: schedule, library: library).navigationTitle("Calendar") }
 					}
 				}
+				.alert(
+					"Monitoring",
+					isPresented: Binding(get: { library.monitorMessage != nil }, set: { if !$0 { library.monitorMessage = nil } })
+				) {
+					Button("OK") { library.monitorMessage = nil }
+				} message: {
+					Text(library.monitorMessage ?? "")
+				}
+				.overlay(alignment: .top) {
+					if library.monitorBusy { ProgressView().padding().background(.regularMaterial, in: Circle()) }
+				}
 			} else {
 				ModuleStack(menu: menu) {
 					Group {
