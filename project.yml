@@ -13,6 +13,8 @@ packages:
     path: Packages/Common
   MagnesiumModule:
     path: Packages/MagnesiumModule
+  NeuRelease:
+    path: Packages/NeuRelease
   #### Remote Packages ####
   Deluge:
     # path: ../Deluge-Swift
@@ -62,6 +64,7 @@ targets:
           - CommonUI
       - package: TorrentUI
       - package: MagnesiumModule
+      - package: NeuRelease
       - package: Deluge
       - package: QBittorrent
       - package: Logging

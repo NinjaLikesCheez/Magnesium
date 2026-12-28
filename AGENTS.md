@@ -80,10 +80,11 @@ swiftlint
 
 ### Package layout
 
-The app target (`Sources/Magnesium`) depends on three local SwiftPM packages under `Packages/` plus remote packages declared in `project.yml`:
+The app target (`Sources/Magnesium`) depends on local SwiftPM packages under `Packages/` plus remote packages declared in `project.yml`:
 
 - **`Packages/Common`** — cross-cutting utilities with no torrent-domain knowledge: `Keychain`/`SystemKeychain` abstractions, `Formatters`, `VisualError` protocol, `EnvironmentKeys`, and a `CommonUI` product (`Panel`/`PanelCard`, `ErrorView`) used for error presentation.
 - **`Packages/MagnesiumModule`** — currently a near-empty scaffold module; other packages depend on it but it holds little logic yet.
+- **`Packages/NeuRelease`** — offline release-name parser. See its README for the pinned native sources, model and import procedure.
 - **`Packages/Torrent`** — the bulk of torrent domain logic and UI, split into fine-grained targets (see below). The app uses its `TorrentUI` product.
 
 Remote dependencies (`project.yml` / `Packages/Torrent/Package.swift`): `Deluge-Swift`, `QBittorrent-Swift`, `swift-navigation` (`SwiftNavigation`/`SwiftUINavigation`, navigation — see Navigation System below), `ObservableDefaults`, `swift-log`, `sentry-cocoa`. `Deluge` and `QBittorrent` client packages are the same author's sibling repos. The older custom `Router` package that navigation used to run on has been fully removed — see Navigation System below.

@@ -1,0 +1,81 @@
+// The public single-name surface. One Parser owns one model instance plus reusable scratch, which
+// is what makes it cheap to call in a loop and NOT thread-safe: one caller at a time, one Parser
+// per thread. Construction loads and validates the four model files; parse() runs preprocessing,
+// the segmenter, and the mapping, and hands back ReleaseInfo beside the full Analysis.
+
+#include "neurelease/parser.hpp"
+
+#include "model/kernels/kernels.hpp"
+#include "model/mapping.hpp"
+#include "model/segmenter.hpp"
+#include "model/segmenter_model.hpp"
+#include "convert/field_values.hpp"
+#include "text/unicode.hpp"
+
+#include <memory>
+#include <charconv>
+#include <string>
+
+namespace neurelease {
+
+void setAccuracy(Accuracy wanted) noexcept {
+    const bool fast = wanted == Accuracy::Fast;
+    model::kernels::setAccuracy(fast ? model::kernels::Accuracy::Fast
+                                     : model::kernels::Accuracy::Exact);
+    model::useFastFloats(fast ? model::FloatMode::Avx2 : model::FloatMode::Baseline);
+}
+
+Accuracy accuracy() noexcept {
+    return model::kernels::accuracy() == model::kernels::Accuracy::Fast
+               ? Accuracy::Fast : Accuracy::Exact;
+}
+
+struct Parser::Implementation {
+    explicit Implementation(std::string_view directory) : segmenter(directory) {}
+    Implementation(std::string_view directory, const Implementation& source)
+        : segmenter(directory, source.segmenter) {}
+    model::NameSegmenter segmenter;
+};
+
+Parser::Parser(std::string_view modelDirectory)
+    : implementation_(std::make_unique<Implementation>(modelDirectory)) {}
+
+Parser::Parser(std::string_view modelDirectory, const Parser& modelSource)
+    : implementation_(std::make_unique<Implementation>(modelDirectory,
+                                                        *modelSource.implementation_)) {}
+
+Parser::~Parser() = default;
+Parser::Parser(Parser&&) noexcept = default;
+Parser& Parser::operator=(Parser&&) noexcept = default;
+
+ParseResult Parser::parse(std::string_view name) {
+    const std::string trimmed(text::trimmed(name));
+    ParseResult result;
+    // AN EMBEDDED NUL IS NOT A NAME, AND NOT A DEGRADED ONE EITHER. The encoder refuses it, but
+    // refusing there hands the bytes to the title/year fallback below, which happily read `abc`
+    // out of `"\0abc"` and called the result valid. A caller that passes a NUL has passed a
+    // buffer rather than a string; the answer is "nothing here", not a heuristic guess.
+    if (trimmed.find('\0') != std::string::npos) {
+        result.info.rawName = trimmed;
+        return result;
+    }
+    result.analysis = implementation_->segmenter.analyze(trimmed);
+    result.info = model::releaseInfoFromAnalysis(trimmed, result.analysis);
+    if (!result.analysis.valid) {
+        result.info.rawName = trimmed;
+        result.info.degraded = true;
+        result.info.title = convert::titleText(trimmed);
+        const std::string year = convert::yearIn(trimmed).value;
+        int parsedYear = 0;
+        if (std::from_chars(year.data(), year.data() + year.size(), parsedYear).ec == std::errc{})
+            result.info.year = parsedYear;
+        result.info.valid = !result.info.title.empty();
+    }
+    return result;
+}
+
+void Parser::rememberKernelFailures(std::string_view file) {
+    model::NameSegmenter::rememberKernelFailures(file);
+}
+
+} // namespace neurelease

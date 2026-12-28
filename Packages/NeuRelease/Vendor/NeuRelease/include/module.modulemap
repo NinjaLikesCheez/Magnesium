@@ -1,0 +1,4 @@
+module CNeuRelease {
+	header "neurelease/release_parser.h"
+	export *
+}

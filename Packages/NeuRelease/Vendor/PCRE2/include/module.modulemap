@@ -1,0 +1,3 @@
+module CPCRE2 {
+	textual header "pcre2.h"
+}
