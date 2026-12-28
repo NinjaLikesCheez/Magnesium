@@ -17,6 +17,9 @@ public struct SearchCommand: Codable, Hashable, Sendable {
 	public static func refresh(_ id: Int) -> Self { Self("RefreshSeries", series: id) }
 	public static func scan(_ id: Int) -> Self { Self("RescanSeries", series: id) }
 	public static let resetServerKey = Self("ResetApiKey")
+	public static let clearEvents = Self("ClearLog")
+	public static let deleteLogs = Self("DeleteLogFiles")
+	public static let deleteUpdateLogs = Self("DeleteUpdateLogFiles")
 	public static let resetSizes = Self("ResetQualityDefinitions")
 	public static let checkHealth = Self("CheckHealth")
 	public static let clearBlocklist = Self("ClearBlocklist")

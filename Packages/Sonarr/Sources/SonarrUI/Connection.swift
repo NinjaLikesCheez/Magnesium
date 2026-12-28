@@ -132,6 +132,7 @@ struct ConnectionForm: View {
 						if let saved = try? editor.vault.load(), let client = try? saved.client() {
 							if let jobs {
 								NavigationLink("Quality Sizes") { QualitySizes(client: client, jobs: jobs, server: name) }
+								NavigationLink("Diagnostics") { LogsView(client: client, jobs: jobs, server: name) }
 								NavigationLink("Tasks") { TaskCenterView(client: client, jobs: jobs, name: name) }
 								NavigationLink("Server Status") { ServerOverview(client: client, jobs: jobs) }
 							}
