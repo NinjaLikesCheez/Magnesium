@@ -74,7 +74,7 @@ struct FolderImport: View {
 		}
 		Picker("Type", selection: kind) { ForEach(["standard", "daily", "anime"], id: \.self) { Text($0).tag($0) } }
 		Toggle("Season folders", isOn: options.seasonFolder)
-		TagPicker(tags: tags, selection: options.tags)
+		TagPicker(tags: tags, selection: options.tags, source: library.client)
 	}
 	private func search(_ path: String) async {
 		guard let index = rows.firstIndex(where: { $0.path == path }), !busy else { return }

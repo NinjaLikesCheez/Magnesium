@@ -78,7 +78,7 @@ private struct PolicyForm: View {
 						}
 					}
 					if let problem = errors["indexerid"] { Text(problem).foregroundStyle(.red) }
-					TagPicker(tags: tags, selection: $draft.tags)
+					TagPicker(tags: tags, selection: $draft.tags, source: client)
 					if draft.tags.isEmpty { Text("No tags: applies to every series in scope.") }
 					Text("These rules reject releases. They do not change custom format scores.")
 				}

@@ -149,7 +149,7 @@ struct AddSeriesForm: View {
 				ForEach(["standard", "daily", "anime"], id: \.self) { Text($0.capitalized).tag($0) }
 			}
 			Toggle("Season Folders", isOn: $options.seasonFolder)
-			TagPicker(tags: tags, selection: $options.tags)
+			TagPicker(tags: tags, selection: $options.tags, source: library.client)
 		} footer: {
 			if let request { Text(request.suggestedPath) }
 		}

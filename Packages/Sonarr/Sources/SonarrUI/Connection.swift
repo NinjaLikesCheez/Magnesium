@@ -135,6 +135,8 @@ struct ConnectionForm: View {
 								NavigationLink("Tasks") { TaskCenterView(client: client, jobs: jobs, name: name) }
 								NavigationLink("Server Status") { ServerOverview(client: client, jobs: jobs) }
 							}
+							NavigationLink("Tags") { CatalogView(client: client, kind: .tags, server: name) }
+							NavigationLink("Automatic Tagging") { CatalogView(client: client, kind: .rules, server: name) }
 							NavigationLink("Release Profiles") { ReleasePolicies(client: client, server: name) }
 							NavigationLink("Delay Profiles") { DelayProfiles(client: client, server: name) }
 							if let jobs { NavigationLink("Providers") { ProviderSettings(client: client, server: name, jobs: jobs) } }

@@ -47,7 +47,7 @@ struct SeriesEditor: View {
 							tags: tags,
 							selection: Binding(
 								get: { Set(draft.fields["tags"].items.compactMap(\.integer)) },
-								set: { self.draft?.fields["tags"] = .list($0.sorted().map(Wire.int)) }))
+								set: { self.draft?.fields["tags"] = .list($0.sorted().map(Wire.int)) }), source: client)
 					}
 					pathSection(draft)
 					Button("Review Changes") { review = true }

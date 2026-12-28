@@ -106,7 +106,7 @@ struct ScheduleView: View {
 			Menu {
 				Toggle("Show Unmonitored", isOn: $model.settings.filter.unmonitored)
 				Toggle("Premieres Only", isOn: $model.settings.filter.premieresOnly)
-				TagPicker(tags: model.tags, selection: $model.settings.filter.tags)
+				TagPicker(tags: model.tags, selection: $model.settings.filter.tags, source: model.client)
 				if model.tagsFailed { Button("Retry Loading Tags") { tagRetry = UUID() } }
 				if model.settings.filter != ScheduleFilter() {
 					Button("Clear Filters") { model.settings.filter = ScheduleFilter() }

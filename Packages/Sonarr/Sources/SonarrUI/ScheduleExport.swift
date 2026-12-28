@@ -5,9 +5,17 @@ import UniformTypeIdentifiers
 struct TagPicker: View {
 	let tags: [Named]
 	@Binding var selection: Set<Int>
+	var source: Client?
+	@State private var fresh: [Named]?
+	@State private var name = ""
+	@State private var adding = false
+	@State private var problem = false
 	var body: some View {
-		if !tags.isEmpty || !selection.isEmpty {
+		let tags = fresh ?? self.tags
+
+		Group {
 			Menu("Tags (\(selection.count))") {
+				if source != nil { Button("Create Tag") { adding = true } }
 				Button("All Tags") { selection.removeAll() }
 				ForEach(tags.compactMap(\.id), id: \.self) { id in
 					Toggle(
@@ -19,7 +27,23 @@ struct TagPicker: View {
 							}))
 				}
 			}
-		}
+		}.task { if let source { fresh = try? await source.tags() } }
+			.alert("Create Tag", isPresented: $adding) {
+				TextField("Label", text: $name)
+				Button("Cancel", role: .cancel) {}
+				Button("Create") { Task { await create() } }
+			}
+		if problem { Text("Check the tag name or refresh tags.") }
+	}
+	private func create() async {
+		guard let source else { return }
+		do {
+			let label = try Catalog.label(name)
+			try await source.writeCatalog(.tags, original: .null, value: .map(["label": .text(label)]))
+			fresh = try await source.tags()
+			if let id = fresh?.first(where: { $0.label == label })?.id { selection.insert(id) }
+			problem = false; name = ""
+		} catch { problem = true }
 	}
 }
 
@@ -64,7 +88,7 @@ struct TagPicker: View {
 						Toggle("Show Unmonitored", isOn: $options.filter.unmonitored)
 						Toggle("Premieres Only", isOn: $options.filter.premieresOnly)
 						Toggle("All-Day Events", isOn: $options.allDay)
-						TagPicker(tags: model.tags, selection: $options.filter.tags)
+						TagPicker(tags: model.tags, selection: $options.filter.tags, source: model.client)
 					}
 					if let message { Text(message) }
 					if request != nil {

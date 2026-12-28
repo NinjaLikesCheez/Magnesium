@@ -84,7 +84,7 @@ private struct DelayForm: View {
 		NavigationStack {
 			Form {
 				if let message { Text(message) }
-				if !draft.fallback { TagPicker(tags: tags, selection: $draft.tags) }
+				if !draft.fallback { TagPicker(tags: tags, selection: $draft.tags, source: client) }
 				Section("Protocols") {
 					Toggle("Usenet", isOn: $draft.enableUsenet)
 					if draft.enableUsenet { input("Usenet minutes", $draft.usenetDelay) }
