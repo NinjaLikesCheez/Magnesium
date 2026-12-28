@@ -18,6 +18,7 @@ public struct ClientFailure: VisualError, Identifiable {
 extension TorrentClientError {
 	public var title: String {
 		switch self {
+		case .removalFailed: return "Removal Incomplete"
 		case .staleSelection: return "Selection Changed"
 		case .nullImplementation:
 			return "Null Implementation"
@@ -32,6 +33,7 @@ extension TorrentClientError {
 
 	public var systemName: String {
 		switch self {
+		case .removalFailed: return "trash.slash"
 		case .staleSelection: return "arrow.triangle.2.circlepath"
 		case .nullImplementation:
 			return "exclamationmark.triangle"
@@ -46,6 +48,7 @@ extension TorrentClientError {
 
 	public var subtitle: String {
 		switch self {
+		case let .removalFailed(ids): return "Could not remove \(ids.count) torrent(s). Check the server and try again."
 		case .staleSelection: return "The selected server or torrent changed. Select the torrent again."
 		case .nullImplementation:
 			return "No torrent client implementation is configured."

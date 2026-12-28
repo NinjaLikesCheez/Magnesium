@@ -14,8 +14,8 @@ struct TorrentInformationSection: View {
 	init(torrent: StandardTorrent) {
 		items = [
 			.init(label: "Size", value: torrent.size.formatted(Formatters.bytes)),
-			.init(label: "Download Speed", value: torrent.downloadRate.formatted(Formatters.bytes)),
-			.init(label: "Upload Speed", value: torrent.uploadRate.formatted(Formatters.bytes)),
+			.init(label: "Download Speed", value: Formatters.speed(torrent.downloadRate)),
+			.init(label: "Upload Speed", value: Formatters.speed(torrent.uploadRate)),
 			.init(label: "Downloaded", value: torrent.downloaded.formatted(Formatters.bytes)),
 			.init(label: "Uploaded", value: torrent.uploaded.formatted(Formatters.bytes)),
 			.init(label: "ETA", value: torrent.formattedETA),
@@ -30,12 +30,18 @@ struct TorrentInformationSection: View {
 	var body: some View {
 		Section {
 			ForEach(items) { item in
-				HStack {
-					Text(item.label)
-						.foregroundStyle(.secondary)
-					Spacer()
-					Text(item.value)
+				ViewThatFits(in: .horizontal) {
+					HStack {
+						Text(item.label).foregroundStyle(.secondary).fixedSize()
+						Spacer()
+						Text(item.value).fixedSize()
+					}
+					VStack(alignment: .leading) {
+						Text(item.label).foregroundStyle(.secondary)
+						Text(item.value).textSelection(.enabled)
+					}
 				}
+				.accessibilityElement(children: .combine)
 			}
 		} header: {
 			Text("Information")

@@ -419,8 +419,7 @@ class TorrentManagerTests {
 		let totalUploadSpeed = torrentManager.totalUploadSpeed
 
 		// Assert
-		#expect(!totalUploadSpeed.isEmpty)
-		// Total should be 350 KB/s, but we just verify it's not empty since formatting depends on Formatters
+		#expect(totalUploadSpeed == Formatters.speed(1024 * 350))
 	}
 
 	@Test("Total download speed calculation")
@@ -438,8 +437,7 @@ class TorrentManagerTests {
 		let totalDownloadSpeed = torrentManager.totalDownloadSpeed
 
 		// Assert
-		#expect(!totalDownloadSpeed.isEmpty)
-		// Total should be 800 KB/s, but we just verify it's not empty since formatting depends on Formatters
+		#expect(totalDownloadSpeed == Formatters.speed(1024 * 800))
 	}
 
 	@Test("Speed calculations with no torrents")
@@ -449,8 +447,8 @@ class TorrentManagerTests {
 		let totalDownloadSpeed = torrentManager.totalDownloadSpeed
 
 		// Assert
-		#expect(!totalUploadSpeed.isEmpty)  // Should return "0 bytes" or similar
-		#expect(!totalDownloadSpeed.isEmpty)  // Should return "0 bytes" or similar
+		#expect(totalUploadSpeed.hasSuffix("/s"))
+		#expect(totalDownloadSpeed.hasSuffix("/s"))
 	}
 
 	// MARK: - Error Handling Tests
@@ -549,6 +547,14 @@ class TorrentManagerTests {
 		// Assert
 		#expect(torrentManager.torrents.count == 1000)
 
+		// Exercise a second snapshot with the same keys in a different order.
+		let updated = testTorrents.reversed().map {
+			TestDataFactory.createStandardTorrent(hash: $0.hash, name: "Test update")
+		}
+		mockClient.refreshResult = (updated, [])
+		try await torrentManager.refresh()
+		#expect(testTorrents.allSatisfy { torrentManager.torrents[$0.hash] === $0 && $0.name == "Test update" })
+
 		// Test filtering performance with large dataset
 		torrentManager.searchQuery = "Test"
 		let filtered = torrentManager.filteredTorrents
@@ -618,6 +624,64 @@ class TorrentManagerTests {
 		}
 		#expect(next.removeCallCount == 0)
 		#expect(mockClient.removeCallCount == 0)
+	}
+
+	@Test func successfulCommandWithFailedRefreshDoesNotThrow() async throws {
+		let row = TestDataFactory.createStandardTorrent()
+		try await load([row])
+		mockClient.refreshError = .deluge(.response(.unconnected))
+		try await torrentManager.delete([row], removeData: true)
+		#expect(mockClient.removeCallCount == 1)
+		#expect(torrentManager.refreshError != nil)
+		#expect(torrentManager.torrents.isEmpty)
+		await #expect(throws: TorrentClientError.self) {
+			try await torrentManager.delete([row], removeData: true)
+		}
+		#expect(mockClient.removeCallCount == 1)
+	}
+
+	@Test func partialRemovalReportsFailedIDsAndReconciles() async throws {
+		let rows = TestDataFactory.createMultipleTorrents(count: 2)
+		try await load(rows)
+		mockClient.removeResult = .failure(.removalFailed([rows[1].hash]))
+		mockClient.refreshResult = ([rows[1]], [])
+		do {
+			try await torrentManager.delete(rows, removeData: false)
+			Issue.record("Expected partial failure")
+		} catch {
+			guard case let .removalFailed(ids) = error else {
+				Issue.record("Expected failed IDs")
+				return
+			}
+			#expect(ids == [rows[1].hash])
+		}
+		#expect(torrentManager.torrents.count == 1)
+		#expect(mockClient.refreshCallCount == 1)
+	}
+
+	@Test func logoutSuppressesLateErrors() async throws {
+		let gate = RefreshGate()
+		mockClient.refreshError = .deluge(.response(.unconnected))
+		mockClient.beforeRefresh = { await gate.wait() }
+		let pending = Task { try await torrentManager.refresh() }
+		await gate.started()
+		mockSession.reset()
+		gate.resume()
+		try await pending.value
+		#expect(torrentManager.refreshError == nil)
+		#expect(!torrentManager.isRefreshing)
+	}
+
+	@Test func allRemovalsFailedAndSnapshotUnavailable() async throws {
+		let rows = TestDataFactory.createMultipleTorrents(count: 2)
+		try await load(rows)
+		mockClient.removeResult = .failure(.removalFailed(rows.map(\.id)))
+		mockClient.refreshError = .deluge(.response(.unconnected))
+		await #expect(throws: TorrentClientError.self) {
+			try await torrentManager.delete(rows, removeData: false)
+		}
+		#expect(rows.allSatisfy { torrentManager.torrents[$0.id] === $0 })
+		#expect(torrentManager.refreshError != nil)
 	}
 
 	@Test func newestRequestWins() async throws {

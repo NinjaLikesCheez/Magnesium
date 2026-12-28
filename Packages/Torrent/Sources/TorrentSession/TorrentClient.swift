@@ -1,12 +1,13 @@
 import Common
 import Deluge
+import Foundation
 import QBittorrent
 
 @MainActor
 public protocol TorrentClient: AnyObject, Sendable {
 	func refresh() async throws(TorrentClientError) -> ([StandardTorrent], [StandardLabel])
 	func refreshFiles(_ torrent: StandardTorrent) async throws(TorrentClientError) -> [StandardTorrentFile]
-	func addLink(_ url: String) async throws(TorrentClientError)
+	func add(_ source: TorrentSource) async throws(TorrentClientError)
 	func paths(_ torrent: StandardTorrent) async throws(TorrentClientError) -> [String]
 	func pause(_ torrents: [StandardTorrent]) async throws(TorrentClientError)
 	func resume(_ torrents: [StandardTorrent]) async throws(TorrentClientError)
@@ -24,7 +25,7 @@ public final class NullTorrentClient: TorrentClient {
 	public func refreshFiles(_ torrent: StandardTorrent) async throws(TorrentClientError) -> [StandardTorrentFile] {
 		throw .nullImplementation
 	}
-	public func addLink(_ url: String) async throws(TorrentClientError) { throw .nullImplementation }
+	public func add(_ source: TorrentSource) async throws(TorrentClientError) { throw .nullImplementation }
 	public func paths(_ torrent: StandardTorrent) async throws(TorrentClientError) -> [String] {
 		throw .nullImplementation
 	}

@@ -1,132 +1,93 @@
-//
-//  TorrentListEditingToolbar.swift
-//  Magnesium
-//
-//  Created by ninji on 09/04/2025.
-//
-
 import Common
 import SwiftUI
 
-struct TorrentListEditingToolbar: ToolbarContent {
-	@Binding var editMode: EditMode
-
-	let selectedTorrents: Set<StandardTorrent>
-
-	var body: some ToolbarContent {
-		ToolbarSpacer(.flexible, placement: .bottomBar)
-
-		ToolbarItemGroup(placement: .bottomBar) {
-			TorrentListEditingActions(editMode: $editMode, selectedTorrents: selectedTorrents)
-		}
-	}
-}
-
-/// The multi-select actions, shared between `TorrentListEditingToolbar` and the floating bar
-/// `TorrentListView` shows while search is active (the expanded search field replaces the whole
-/// bottom bar, which would otherwise make these unreachable mid-search).
+/// A single action bar above search and the keyboard, including while search is expanded.
 struct TorrentListEditingActions: View {
-	@Environment(TorrentManager.self) private var torrentManager
-	@Environment(TorrentListView.Model.self) var model
-
-	@State private var isConfirmingDelete = false
+	@Environment(TorrentManager.self) private var manager
+	@Environment(TorrentListView.Model.self) private var model
+	@Environment(\.dynamicTypeSize) private var textSize
 	@Binding var editMode: EditMode
+	@Binding var selections: Set<String>
+	let targets: [StandardTorrent]
 
-	let selectedTorrents: Set<StandardTorrent>
+	@State private var removal: [StandardTorrent]?
+	@State private var busy = false
 
 	var body: some View {
-		playButton
-		pauseButton
-		deleteButton
-		moreButton
-	}
-
-	var playButton: some View {
-		Button {
-			Task {
-				try await perform(.resume)
-			}
-		} label: {
-			Image(systemName: "play")
-		}
-	}
-
-	var pauseButton: some View {
-		Button {
-			Task {
-				try await perform(.pause)
-			}
-		} label: {
-			Image(systemName: "pause")
-		}
-	}
-
-	var deleteButton: some View {
-		Button {
-			isConfirmingDelete = true
-		} label: {
-			Image(systemName: "trash")
-		}
-		.confirmationDialog("Remove", isPresented: $isConfirmingDelete) {
-			Button("Keep Data") {
-				Task {
-					try await perform(.delete(removeData: false))
+		let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
+		layout {
+			Text(String(format: String(localized: "list.selected", bundle: .module), targets.count)).font(.subheadline)
+				.monospacedDigit()
+			Spacer(minLength: 0)
+			HStack {
+				Button {
+					perform(.resume, targets)
+				} label: {
+					Label(String(localized: "action.resume", bundle: .module), systemImage: "play")
+				}
+				Button {
+					perform(.pause, targets)
+				} label: {
+					Label(String(localized: "action.pause", bundle: .module), systemImage: "pause")
+				}
+				Button(role: .destructive) {
+					removal = targets
+				} label: {
+					Label(String(localized: "action.remove", bundle: .module), systemImage: "trash")
+				}
+				.confirmationDialog(
+					String(format: String(localized: "list.remove", bundle: .module), removal?.count ?? 0, manager.serverName),
+					isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
+					titleVisibility: .visible,
+					presenting: removal
+				) { rows in
+					Button(String(localized: "list.keep-files", bundle: .module), role: .destructive) { perform(.delete, rows) }
+					Button(String(localized: "list.delete-files", bundle: .module), role: .destructive) {
+						perform(.deleteWithData, rows)
+					}
+				} message: { rows in
+					Text(rows.prefix(3).map(\.name).joined(separator: "\n") + (rows.count > 3 ? "\n…" : ""))
 				}
 			}
+			.labelStyle(.iconOnly)
+			.buttonStyle(.glass)
+			.controlSize(.large)
+			.disabled(targets.isEmpty || busy)
+		}
+		.padding(.horizontal)
+		.padding(.vertical, 6)
+	}
 
-			Button("Remove Data", role: .destructive) {
-				Task {
-					try await perform(.delete(removeData: true))
+	private enum Action { case pause, resume, delete, deleteWithData }
+
+	private func perform(_ action: Action, _ rows: [StandardTorrent]) {
+		guard !rows.isEmpty, !busy else { return }
+		busy = true
+		Task {
+			defer { busy = false }
+			do throws(TorrentClientError) {
+				switch action {
+				case .pause: try await manager.pause(rows)
+				case .resume: try await manager.resume(rows)
+				case .delete, .deleteWithData:
+					try await manager.delete(rows, removeData: action == .deleteWithData)
+					selections = []
+					editMode = .inactive
 				}
+			} catch {
+				if case let .removalFailed(ids) = error {
+					selections = Set(ids).intersection(manager.torrents.keys)
+					editMode = .active
+				}
+				let operation: ErrorReporting.Operation =
+					switch action {
+					case .resume: .resume
+					case .pause: .pause
+					case .delete: .delete
+					case .deleteWithData: .deleteWithData
+					}
+				model.present(error, operation: operation)
 			}
-		}
-	}
-
-	var moreButton: some View {
-		Button {
-			// TODO: this
-			Task {
-				try await perform(.more)
-			}
-		} label: {
-			Image(systemName: "ellipsis")
-		}
-	}
-
-	enum EditingToolbarAction {
-		case resume
-		case pause
-		case delete(removeData: Bool)
-		case more
-	}
-
-	func perform(_ action: EditingToolbarAction) async throws {
-		do throws(TorrentClientError) {
-			switch action {
-			case .resume:
-				try await torrentManager.resume(Array(selectedTorrents))
-			case .pause:
-				try await torrentManager.pause(Array(selectedTorrents))
-			case .delete(let removeData):
-				try await torrentManager.delete(Array(selectedTorrents), removeData: removeData)
-				editMode = .inactive
-			case .more:
-				// TODO: implement this please
-				print("TODO")
-			}
-		} catch {
-			let operation: ErrorReporting.Operation
-			switch action {
-			case .resume:
-				operation = .resume
-			case .pause:
-				operation = .pause
-			case .delete:
-				operation = .delete
-			case .more:
-				operation = .more
-			}
-			model.present(error, operation: operation)
 		}
 	}
 }

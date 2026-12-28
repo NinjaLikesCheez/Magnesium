@@ -22,7 +22,7 @@ struct TorrentDetailView: View {
 
 			TorrentTrackerSection(torrent: torrent)
 
-			TorrentFilesSection(torrent: torrent)
+			TorrentFilesSection(torrent: torrent).id(ObjectIdentifier(torrent))
 		}
 		.buttonStyle(BorderlessButtonStyle())
 		.navigationTitle("Info")
@@ -72,7 +72,7 @@ struct TorrentDetailView: View {
 				Label("Update Tracker", systemImage: "antenna.radiowaves.left.and.right")
 			}
 		} label: {
-			Image(systemName: "ellipsis")
+			Label(String(localized: "detail.actions", bundle: .module), systemImage: "ellipsis").labelStyle(.iconOnly)
 		}
 		.disabled(isPerformingOverflowAction)
 	}

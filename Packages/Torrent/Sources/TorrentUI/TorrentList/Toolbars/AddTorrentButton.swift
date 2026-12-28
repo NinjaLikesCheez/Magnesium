@@ -18,15 +18,16 @@ struct AddTorrentButton: View {
 	@State private var showingLinkInput = false
 	@State private var showingFileImporter = false
 	@State private var linkInput = ""
+	@State private var clipboardMagnet: String?
 
 	var body: some View {
 		Button {
 			addTorrentAction()
 		} label: {
-			Image(systemName: "plus")
+			Label(String(localized: "action.add-torrent", bundle: .module), systemImage: "plus")
 		}
 		.confirmationDialog(
-			"Add Torrent",
+			String(localized: "action.add-torrent", bundle: .module),
 			isPresented: $showAddTorrentConfirmation,
 			titleVisibility: .visible
 		) {
@@ -50,7 +51,14 @@ struct AddTorrentButton: View {
 
 	@ViewBuilder
 	private var confirmationDialogButtons: some View {
+		if let clipboardMagnet {
+			Button("Use Copied Magnet") {
+				linkInput = clipboardMagnet
+				showingLinkInput = true
+			}
+		}
 		Button("Add Link") {
+			linkInput = ""
 			showingLinkInput = true
 		}
 
@@ -65,59 +73,36 @@ struct AddTorrentButton: View {
 
 		Button("Cancel", role: .cancel) {}
 
-		Button("Ok") {
+		Button("Add") {
+			let link = linkInput
 			Task {
 				do throws(TorrentClientError) {
-					try await torrentManager.addLink(linkInput)
+					try await torrentManager.addLink(link)
 				} catch {
 					model.present(error, operation: .addLink)
 				}
 			}
 		}
+		.disabled(TorrentSource(link: linkInput) == nil)
 	}
 
 	private func addTorrentAction() {
-		guard
-			preferences.automaticallyLookForMagnetLinks,
-			let string = UIPasteboard.general.string,
-			let url = URL(string: string),
-			url.scheme == "magnet"
-		else {
-			showAddTorrentConfirmation = true
-			return
-		}
-
-		Task {
-			do throws(TorrentClientError) {
-				try await torrentManager.addLink(string)
-			} catch {
-				model.present(error, operation: .addMagnet)
+		clipboardMagnet = nil
+		if preferences.automaticallyLookForMagnetLinks, let text = UIPasteboard.general.string {
+			if case .magnet = TorrentSource(link: text) {
+				clipboardMagnet = text
 			}
 		}
+		showAddTorrentConfirmation = true
 	}
 
 	private func handleFileImporterResult(_ result: Result<[URL], any Error>) {
 		switch result {
 		case .success(let urls):
 			Task {
-				var failureMessages: [String] = []
-
-				for url in urls {
-					guard url.startAccessingSecurityScopedResource() else {
-						failureMessages.append("Couldn't access \(url.lastPathComponent)")
-						continue
-					}
-					defer { url.stopAccessingSecurityScopedResource() }
-
-					do throws(TorrentClientError) {
-						try await torrentManager.addLink(url.path())
-					} catch {
-						failureMessages.append("\(url.lastPathComponent): \(error.localizedDescription)")
-					}
-				}
-
-				if !failureMessages.isEmpty {
-					model.presentFileImport(failureMessages.joined(separator: "\n"))
+				let failures = await torrentManager.importFiles(urls)
+				if !failures.isEmpty {
+					model.presentFileImport("Could not import " + failures.joined(separator: ", "))
 				}
 			}
 		case .failure(let error):

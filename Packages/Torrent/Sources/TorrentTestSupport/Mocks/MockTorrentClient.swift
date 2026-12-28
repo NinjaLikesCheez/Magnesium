@@ -177,9 +177,11 @@ final class MockTorrentClient: TorrentClient {
 		}
 	}
 
-	func addLink(_ link: String) async throws(TorrentClientError) {
+	func add(_ source: TorrentSource) async throws(TorrentClientError) {
 		addLinkCallCount += 1
-		addedLinks.append(link)
+		switch source {
+		case let .magnet(url), let .web(url), let .file(url): addedLinks.append(url.absoluteString)
+		}
 
 		switch addLinkResult {
 		case .success:

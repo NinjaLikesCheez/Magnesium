@@ -44,16 +44,26 @@ final class DelugeClient: TorrentClient {
 		}
 	}
 
-	func addLink(_ url: String) async throws(TorrentClientError) {
-		guard let url = URL(string: url) else {
-			throw .invalidLinkAdded
-		}
+	@concurrent
+	private static func readFile(_ url: URL) async -> String? {
+		guard url.isFileURL, let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
+		return data.base64EncodedString()
+	}
 
-		do {
-			if url.scheme == "magnet" {
-				try await client.request(.add(magnetURL: url))
-			} else {
-				try await client.request(.add(fileURL: url))
+	func add(_ source: TorrentSource) async throws(TorrentClientError) {
+		do throws(Deluge.Error) {
+			switch source {
+			case let .magnet(url): try await client.request(.add(magnetURL: url))
+			case let .web(url): try await client.request(.add(url: url))
+			case let .file(url):
+				guard let contents = await Self.readFile(url) else {
+					throw .response(.message("Cannot read the selected torrent file."))
+				}
+				let upload = DelugeRequest<String>(
+					method: "core.add_torrent_file",
+					args: [url.lastPathComponent, contents, [String: Any]()]
+				)
+				try await client.request(upload)
 			}
 		} catch {
 			throw reportDelugeFailure(error, operation: .addLink)
@@ -98,11 +108,13 @@ final class DelugeClient: TorrentClient {
 	}
 
 	func remove(_ torrents: [StandardTorrent], _ removeData: Bool) async throws(TorrentClientError) {
+		let failures: [RemoveTorrentError]
 		do {
-			try await client.request(.remove(hashes: torrents.map(\.hash), removeData: removeData))
+			failures = try await client.request(.remove(hashes: torrents.map(\.hash), removeData: removeData))
 		} catch {
 			throw reportDelugeFailure(error, operation: .remove)
 		}
+		if !failures.isEmpty { throw .removalFailed(failures.map(\.hash)) }
 	}
 
 	func verify(_ torrents: [StandardTorrent]) async throws(TorrentClientError) {

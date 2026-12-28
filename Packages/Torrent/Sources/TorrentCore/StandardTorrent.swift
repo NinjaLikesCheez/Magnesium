@@ -72,10 +72,7 @@ public final class StandardTorrent {
 
 	// TODO: Can we use spi to make this internal and then have the torrent manager use it?
 	public func update(_ torrent: StandardTorrent) {
-		guard self.hash == torrent.hash else {
-			print("Warning: Attempting to update torrent with different hash. Current: \(self.hash), Other: \(torrent.hash)")
-			return
-		}
+		guard self.hash == torrent.hash else { return }
 
 		self.dateAdded = torrent.dateAdded
 		self.downloaded = torrent.downloaded
@@ -108,14 +105,11 @@ extension StandardTorrent {
 	}
 
 	public var localizedSpeed: String {
-		let download = downloadRate.formatted(Formatters.bytes)
-		let upload = uploadRate.formatted(Formatters.bytes)
-
-		return switch state {
+		switch state {
 		case .downloading:
-			"↓ \(download)/s ↑ \(upload)/s"
+			"↓ \(Formatters.speed(downloadRate)) ↑ \(Formatters.speed(uploadRate))"
 		case .seeding:
-			"↑ \(upload)/s"
+			"↑ \(Formatters.speed(uploadRate))"
 		default:
 			""
 		}

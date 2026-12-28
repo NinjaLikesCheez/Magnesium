@@ -13,7 +13,12 @@ struct TorrentListStatusToolbar: ToolbarContent {
 
 	var body: some ToolbarContent {
 		ToolbarItem(placement: .bottomBar) {
-			Text("↓ \(torrentManager.totalDownloadSpeed) ↑ \(torrentManager.totalUploadSpeed)")
+			let download = torrentManager.totalDownloadSpeed
+			let upload = torrentManager.totalUploadSpeed
+			Text("↓ \(download) ↑ \(upload)")
+				.accessibilityLabel(
+					"Download \(download), upload \(upload)"
+				)
 				.font(.caption)
 				.foregroundStyle(.secondary)
 				.frame(minWidth: 100)

@@ -66,7 +66,7 @@ struct TorrentFilterMenu: View {
 
 	var labelMenu: some View {
 		Menu("Label") {
-			ForEach(labels.sorted(by: { $0.name < $1.name }), id: \.self) { label in
+			ForEach(labels) { label in
 				Button {
 					if preferences.filterOptions.labels.contains(label.name) {
 						preferences.filterOptions.labels.remove(label.name)
@@ -74,7 +74,7 @@ struct TorrentFilterMenu: View {
 						preferences.filterOptions.labels.insert(label.name)
 					}
 				} label: {
-					Text(label.name)
+					Text(label.displayName)
 
 					Spacer()
 
