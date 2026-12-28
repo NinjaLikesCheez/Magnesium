@@ -24,10 +24,10 @@ struct AddTorrentButton: View {
 		Button {
 			addTorrentAction()
 		} label: {
-			Label("Add Torrent", systemImage: "plus")
+			Label(String(localized: "action.add-torrent", bundle: .module), systemImage: "plus")
 		}
 		.confirmationDialog(
-			"Add Torrent",
+			String(localized: "action.add-torrent", bundle: .module),
 			isPresented: $showAddTorrentConfirmation,
 			titleVisibility: .visible
 		) {

@@ -13,7 +13,7 @@ struct TorrentFilesSection: View {
 		Section("Files") {
 			if let files {
 				if files.isEmpty {
-					Button("No file information. Retry") { retry += 1 }
+					Button(String(localized: "detail.retry-files", bundle: .module)) { retry += 1 }
 				}
 				ForEach(files) { file in
 					HStack {
@@ -25,12 +25,15 @@ struct TorrentFilesSection: View {
 						Button {
 							UIPasteboard.general.string = file.fullPath(in: torrent.downloadPath)
 						} label: {
-							Label("Copy path for \(file.name)", systemImage: "doc.on.doc").labelStyle(.iconOnly)
+							Label(
+								String(format: String(localized: "detail.copy-path", bundle: .module), file.name),
+								systemImage: "doc.on.doc"
+							).labelStyle(.iconOnly)
 						}
 					}
 				}
 			} else {
-				ProgressView("Loading files")
+				ProgressView(String(localized: "detail.loading-files", bundle: .module))
 			}
 		}
 		.task(id: retry) {

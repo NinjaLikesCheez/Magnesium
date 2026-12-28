@@ -13,7 +13,6 @@ import SwiftUINavigation
 public struct TorrentsListFlow: View {
 	@State public var model: TorrentListView.Model = .init()
 
-	@Environment(\.scenePhase) private var scenePhase
 	let session: TorrentSession
 	let preferences: TorrentPreferences
 	let manager: TorrentManager
@@ -24,33 +23,31 @@ public struct TorrentsListFlow: View {
 		self.manager = manager
 	}
 
+	private var selectedDetailStillExists: Bool {
+		guard case let .detail(row) = model.destination else { return true }
+		return manager.torrents[row.id] === row
+	}
+
 	public var body: some View {
 		@Bindable var model = model
 
 		TorrentNavigationView()
+			.onChange(of: selectedDetailStillExists) { _, _ in
+				if case let .detail(row) = model.destination, manager.torrents[row.id] !== row {
+					model.destination = nil
+				}
+			}
 			.navigationDestination(item: $model.destination.detail) { $torrent in
 				TorrentDetailView(torrent: torrent)
 					.environment(manager)
 			}
-			.panel(item: $model.error.clientError) { error in
-				ErrorPanelCard(
-					error: error,
-					primaryButtonAction: { model.error = nil }
-				)
-			}
-			.panel(item: $model.error.fileImportError) { error in
-				PanelCard(
-					title: "File Import Error",
-					systemName: "square.and.arrow.down.badge.xmark",
-					subtitle: error.message,
-					primaryButtonAction: { model.error = nil }
-				)
+			.panel(item: $model.error) { error in
+				switch error {
+				case let .clientError(failure): ErrorPanelCard(error: failure) { model.error = nil }
+				case let .fileImportError(failure): ErrorPanelCard(error: failure) { model.error = nil }
+				}
 			}
 			.environment(manager)
-			.task(id: scenePhase == .active ? preferences.autoRefreshInterval : nil) {
-				guard scenePhase == .active else { return }
-				await manager.poll(interval: preferences.autoRefreshInterval)
-			}
 			.environment(model)
 			.environment(preferences)
 			.environment(session)

@@ -17,9 +17,23 @@ public final class TorrentModule: MagnesiumFeatureModule, Equatable, Hashable {
 
 	public var activation: UUID { session.activationID }
 
-	public init() {
-		preferences = .init(userDefaults: .standard, keychain: SystemKeychain())
-		session = .init(deferredRestoration: preferences)
+	public var refreshInterval: TimeInterval { preferences.autoRefreshInterval }
+
+	public func poll() async {
+		await manager.poll(interval: refreshInterval)
+	}
+
+	public convenience init() {
+		self.init(preferences: .init(userDefaults: .standard, keychain: SystemKeychain()))
+	}
+
+	init(
+		preferences: TorrentPreferences,
+		makeClient: @escaping @MainActor (TorrentServer) throws(TorrentSession.Error) -> any TorrentClient = TorrentSession
+			.client(server:)
+	) {
+		self.preferences = preferences
+		session = .init(deferredRestoration: preferences, makeClient: makeClient)
 		manager = .init(session: session, preferences: preferences)
 		session.onActivation = { [weak self] in
 			guard let self else { return }

@@ -52,6 +52,10 @@ public enum Formatters {
 		percentage(precision: 0)
 	}
 
+	public static func speed(_ bytesPerSecond: Int64) -> String {
+		bytesPerSecond.formatted(bytes) + "/s"
+	}
+
 	public static var bytes: ByteCountFormatStyle {
 		ByteCountFormatStyle(
 			style: .binary,

@@ -51,6 +51,8 @@ public struct ErrorPanelCard: View {
 			subtitle: error.subtitle,
 			primaryButtonTitle: primaryButtonTitle,
 			primaryButtonAction: primaryButtonAction,
+			secondaryButtonTitle: secondaryButtonTitle,
+			secondaryButtonAction: secondaryButtonAction
 		)
 	}
 }

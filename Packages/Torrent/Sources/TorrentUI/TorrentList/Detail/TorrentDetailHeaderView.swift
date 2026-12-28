@@ -5,10 +5,10 @@ extension TorrentDetailView {
 	struct HeaderView: View {
 		@Environment(TorrentManager.self) var torrentManager
 		@Environment(TorrentDetailView.Model.self) private var model
-		@Environment(\.dismiss) var dismiss
 
 		var torrent: StandardTorrent
 
+		@State private var busy = false
 		@State private var showingRemoveConfirmation = false
 
 		var body: some View {
@@ -25,6 +25,7 @@ extension TorrentDetailView {
 
 				ProgressView(value: torrent.progress)
 					.tint(torrent.state.progressColor)
+					.accessibilityLabel(String(format: String(localized: "list.progress", bundle: .module), torrent.name))
 
 				Text(torrent.state.localizedString)
 					.font(.subheadline)
@@ -41,6 +42,7 @@ extension TorrentDetailView {
 
 					removeButton
 				}
+				.disabled(busy)
 
 				copyFolderButton
 			}
@@ -48,17 +50,26 @@ extension TorrentDetailView {
 
 		var pauseResumeButton: some View {
 			Button {
+				guard !busy else { return }
+				busy = true
+				let pause = torrent.isActive
 				Task {
+					defer { busy = false }
 					do throws(TorrentClientError) {
-						torrent.isActive
+						pause
 							? try await torrentManager.pause([torrent]) : try await torrentManager.resume([torrent])
 					} catch {
-						model.present(error, operation: torrent.isActive ? .pause : .resume)
+						model.present(error, operation: pause ? .pause : .resume)
 					}
 				}
 			} label: {
-				Image(systemName: torrent.isActive ? "pause.fill" : "play.fill")
-					.frame(maxWidth: .infinity)
+				Label(
+					torrent.isActive
+						? String(localized: "action.pause", bundle: .module) : String(localized: "action.resume", bundle: .module),
+					systemImage: torrent.isActive ? "pause.fill" : "play.fill"
+				)
+				.labelStyle(.iconOnly)
+				.frame(maxWidth: .infinity)
 			}
 			.backport.glassButtonStyle()
 		}
@@ -67,40 +78,37 @@ extension TorrentDetailView {
 			Button {
 				showingRemoveConfirmation = true
 			} label: {
-				Image(systemName: "trash.fill")
-					.foregroundStyle(.red)
-					.frame(maxWidth: .infinity)
+				Label(String(localized: "action.remove-torrent", bundle: .module), systemImage: "trash.fill").labelStyle(
+					.iconOnly
+				)
+				.foregroundStyle(.red)
+				.frame(maxWidth: .infinity)
 			}
 			.backport.glassButtonStyle()
 			.confirmationDialog(
-				"Remove Torrent",
+				String(localized: "action.remove-torrent", bundle: .module),
 				isPresented: $showingRemoveConfirmation,
 				titleVisibility: .visible
 			) {
-				Button("Remove Torrent", role: .destructive) {
-					Task {
-						do throws(TorrentClientError) {
-							try await torrentManager.delete([torrent], removeData: false)
-							dismiss()
-						} catch {
-							model.present(error, operation: .delete)
-						}
-					}
-				}
-
-				Button("Remove Torrent and Data", role: .destructive) {
-					Task {
-						do throws(TorrentClientError) {
-							try await torrentManager.delete([torrent], removeData: true)
-							dismiss()
-						} catch {
-							model.present(error, operation: .deleteWithData)
-						}
-					}
-				}
+				Button(String(localized: "detail.keep-files", bundle: .module), role: .destructive) { remove(data: false) }
+				Button(String(localized: "detail.delete-files", bundle: .module), role: .destructive) { remove(data: true) }
 				Button("Cancel", role: .cancel) {}
 			} message: {
-				Text("Choose how to remove this torrent")
+				Text(
+					String(format: String(localized: "detail.remove", bundle: .module), torrent.name, torrentManager.serverName))
+			}
+		}
+
+		private func remove(data: Bool) {
+			guard !busy else { return }
+			busy = true
+			Task {
+				defer { busy = false }
+				do throws(TorrentClientError) {
+					try await torrentManager.delete([torrent], removeData: data)
+				} catch {
+					model.present(error, operation: data ? .deleteWithData : .delete)
+				}
 			}
 		}
 
@@ -110,7 +118,7 @@ extension TorrentDetailView {
 			} label: {
 				HStack {
 					Image(systemName: "document.on.document")
-					Text("Copy Download Folder")
+					Text(String(localized: "action.copy-folder", bundle: .module))
 				}
 				.frame(maxWidth: .infinity)
 			}
