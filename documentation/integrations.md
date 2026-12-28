@@ -21,7 +21,7 @@ On a fresh install, choose an integration. The grid button on each root screen s
 
 [LunaSea's module list](https://github.com/jagandeepbrar/lunasea/blob/master/lunasea/lib/modules.dart) and [profiles](https://github.com/jagandeepbrar/lunasea/blob/master/lunasea/lib/database/models/profile.dart) separate feature availability from individual server details. [Helmarr](https://apps.apple.com/us/app/helmarr/id1638624921) offers customizable navigation. [Ruddarr](https://apps.apple.com/us/app/ruddarr/id6476240130) supports switching instances. Magnesium uses one ordered switcher so every installation stays accessible even with several servers of the same kind.
 
-Sonarr, Radarr, Lidarr and Prowlarr are previews with empty API targets. [LunaSea's wider feature set](https://github.com/jagandeepbrar/lunasea/blob/master/lunasea/README.md) suggests separate work for Usenet clients, indexer search, Tautulli, Wake on LAN, profiles, configuration backup and notifications. A future dashboard or shared calendar can aggregate data by installation ID without embedding another feature's navigation stack.
+Radarr, Lidarr and Prowlarr are previews with empty API targets. [LunaSea's wider feature set](https://github.com/jagandeepbrar/lunasea/blob/master/lunasea/README.md) suggests separate work for Usenet clients, indexer search, Tautulli, Wake on LAN, profiles, configuration backup and notifications. A future dashboard or shared calendar can aggregate data by installation ID without embedding another feature's navigation stack.
 
 ## Integration artwork
 
@@ -35,3 +35,10 @@ Each UI package bundles its own original PNGs. The images are unmodified copies 
 | Lidarr | [Logo/256.png](https://github.com/Lidarr/Lidarr/blob/f6025269321d67784e22215ec97e108a37d8099c/Logo/256.png) | [License](https://github.com/Lidarr/Lidarr/blob/f6025269321d67784e22215ec97e108a37d8099c/LICENSE.md) |
 | Prowlarr | [Logo/256.png](https://github.com/Prowlarr/Prowlarr/blob/0317c7b22fd784744c7663fdbaaa629a0cd316d3/Logo/256.png) | [License](https://github.com/Prowlarr/Prowlarr/blob/0317c7b22fd784744c7663fdbaaa629a0cd316d3/LICENSE) |
 | Deluge | [deluge/ui/data/icons/hicolor/256x256/apps/deluge.png](https://github.com/deluge-torrent/deluge/blob/41a41fcd9fe19a10dbe1aaba47fd03c739212319/deluge/ui/data/icons/hicolor/256x256/apps/deluge.png) | [License](https://github.com/deluge-torrent/deluge/blob/41a41fcd9fe19a10dbe1aaba47fd03c739212319/LICENSE) |
+
+## Sonarr connections
+
+Each installation stores its URL (including proxy prefix) and API key as one Keychain record.
+Test the draft and check the returned instance before saving. Forget clears that record but
+keeps the integration. Removal clears it before dropping the UUID. If Keychain is locked,
+the installation stays available for retry. Neither action modifies Sonarr.
