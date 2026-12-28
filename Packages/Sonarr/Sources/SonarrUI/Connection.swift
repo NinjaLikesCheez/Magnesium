@@ -135,6 +135,9 @@ struct ConnectionForm: View {
 								NavigationLink("Server Status") { ServerOverview(client: client, jobs: jobs) }
 							}
 							NavigationLink("Root Folders") { RootFoldersView(client: client) }
+							NavigationLink("Media Management") {
+								ServerPreferences(client: client, server: name, section: .media).navigationTitle("Media Management")
+							}
 							NavigationLink("Naming") {
 								ServerPreferences(client: client, server: name, section: .naming).navigationTitle("Naming")
 							}

@@ -5,6 +5,7 @@ struct ServerPreferences: View {
 	let client: Client
 	let server: String
 	let section: ServerConfig
+	@State var unixHost = false
 	@State var examples: [String: String]?
 	@State var previewFailure: String?
 	@State var previewing = false
@@ -24,6 +25,7 @@ struct ServerPreferences: View {
 				switch section {
 				case .ui: web
 				case .naming: naming
+				case .media: media
 				}
 				Button("Review Changes") { review = true }
 					.disabled(draft.changed.isEmpty || uncertain)
@@ -49,6 +51,10 @@ struct ServerPreferences: View {
 			uncertain = false
 			errors = [:]
 			message = nil
+			if section == .media, let status = try? await client.hostStatus() {
+				let osName = status.osName?.lowercased() ?? ""
+				unixHost = status.isDocker == true || (!osName.isEmpty && !osName.contains("windows"))
+			}
 			if section == .ui {
 				languages = (try? await client.get("language")) ?? []
 			}
