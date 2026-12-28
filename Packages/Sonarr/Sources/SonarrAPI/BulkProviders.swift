@@ -5,6 +5,7 @@ extension ProviderType {
 		switch self {
 		case .indexer: ["enableRss", "enableAutomaticSearch", "enableInteractiveSearch"]
 		case .downloadclient: ["enable", "removeCompletedDownloads", "removeFailedDownloads"]
+		case .importlist: ["enableAutomaticAdd"]
 		default: []
 		}
 	}
@@ -24,7 +25,11 @@ extension ProviderType {
 		if !delete {
 			guard !changes.isEmpty else { throw Failure.invalidResponse }
 			for (key, value) in changes {
-				if key == "priority" {
+				if self == .importlist && key == "rootFolderPath" {
+					guard !value.string.isEmpty else { throw Failure.invalidResponse }
+				} else if self == .importlist && key == "qualityProfileId" {
+					guard (value.integer ?? 0) > 0 else { throw Failure.invalidResponse }
+				} else if key == "priority" && self != .importlist {
 					guard (1...50).contains(value.integer ?? 0) else { throw Failure.invalidResponse }
 				} else {
 					guard switches.contains(key), case .flag = value, items.allSatisfy({ supports(key, resource: $0.resource) })

@@ -39,6 +39,7 @@ struct ProviderList: View {
 					Text("Enabled consumers can create or replace metadata and artwork in library folders.")
 				}
 			}
+			if type == .importlist { ListSync(client: client, server: server, jobs: jobs) }
 			if type == .downloadclient {
 				NavigationLink("Download Handling") {
 					ServerPreferences(client: client, server: server, section: .downloadclient)
@@ -158,6 +159,7 @@ struct ProviderEditor: View {
 					}
 				}
 				if type == .notification { triggers }
+				if type == .importlist { listOptions }
 				if type == .indexer { indexerOptions }
 				if type == .downloadclient {
 					Section("Download handling") {
