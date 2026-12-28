@@ -35,12 +35,15 @@ struct LookupSheet: View {
 	let library: Library
 	let open: (Series) -> Void
 	@State private var model = Lookup()
+	#if os(iOS)
+		@FocusState private var searchFocused: Bool
+	#endif
 	@State private var retry = UUID()
 	@Environment(\.dismiss) private var dismiss
 	private struct Request: Equatable { let term: String; let retry: UUID }
 	var body: some View {
 		NavigationStack {
-			Group {
+			VStack(spacing: 0) {
 				if model.term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
 					ContentUnavailableView(
 						"Find a series", systemImage: "tv",
@@ -75,12 +78,46 @@ struct LookupSheet: View {
 					}
 				}
 			}
+			.frame(maxWidth: .infinity, maxHeight: .infinity)
 			.navigationTitle("Add Series")
-			.searchable(text: $model.term, prompt: "Title or tvdb:ID")
-			.toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+			#if os(iOS)
+				.navigationBarTitleDisplayMode(.inline)
+				.toolbar {
+					ToolbarItem(placement: .topBarTrailing) {
+						Button("Close", systemImage: "xmark") { dismiss() }
+						.labelStyle(.iconOnly)
+					}
+				}
+				// Keep Close available while typing, even when the results view changes.
+				.safeAreaInset(edge: .top) {
+					HStack {
+						Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+						TextField("Title or tvdb:ID", text: $model.term)
+						.focused($searchFocused)
+						.autocorrectionDisabled()
+						.submitLabel(.search)
+						.onSubmit { searchFocused = false }
+						if !model.term.isEmpty {
+							Button("Clear search", systemImage: "xmark.circle.fill") {
+								model.term = ""
+								searchFocused = true
+							}
+							.labelStyle(.iconOnly).foregroundStyle(.secondary)
+						}
+					}
+					.padding(.horizontal, 12).frame(minHeight: 44)
+					.background(.quaternary, in: Capsule())
+					.padding(.horizontal)
+				}
+			#else
+				.searchable(text: $model.term, prompt: "Title or tvdb:ID")
+				.toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+			#endif
 			.task(id: Request(term: model.term, retry: retry)) { await model.search(library.client) }
-
 		}
+		#if os(iOS)
+			.onAppear { searchFocused = true }
+		#endif
 	}
 }
 
