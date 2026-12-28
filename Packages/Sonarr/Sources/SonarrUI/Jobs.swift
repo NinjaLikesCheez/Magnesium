@@ -12,6 +12,7 @@ import SwiftUI
 	private var cancelling = Set<Int>()
 	private(set) var jobs: [Int: SonarrJob] = [:]
 	private(set) var revision = UUID()
+	var healthRevision = UUID()
 	var hidden = Set<Int>()
 	var notice: String? {
 		didSet { if notice != oldValue { noticeID = UUID() } }

@@ -169,6 +169,7 @@ struct SeriesDetails: View {
 				Label("Series details", systemImage: "info.circle")
 			}
 		}
+		.onChange(of: library.monitoringRevision) { retry = UUID() }
 		.task(id: phase == .active ? retry : nil) {
 			guard phase == .active else { return }
 			async let metadata: Void = model.loadMetadata(show.id, client: client)
