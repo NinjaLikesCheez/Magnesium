@@ -42,7 +42,7 @@ struct Problem: VisualError {
 		case .path: subtitle = "Check the URL base path."
 		case .login: subtitle = "The proxy returned a sign-in page."
 		case .redirect: subtitle = "Use the final server address. Redirects are blocked."
-		case .unsupported: subtitle = "This connection requires Sonarr 4."
+		case .unsupported: subtitle = "Requires Sonarr 4 or a preview server with a compatible v3 library."
 		case .tls: subtitle = "Check the server certificate."
 		case .offline: subtitle = "Could not reach the server."
 		case .timeout: subtitle = "The request timed out."
