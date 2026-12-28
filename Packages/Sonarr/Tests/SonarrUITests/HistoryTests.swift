@@ -30,3 +30,25 @@ import Testing
 	let page = try await client.history(.series(8, 0), filter: HistoryFilter(), page: 1)
 	#expect(page.totalRecords == 0)
 }
+
+@Test func nullableImportMetadataDoesNotInvalidateHistoryPage() async throws {
+	let client = try Client(
+		address: "https://example.invalid", key: { "test" },
+		transport: { request in
+			let url = try #require(request.url)
+			let json = """
+				{"page":1,"pageSize":30,"totalRecords":2,"records":[
+				{"id":5,"seriesId":2,"episodeId":3,"date":"2026-01-01","eventType":"downloadFolderImported",
+				"data":{"downloadClient":null,"downloadClientName":null,"releaseGroup":null,"size":"300"}},
+				{"id":6,"seriesId":2,"episodeId":3,"date":"2026-01-02","eventType":"grabbed",
+				"data":{"indexer":"Example","nzbInfoUrl":null}}]}
+				"""
+			return (
+				Data(json.utf8), try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+			)
+		})
+	let page = try await client.history(.all, filter: HistoryFilter(), page: 1)
+	#expect(page.records.map(\.id) == [5, 6])
+	#expect(page.records.first?.fields == ["size": "300"])
+	#expect(page.records.last?.fields == ["indexer": "Example"])
+}

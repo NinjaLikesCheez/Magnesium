@@ -9,7 +9,8 @@ public struct HistoryEvent: Decodable, Identifiable, Sendable {
 	public let quality: EpisodeFile.Quality?
 	public let languages, customFormats: [Named]?
 	public let customFormatScore: Int?
-	private let data: [String: String]?
+	// Imports outside a download client can have null values inside the data object.
+	private let data: [String: String?]?
 	public var eligible: Bool { eventType == "grabbed" && downloadId?.isEmpty == false }
 	public static func safe(_ text: String) -> String {
 		let lower = text.lowercased()
@@ -19,7 +20,7 @@ public struct HistoryEvent: Decodable, Identifiable, Sendable {
 	public var fields: [String: String] {
 		var values: [String: String] = [:]
 		for (key, value) in data ?? [:] where Self.safe(key) == key && !key.lowercased().contains("url") {
-			values[key] = Self.safe(value)
+			if let value { values[key] = Self.safe(value) }
 		}
 		return values
 	}

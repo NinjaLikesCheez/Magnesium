@@ -13,7 +13,23 @@ import SwiftUI
 	private(set) var jobs: [Int: SonarrJob] = [:]
 	private(set) var revision = UUID()
 	var hidden = Set<Int>()
-	var notice: String?
+	var notice: String? {
+		didSet { if notice != oldValue { noticeID = UUID() } }
+	}
+	private(set) var noticeID = UUID()
+	func expireNotice(_ token: UUID, pause: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) async {
+		do { try await pause(.seconds(5)) } catch { return }
+		if !Task.isCancelled, token == noticeID { notice = nil }
+	}
+	func expire(_ job: SonarrJob, pause: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) async {
+		guard !job.pending else { return }
+		do { try await pause(.seconds(5)) } catch { return }
+		guard !Task.isCancelled, jobs[job.id]?.status == job.status else { return }
+		dismiss(job)
+	}
+	func dismiss(_ job: SonarrJob) {
+		if job.pending { hidden.insert(job.id) } else { jobs[job.id] = nil; hidden.remove(job.id) }
+	}
 	static func key(_ id: UUID) -> String { "Sonarr.jobs.\(id)" }
 	init(id: UUID, client: Client, defaults: UserDefaults) {
 		self.client = client
@@ -39,7 +55,11 @@ import SwiftUI
 		guard accepted[job.id] != nil else { return }
 		if jobs[job.id]?.status == "started", job.status == "queued" { return }
 		jobs[job.id] = job
-		if !job.pending { accepted[job.id] = nil; revision = UUID() }
+		if !job.pending {
+			accepted[job.id] = nil
+			if hidden.remove(job.id) != nil { jobs[job.id] = nil }
+			revision = UUID()
+		}
 	}
 	func refresh() async {
 		guard !accepted.isEmpty else { return }
@@ -57,6 +77,7 @@ import SwiftUI
 			guard accepted[id] != nil else { return }
 			accepted[id] = nil
 			jobs[id] = nil
+			hidden.remove(id)
 			notice = "Command \(id) expired. Outcome unknown."
 			revision = UUID()
 		} catch { if !Task.isCancelled { notice = "Unable to update command status." } }
@@ -92,29 +113,90 @@ private extension SonarrJob {
 
 struct JobBanner: View {
 	let jobs: Jobs
+	@Environment(\.accessibilityReduceMotion) private var reduceMotion
+	private var visible: [SonarrJob] {
+		jobs.jobs.values.filter { !jobs.hidden.contains($0.id) }.sorted { $0.id > $1.id }
+	}
 	var body: some View {
-		VStack {
+		let token = jobs.noticeID
+		VStack(spacing: 8) {
 			if let notice = jobs.notice {
-				HStack {
-					Text(notice); Spacer(); Button("Dismiss", systemImage: "xmark") { jobs.notice = nil }.labelStyle(.iconOnly)
+				Toast(title: "Sonarr", detail: notice, dismiss: { jobs.notice = nil })
+					.task(id: token) { await jobs.expireNotice(token) }
+			}
+			ForEach(visible.prefix(2)) { job in
+				Toast(
+					title: job.displayTitle, detail: job.message, job: job, cancel: { Task { await jobs.cancel(job.id) } },
+					dismiss: { jobs.dismiss(job) }
+				)
+				.task(id: job.status) { await jobs.expire(job) }
+			}
+		}
+		.padding(.horizontal, 12)
+		.animation(reduceMotion ? nil : .snappy, value: visible.map(\.id))
+		.animation(reduceMotion ? nil : .snappy, value: token)
+	}
+}
+
+private struct Toast: View {
+	let title: String
+	let detail: String?
+	var job: SonarrJob?
+	var cancel: (() -> Void)?
+	let dismiss: () -> Void
+	@Environment(\.accessibilityReduceMotion) private var reduceMotion
+	private var status: String {
+		switch job?.status {
+		case "started": "In progress"
+		case "completed": "Complete"
+		case "cancelled": "Cancelled"
+		default: job?.status.capitalized ?? ""
+		}
+	}
+	private var color: Color {
+		switch job?.status {
+		case "completed": .green
+		case "cancelled": .secondary
+		case "started", "queued": .accentColor
+		default: .orange
+		}
+	}
+	private var icon: String {
+		switch job?.status {
+		case "completed": "checkmark"
+		case "cancelled": "minus"
+		case "queued": "clock"
+		default: "exclamationmark.triangle"
+		}
+	}
+	var body: some View {
+		HStack(spacing: 10) {
+			ZStack {
+				Circle().fill(color.opacity(0.14))
+				if job?.status == "started" {
+					ProgressView().controlSize(.small)
+				} else {
+					Image(systemName: icon).font(.subheadline.bold()).foregroundStyle(color)
 				}
-				.padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+			}.frame(width: 34, height: 34).accessibilityHidden(true)
+			VStack(alignment: .leading, spacing: 2) {
+				Text(title).font(.subheadline.weight(.semibold))
+				if !status.isEmpty { Text(status).font(.caption.weight(.medium)).foregroundStyle(.secondary) }
+				if let detail, !detail.isEmpty, detail.lowercased() != status.lowercased() {
+					Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+				}
+			}.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
+			if job?.status == "queued", let cancel {
+				Button("Cancel", action: cancel).buttonStyle(.bordered).controlSize(.small).frame(minHeight: 44)
 			}
-			ForEach(jobs.jobs.values.filter { !jobs.hidden.contains($0.id) }.sorted { $0.id > $1.id }.prefix(2)) { job in
-				HStack {
-					if job.pending { ProgressView() }
-					VStack(alignment: .leading) {
-						Text("\(job.displayTitle) · \(job.status.capitalized)").font(.subheadline.bold())
-						if let message = job.message { Text(message).font(.caption).lineLimit(2) }
-						if job.status == "completed" { Text("Search finished. Check Queue for downloads.").font(.caption) }
-					}
-					Spacer()
-					if job.status == "queued" { Button("Cancel") { Task { await jobs.cancel(job.id) } } }
-					Button("Dismiss", systemImage: "xmark") { _ = jobs.hidden.insert(job.id) }.labelStyle(.iconOnly).frame(
-						minWidth: 44, minHeight: 44)
-				}.padding(.horizontal).padding(.vertical, 6).background(
-					.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
-			}
-		}.padding(.horizontal)
+			Button(action: dismiss) {
+				Image(systemName: "xmark.circle.fill").symbolRenderingMode(.hierarchical).font(.title3)
+					.frame(width: 44, height: 44).contentShape(Rectangle())
+			}.accessibilityLabel("Dismiss").buttonStyle(.plain).foregroundStyle(.secondary)
+		}
+		.padding(.leading, 14).padding(.trailing, 4).padding(.vertical, 8)
+		.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+		.overlay { RoundedRectangle(cornerRadius: 22).stroke(.primary.opacity(0.09), lineWidth: 0.5) }
+		.transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
 	}
 }
