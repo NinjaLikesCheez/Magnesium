@@ -16,6 +16,7 @@ public struct QueueEntry: Decodable, Sendable, Identifiable {
 	public let size, sizeleft: Double?
 	public let title, estimatedCompletionTime, timeleft, status, trackedDownloadStatus, trackedDownloadState: String?
 	public let errorMessage, downloadId, `protocol`, downloadClient, indexer, outputPath: String?
+	public let downloadClientHasPostImportCategory: Bool?
 	public let statusMessages: [Notice]?
 	public var progress: Double? {
 		guard let size, size > 0, let sizeleft else { return nil }
