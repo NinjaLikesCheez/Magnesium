@@ -47,38 +47,42 @@ struct SeriesDetails: View {
 	let show: Series
 	let library: Library
 	private var client: Client { library.client }
-	@State private var selectedSeason: Int?
+	@State private var expansion = SeasonExpansion()
 	@Environment(\.scenePhase) private var phase
 	@State private var model = Details()
 	@State private var retry = UUID()
 	private var current: Series { model.metadata ?? show }
-	private var seasons: [Int] {
-		let numbers = current.seasons?.map(\.seasonNumber) ?? []
-		return Set(numbers + (model.episodes ?? []).map(\.seasonNumber)).sorted()
-	}
 	var body: some View {
-		List {
+		let groups = Dictionary(grouping: model.episodes ?? [], by: \.seasonNumber)
+		let metadata = Dictionary(
+			(current.seasons ?? []).map { ($0.seasonNumber, $0) }, uniquingKeysWith: { first, _ in first })
+		let numbers = Set(groups.keys).union(metadata.keys).sorted(by: >)
+		return List {
 			Section {
 				SeriesHeader(show: current, library: library)
-				if let overview = current.overview, !overview.isEmpty {
-					Synopsis(text: overview)
-				}
-				DisclosureGroup("Series Details") {
-					summary
-					if let files = model.files {
-						LabeledContent("Files", value: String(files.files.count))
-						LabeledContent("Storage", value: files.totalBytes, format: .byteCount(style: .file))
-					}
-				}
+					.listRowInsets(EdgeInsets())
+					.listRowBackground(Color.clear)
+					.listRowSeparator(.hidden)
 			}
 			if let issue = model.metadataProblem { ProblemView(problem: issue) { retry = UUID() } }
 			if let issue = model.fileProblem { Section("Files") { ProblemView(problem: issue) { retry = UUID() } } }
 			if let issue = model.episodeProblem { Section("Episodes") { ProblemView(problem: issue) { retry = UUID() } } }
-			if let episodes = model.episodes {
-				if episodes.isEmpty { Text("No episodes yet") }
-				if let number = SeasonSelection.resolve(selectedSeason, available: seasons) {
-					season(number, episodes: episodes)
+			if !numbers.isEmpty {
+				Section {
+					ForEach(numbers, id: \.self) { number in
+						season(number, metadata: metadata[number], episodes: groups[number] ?? [])
+					}
+				} header: {
+					HStack {
+						Text("Seasons").font(.headline).foregroundStyle(.primary)
+						Spacer()
+						Button(expansion.allOpen(numbers) ? "Collapse All" : "Expand All") {
+							expansion.toggleAll(numbers)
+						}.frame(minHeight: 44)
+					}.textCase(nil)
 				}
+			} else if model.episodes != nil {
+				Text("No episodes yet")
 			} else if model.episodeProblem == nil {
 				ProgressView("Loading episodes")
 			}
@@ -87,6 +91,21 @@ struct SeriesDetails: View {
 		#if os(iOS)
 			.navigationBarTitleDisplayMode(.inline)
 		#endif
+		.toolbar {
+			NavigationLink {
+				List {
+					Section("About") { summary }
+					if let files = model.files {
+						Section("Storage") {
+							LabeledContent("Files", value: String(files.files.count))
+							LabeledContent("Storage", value: files.totalBytes, format: .byteCount(style: .file))
+						}
+					}
+				}.navigationTitle(current.title)
+			} label: {
+				Label("Series details", systemImage: "info.circle")
+			}
+		}
 		.task(id: phase == .active ? retry : nil) {
 			guard phase == .active else { return }
 			async let metadata: Void = model.loadMetadata(show.id, client: client)
@@ -124,28 +143,31 @@ struct SeriesDetails: View {
 		}
 	}
 
-	private func season(_ number: Int, episodes: [Episode]) -> some View {
-		let season = current.seasons?.first { $0.seasonNumber == number }
-		let rows = episodes.filter { $0.seasonNumber == number }
-		return Section {
-			Picker("Episodes", selection: Binding(get: { number }, set: { selectedSeason = $0 })) {
-				ForEach(seasons, id: \.self) { item in
-					Text(item == 0 ? "Specials" : "Season \(item)").tag(item)
+	@ViewBuilder private func season(_ number: Int, metadata: Season?, episodes: [Episode]) -> some View {
+		let open = expansion.open.contains(number)
+		Button {
+			expansion.toggle(number)
+		} label: {
+			SeasonRow(number: number, season: metadata, episodes: episodes, expanded: open)
+		}.buttonStyle(.plain)
+			.accessibilityValue(open ? "Expanded" : "Collapsed")
+		if open {
+			if model.episodes == nil {
+				if model.episodeProblem == nil {
+					ProgressView("Loading episodes")
+				} else {
+					Text("Episodes unavailable").foregroundStyle(.secondary)
 				}
-			}.pickerStyle(.menu)
-			if rows.isEmpty { Text("No episodes in this season").foregroundStyle(.secondary) }
-			if let url = season?.images?.first?.address { Still(url: url) }
-			if let stats = season?.statistics { Text("\(stats.episodeFileCount) of \(stats.episodeCount) episodes") }
-			ForEach(rows) { episode in
+			} else if episodes.isEmpty {
+				Text("No episodes in this season").foregroundStyle(.secondary)
+			}
+			ForEach(episodes) { episode in
 				NavigationLink {
 					EpisodeDetails(episode: episode, type: current.seriesType, model: model, client: client, seriesID: show.id)
 				} label: {
-					VStack(alignment: .leading, spacing: 5) {
-						Text(episode.numbering(type: current.seriesType)).font(.caption.monospacedDigit()).foregroundStyle(
-							.secondary)
-						Text(episode.title ?? "Untitled").font(.headline)
-						EpisodeStatus(episode: episode)
-					}.padding(.vertical, 4).accessibilityElement(children: .combine)
+					EpisodeRow(
+						episode: episode, type: current.seriesType, quality: model.files?.file(for: episode)?.quality?.quality?.name
+					)
 				}
 			}
 		}

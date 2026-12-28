@@ -4,11 +4,20 @@ import Testing
 
 @testable import SonarrUI
 
-@Test func seasonPickerKeepsSpecialsAndRecoversFromRemovedSeason() {
-	#expect(SeasonSelection.resolve(nil, available: [0, 1, 3]) == 3)
-	#expect(SeasonSelection.resolve(0, available: [0, 1, 3]) == 0)
-	#expect(SeasonSelection.resolve(3, available: [0, 1]) == 1)
-	#expect(SeasonSelection.resolve(nil, available: []) == nil)
+@Test func seasonExpansionSupportsMultipleSeasonsAndSpecials() {
+	var state = SeasonExpansion()
+	let numbers = [3, 1, 0]
+	#expect(state.open.isEmpty)
+	state.toggle(0)
+	state.toggle(3)
+	#expect(state.open == [0, 3])
+	state.toggle(3)
+	#expect(state.open == [0])
+	state.toggleAll(numbers)
+	#expect(state.allOpen(numbers))
+	#expect(!state.allOpen([4, 3, 1, 0]))
+	state.toggleAll(numbers)
+	#expect(state.open.isEmpty)
 }
 @Test func libraryPreservesSavedListLayoutAndFormatsAiring() throws {
 	let decoder = JSONDecoder()
