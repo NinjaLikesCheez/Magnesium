@@ -135,6 +135,9 @@ struct ConnectionForm: View {
 								NavigationLink("Tasks") { TaskCenterView(client: client, jobs: jobs, name: name) }
 								NavigationLink("Server Status") { ServerOverview(client: client, jobs: jobs) }
 							}
+							NavigationLink("General and Security") {
+								ServerPreferences(client: client, server: name, section: .host).navigationTitle("General")
+							}
 							NavigationLink("Tags") { CatalogView(client: client, kind: .tags, server: name) }
 							NavigationLink("Quality Profiles") { CatalogView(client: client, kind: .profiles, server: name) }
 							NavigationLink("Custom Formats") { CatalogView(client: client, kind: .formats, server: name) }
