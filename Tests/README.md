@@ -1,72 +1,46 @@
-# Magnesium Test Suite
+# Magnesium test suite
 
-This document provides an overview of the Magnesium test suite structure, conventions, and best practices.
+## Run the full check
 
-## Overview
+From the repository root on macOS, install Xcode with an iPhone 17 simulator runtime, XcodeGen and SwiftLint. Then run
 
-The Magnesium test suite is designed to provide comprehensive coverage of the application's core functionality, ensuring code quality, reliability, and maintainability. The tests are organized using Swift Testing framework and follow established patterns for clarity and consistency.
-
-## Test Organization
-
-### Directory Structure
-
-```
-Tests/
-├── README.md                           # This documentation
-├── MagnesiumTests.swift               # Main test entry point
-├── AppPreferencesTests.swift          # Preferences management tests
-├── ErrorHandlingTests.swift           # Error handling and edge cases
-├── FormattersTests.swift              # Data formatting utilities
-├── ServerTests.swift                  # Server model tests
-├── SessionTests.swift                 # TorrentSession management tests
-├── StandardTorrentTests.swift         # Core torrent model tests
-├── TorrentManagerTests.swift          # Business logic tests
-├── TorrentMapperTests.swift           # Filtering and sorting tests
-├── TorrentStateTests.swift            # Torrent state enum tests
-├── Mocks/                             # Mock implementations
-│   ├── MockAppPreferences.swift       # Mock preferences
-│   ├── MockKeychain.swift             # Mock secure storage
-│   ├── MockSession.swift              # Mock session management
-│   ├── MockTimer.swift                # Mock timer for testing
-│   └── MockTorrentClientActing.swift  # Mock torrent client
-├── Performance/                       # Performance tests
-│   ├── TorrentManagerPerformanceTests.swift
-│   └── TorrentMapperPerformanceTests.swift
-└── Utilities/                         # Test utilities
-    ├── TestDataFactory.swift          # Factory for test data
-    └── TestUtilities.swift            # Common test helpers
+```bash
+./factory/check.sh
 ```
 
-### Test Categories
+The [factory check](../factory/extensions/check.md) lints a temporary copy, generates the project, verifies first launch on a disposable simulator and runs the [Magnesium test plan](../Magnesium.xctestplan). Look for `Magnesium checks passed`. Xcode may require approval for changed package macros before it can build.
 
-#### 1. Model Tests
-Tests for core data models and their behavior:
-- **StandardTorrentTests**: Torrent model initialization, updates, computed properties
-- **TorrentStateTests**: Enum cases, localized strings, colors
-- **ServerTests**: Server model encoding/decoding, equality
+## Run a focused test
 
-#### 2. Utility Tests
-Tests for utility classes and helper functions:
-- **TorrentMapperTests**: Filtering, sorting, and search functionality
-- **FormattersTests**: Data formatting (bytes, percentages, time)
+The repository root has no Swift package manifest. Use an iOS simulator because some SwiftUI APIs are unavailable on macOS. To run the Torrent core model suite from the repository root, use
 
-#### 3. Business Logic Tests
-Tests for core application logic:
-- **TorrentManagerTests**: Torrent lifecycle management, refresh operations
-- **SessionTests**: Server switching, authentication, error handling
-- **AppPreferencesTests**: Settings storage and retrieval
+```bash
+(
+  cd Packages/Torrent &&
+  xcodebuild test -scheme Torrent-Package \
+    -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' \
+    -only-testing:TorrentCoreTests/StandardTorrentTests
+)
+```
 
-#### 4. Integration Tests
-Tests for component interactions with mocked dependencies:
-- Cross-component workflows
-- Error propagation
-- State consistency
+Omit `-only-testing` to run the entire package. Add `-enableCodeCoverage YES` to collect coverage. The [CI matrix](../.github/workflows/ci.yml) pairs each package directory with its scheme.
 
-#### 5. Performance Tests
-Tests for critical path performance:
-- Large dataset handling
-- Memory efficiency
-- Response time validation
+| Working directory | Scheme | Test targets |
+| --- | --- | --- |
+| [Packages/Common](../Packages/Common/) | `Common-Package` | `CommonTests` |
+| [Packages/MagnesiumModule](../Packages/MagnesiumModule/) | `MagnesiumModule` | `MagnesiumModuleTests` |
+| [Packages/Torrent](../Packages/Torrent/) | `Torrent-Package` | `TorrentCoreTests`, `TorrentManagerTests`, `TorrentMappingTests`, `TorrentPreferencesTests`, `TorrentSessionTests`, `TorrentUITests` |
+
+The [app tests](./) run inside the Magnesium app. For direct runs, configure a development bundle ID in `config/Signing.xcconfig` using the [template](../config/Signing.xcconfig.template). From the repository root, run
+
+```bash
+xcodegen generate --spec project.yml
+xcodebuild test -project Magnesium.xcodeproj -scheme Magnesium -testPlan Magnesium \
+  -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' \
+  -only-testing:MagnesiumTests/FormattersTests
+```
+
+In Xcode, select the Magnesium scheme and an iPhone simulator. Use ⌘U for the full plan or the Test navigator for individual tests. Open the Report navigator to inspect coverage.
 
 ## Test Conventions
 
@@ -86,50 +60,13 @@ Tests for critical path performance:
 - Format: `@Test("Description of what is being tested")`
 - Example: `@Test("StandardTorrent initialization with all properties")`
 
-### Test Structure
+### Fixtures and isolation
 
-#### Arrange-Act-Assert Pattern
-```swift
-@Test("Description of test scenario")
-func testMethodName() {
-    // Arrange - Set up test data and conditions
-    let input = TestDataFactory.createStandardTorrent(name: "Test")
-    
-    // Act - Execute the code under test
-    let result = input.someMethod()
-    
-    // Assert - Verify the expected outcome
-    #expect(result == expectedValue)
-}
-```
+Use Swift Testing and arrange synthetic inputs, exercise the behavior and assert the result with `#expect`. Use `async throws` for operations that can suspend and fail. Parameterize cases with `@Test(arguments:)` when the assertions are identical.
 
-#### Async Testing
-```swift
-@Test("Async operation test")
-func asyncOperationTest() async throws {
-    // Setup
-    let manager = TorrentManager()
-    
-    // Execute async operation
-    try await manager.refresh()
-    
-    // Verify results
-    #expect(manager.torrents.count > 0)
-}
-```
+In Torrent test targets that depend on `TorrentTestSupport`, use the [factory](../Packages/Torrent/Sources/TorrentTestSupport/Utilities/TestDataFactory.swift) through `@testable import TorrentTestSupport`. For example, inside a main-actor test, create a fixture with `TestDataFactory.createStandardTorrent(name: "Example", progress: 0.25)`.
 
-#### Parameterized Tests
-```swift
-@Test("Multiple scenarios", arguments: [
-    (input1, expected1),
-    (input2, expected2),
-    (input3, expected3)
-])
-func multipleScenarios(input: InputType, expected: ExpectedType) {
-    let result = processInput(input)
-    #expect(result == expected)
-}
-```
+For manager tests, inject [MockTorrentSession and MockTorrentClient](../Packages/Torrent/Sources/TorrentTestSupport/Mocks/). Use an isolated UserDefaults suite and an in-memory keychain. Disable automatic refresh when asserting manual call counts so a timer cannot change the result under CI load. See [TorrentManagerTests](../Packages/Torrent/Tests/TorrentManagerTests/TorrentManagerTests.swift) for setup and cleanup.
 
 ### Documentation Standards
 
@@ -142,55 +79,6 @@ func multipleScenarios(input: InputType, expected: ExpectedType) {
 - Document mock behavior and limitations
 - Explain configuration options
 - Provide usage examples
-
-## Test Data Management
-
-### TestDataFactory
-The `TestDataFactory` provides factory methods for creating test objects with sensible defaults:
-
-```swift
-// Create a standard torrent with defaults
-let torrent = TestDataFactory.createStandardTorrent()
-
-// Create with specific properties
-let torrent = TestDataFactory.createStandardTorrent(
-    name: "Custom Torrent",
-    state: .seeding,
-    progress: 1.0
-)
-
-// Create multiple torrents
-let torrents = TestDataFactory.createMultipleTorrents(count: 10)
-```
-
-### Mock Objects
-Mock implementations are provided for external dependencies:
-
-- **MockTorrentClientActing**: Mock torrent client operations
-- **MockKeychain**: In-memory keychain for secure storage testing
-- **MockSession**: Mock session management
-- **MockAppPreferences**: Mock preferences storage
-- **MockTimer**: Controllable timer for time-dependent tests
-
-## Running Tests
-
-### Command Line
-```bash
-# Run all tests
-swift test
-
-# Run specific test suite
-swift test --filter "StandardTorrentTests"
-
-# Run with coverage
-swift test --enable-code-coverage
-```
-
-### Xcode
-1. Open the project in Xcode
-2. Use ⌘+U to run all tests
-3. Use the Test Navigator to run specific tests
-4. View coverage reports in the Report Navigator
 
 ## Coverage Goals
 
