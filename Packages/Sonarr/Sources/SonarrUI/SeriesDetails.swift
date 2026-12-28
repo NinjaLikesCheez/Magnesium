@@ -127,6 +127,11 @@ struct SeriesDetails: View {
 				}
 			}
 			NavigationLink {
+				ManageFiles(library: library, show: current)
+			} label: {
+				Label("Episode Files", systemImage: "film")
+			}
+			NavigationLink {
 				OrganizeView(library: library, shows: [current])
 			} label: {
 				Label("Organize", systemImage: "folder")
