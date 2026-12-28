@@ -51,7 +51,7 @@ public struct Client: Sendable {
 			["http", "https"].contains(url.scheme?.lowercased()), url.host?.isEmpty == false,
 			url.user == nil, url.password == nil, url.query == nil, url.fragment == nil
 		else { throw Failure.address }
-		self.base = url.appending(path: "api/v3")
+		self.base = url
 		self.key = key
 		self.transport =
 			transport ?? { request in
@@ -80,7 +80,16 @@ public struct Client: Sendable {
 		guard !path.contains(".."), !path.contains(":"), !path.hasPrefix("/"),
 			!query.contains(where: { $0.name.lowercased() == "apikey" })
 		else { throw Failure.path }
-		let url = base.appending(path: path).appending(queryItems: query)
+		let url = base.appending(path: "api/v3").appending(path: path).appending(queryItems: query)
+		return try await send(url, method: method, body: body, calendarFeed: false)
+	}
+
+	public func calendarFile(_ options: FeedOptions) async throws -> Data {
+		let url = base.appending(path: "feed/v3/calendar/Sonarr.ics").appending(queryItems: options.query)
+		return try await send(url, method: "GET", body: nil, calendarFeed: true)
+	}
+
+	private func send(_ url: URL, method: String, body: Data?, calendarFeed: Bool) async throws -> Data {
 		var request = URLRequest(url: url)
 		request.httpMethod = method
 		request.httpBody = body
@@ -92,7 +101,9 @@ public struct Client: Sendable {
 			try Task.checkCancellation()
 			let (data, response) = try await transport(request)
 			try Task.checkCancellation()
-			return try Self.validate(data, response)
+			let payload = try Self.validate(data, response)
+			if calendarFeed { try FeedOptions.validate(payload, excluding: secret) }
+			return payload
 		} catch {
 			if Task.isCancelled || error is CancellationError { throw CancellationError() }
 			if let failure = error as? Failure { throw failure }
