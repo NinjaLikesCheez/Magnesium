@@ -48,7 +48,7 @@ public struct Episode: Decodable, Sendable, Identifiable {
 		return airtime > now ? "Unaired" : "Missing"
 	}
 }
-public struct Named: Decodable, Sendable {
+public struct Named: Codable, Sendable {
 	public let id: Int?
 	public let name, label: String?
 }
@@ -61,11 +61,11 @@ public struct EpisodeFile: Decodable, Sendable, Identifiable {
 	public let mediaInfo: Streams?
 	public let customFormatScore: Int?
 	public let qualityCutoffNotMet: Bool?
-	public struct Quality: Decodable, Sendable {
+	public struct Quality: Codable, Sendable {
 		public let quality: Named?
 		public let revision: Revision?
 	}
-	public struct Revision: Decodable, Sendable { public let version, real: Int? }
+	public struct Revision: Codable, Sendable { public let version, real: Int? }
 	public struct Streams: Decodable, Sendable {
 		public let videoCodec, audioCodec, resolution, subtitles, audioLanguages: String?
 		public let audioChannels: Double?

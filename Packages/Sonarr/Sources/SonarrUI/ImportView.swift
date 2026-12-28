@@ -6,10 +6,14 @@ import SwiftUI
 	var loading = false
 	var problem: String?
 	var ready = false
-	private var revision = UUID()
+	var revision = UUID()
+	var edited = false
+	var selection = Set<String>()
+	var uncertain = Set<String>()
 	func reset() {
 		revision = UUID()
 		rows = []
+		selection = []; uncertain = []; edited = false
 		problem = nil
 		ready = false
 		loading = false
@@ -117,8 +121,9 @@ struct ImportView: View {
 		.onChange(of: source) { invalidate() }
 		.onChange(of: filter) { invalidate() }
 		.task(id: request) {
-			guard request != nil else { return }
+			guard let request else { return }
 			await model.load(source, filter: filter, client: library.client)
+			if self.request == request { self.request = nil }
 		}
 		.onChange(of: library.jobs.revision) { finished() }
 		.confirmationDialog(
@@ -154,10 +159,8 @@ struct ImportView: View {
 		}
 	}
 	@ViewBuilder private var review: some View {
-		Section("Preview · \(model.rows.count) files") {
-			ForEach(model.rows) { row in ImportLabel(row: row) }
-		}
-		if let path = source.path, !path.isEmpty {
+		ImportActions(library: library, model: model).disabled(sending || jobID != nil)
+		if let path = source.path, !path.isEmpty, model.selection.isEmpty, !model.edited {
 			Section {
 				Button("Automatic Import") { confirm = true }
 					.disabled(
