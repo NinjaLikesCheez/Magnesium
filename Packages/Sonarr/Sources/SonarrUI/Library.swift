@@ -46,6 +46,7 @@ struct Choices: Codable, Equatable, Sendable {
 @Observable @MainActor final class Library {
 	let client: Client
 	let covers = Covers()
+	let jobs: Jobs
 	private let key: String
 	let installation: UUID
 	private let defaults: UserDefaults
@@ -63,6 +64,7 @@ struct Choices: Codable, Equatable, Sendable {
 	init(id: UUID, client: Client, defaults: UserDefaults = .standard) {
 		self.client = client
 		installation = id
+		jobs = Jobs(id: id, client: client, defaults: defaults)
 		self.defaults = defaults
 		key = Self.preferenceKey(id)
 		choices = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Choices.self, from: $0) } ?? Choices()

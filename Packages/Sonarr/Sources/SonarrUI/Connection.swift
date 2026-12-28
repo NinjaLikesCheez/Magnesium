@@ -102,7 +102,9 @@ struct ProblemView: View {
 	func commit(forget: Bool = false) -> Bool {
 		guard !locked, forget || verified != nil else { return false }
 		do {
+			let previous = try? vault.load()
 			if forget { try vault.forget() } else { try vault.save(draft) }
+			if forget || previous?.address != draft.address { UserDefaults.standard.removeObject(forKey: Jobs.key(vault.id)) }
 			return true
 		} catch { problem = Problem(error); return false }
 	}
