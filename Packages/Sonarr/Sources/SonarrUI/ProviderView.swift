@@ -1,0 +1,181 @@
+import SonarrAPI
+import SwiftUI
+
+struct ProviderSettings: View {
+	let client: Client
+	let server: String
+	var body: some View {
+		List {
+			ForEach(ProviderType.allCases, id: \.rawValue) { kind in
+				NavigationLink(kind.title) { ProviderList(client: client, server: server, type: kind) }
+			}
+		}.navigationTitle("Providers")
+	}
+}
+
+struct ProviderList: View {
+	let client: Client
+	let server: String
+	let type: ProviderType
+	@State private var providers = ServerSnapshot<[Provider]>()
+	@State private var templates = ServerSnapshot<[Provider]>()
+	@State private var draft: Provider?
+	@State private var testing = false
+	@State private var confirming = false
+	@State private var results: [ProviderTest]?
+	@State private var message: String?
+	var body: some View {
+		List {
+			if let message { Text(message) }
+			ServerSection(title: server, snapshot: providers, refresh: refresh) { items in
+				if items.isEmpty { Text("No providers configured") }
+				ForEach(items) { item in
+					HStack {
+						Button {
+							draft = item
+						} label: {
+							VStack(alignment: .leading) {
+								Text(item.title).font(.headline)
+								Text(item.resource["implementationName"].string).foregroundStyle(.secondary)
+								if let results {
+									if let test = results.first(where: { $0.id == item.serverID }) {
+										Text(test.passed ? "Test passed" : "Test failed. Check this provider.")
+									} else {
+										Text("Not tested")
+									}
+								}
+							}
+						}.buttonStyle(.plain)
+						Spacer()
+						Button("Duplicate", systemImage: "plus.square.on.square") { draft = item.duplicate }.labelStyle(.iconOnly)
+							.buttonStyle(.plain)
+					}
+				}
+			}
+			Button("Test All Enabled Providers") { confirming = true }
+			ServerSection(title: "Add Provider", snapshot: templates, refresh: readTemplates) { items in
+				ForEach(items) { item in Button(item.title) { draft = item } }
+			}
+		}
+		.navigationTitle(type.title)
+		.disabled(testing)
+		.task {
+			await refresh(); await readTemplates()
+		}
+		.refreshable {
+			await refresh(); await readTemplates()
+		}
+		.confirmationDialog("Test all on \(server)?", isPresented: $confirming, titleVisibility: .visible) {
+			Button("Test All") { Task { await testAll() } }
+		} message: {
+			Text("Tests may contact external services or send notifications. They do not save changes.")
+		}
+		.sheet(
+			item: $draft, onDismiss: { Task { await refresh() } },
+			content: { item in
+				ProviderEditor(client: client, server: server, type: type, draft: item)
+			})
+	}
+	private func refresh() async {
+		results = nil
+		await providers.refresh { try await client.providers(type) }
+	}
+	private func readTemplates() async { await templates.refresh { try await client.providers(type, templates: true) } }
+	private func testAll() async {
+		guard !testing else { return }
+		testing = true
+		results = nil
+		message = nil
+		defer { testing = false }
+		do { results = try await client.testProviders(type) } catch { message = "Could not verify test results." }
+	}
+}
+
+struct ProviderEditor: View {
+	let client: Client
+	let server: String
+	let type: ProviderType
+	@State var draft: Provider
+	@Environment(\.dismiss) private var dismiss
+	@State private var operation: Client.ProviderOperation?
+	@State private var busy = false
+	@State private var uncertain = false
+	@State private var message: String?
+	@State private var tags: [Named] = []
+	var body: some View {
+		NavigationStack {
+			Form {
+				if let message { Text(message) }
+				Section(draft.resource["implementationName"].string) {
+					TextField("Name", text: string("name"))
+					if draft.resource["enable"] != .null { flag("enable", "Enabled") }
+					TagPicker(
+						tags: tags,
+						selection: Binding(
+							get: { Set(draft.resource["tags"].items.compactMap(\.integer)) },
+							set: {
+								draft.resource["tags"] = .list($0.sorted().map(Wire.int))
+							}))
+					if !draft.resource["message"]["message"].string.isEmpty {
+						Text(HistoryEvent.safe(draft.resource["message"]["message"].string))
+					}
+				}
+				ProviderFields(client: client, type: type, draft: $draft)
+				Section {
+					Button("Test Provider") { operation = .test }
+					Button("Save Provider") { operation = .save }.disabled(uncertain || draft.resource["name"].string.isEmpty)
+					if draft.serverID != nil {
+						Button("Delete Provider", role: .destructive) { operation = .delete }.disabled(uncertain)
+					}
+				}
+				if busy { ProgressView() }
+			}
+			.navigationTitle(draft.title)
+			.toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+			.disabled(busy).interactiveDismissDisabled(busy)
+			.task { tags = (try? await client.tags()) ?? [] }
+			.onChange(of: draft.resource) { if !uncertain { message = nil } }
+			.confirmationDialog(
+				"Confirm on \(server)", isPresented: Binding(get: { operation != nil }, set: { if !$0 { operation = nil } }),
+				titleVisibility: .visible, presenting: operation
+			) { action in
+				switch action {
+				case .test: Button("Test Only") { Task { await submit(action) } }
+				case .delete: Button("Delete", role: .destructive) { Task { await submit(action) } }
+				case .save: Button("Save") { Task { await submit(action) } }
+				}
+			} message: { action in
+				Text(
+					action == .delete
+						? "Remove \(draft.title) from Sonarr? This removes the configuration, not downloads."
+						: "Sonarr may contact external services or send notifications. Tests alone do not save changes.")
+			}
+		}
+	}
+	func string(_ key: String) -> Binding<String> {
+		Binding(get: { draft.resource[key].string }, set: { draft.resource[key] = .text($0) })
+	}
+	func flag(_ key: String, _ title: String) -> some View {
+		Toggle(title, isOn: Binding(get: { draft.resource[key].enabled }, set: { draft.resource[key] = .flag($0) }))
+	}
+	private func submit(_ action: Client.ProviderOperation) async {
+		guard !busy, !uncertain || action == .test else { return }
+		busy = true
+		defer { busy = false }
+		do {
+			try await client.submitProvider(draft, type: type, operation: action)
+			if action == .test { message = "Test passed. Changes have not been saved." } else { dismiss() }
+		} catch Failure.validation(let failures) {
+			let names = Set(failures.map { $0.propertyName.lowercased() })
+			let labels = draft.fields.filter { names.contains($0.fieldName.lowercased()) }.map(\.labelText)
+			message =
+				"Sonarr reported validation issues. "
+				+ (labels.isEmpty ? "Review the configuration." : labels.joined(separator: ", "))
+		} catch {
+			uncertain = action != .test
+			message =
+				uncertain
+				? "Change not verified. Close and reload before retrying." : "Test failed. Check the provider settings."
+		}
+	}
+}
