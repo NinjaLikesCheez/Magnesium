@@ -13,6 +13,7 @@ extension ModuleDefinition {
 			allowsMultiple: true,
 			cleanup: { id in
 				try Vault(id: id, store: store).forget()
+				UserDefaults.standard.removeObject(forKey: ReleaseOptions.key(id))
 				UserDefaults.standard.removeObject(forKey: Jobs.key(id))
 				UserDefaults.standard.removeObject(forKey: TabLayout.key(id))
 				UserDefaults.standard.removeObject(forKey: Library.preferenceKey(id))

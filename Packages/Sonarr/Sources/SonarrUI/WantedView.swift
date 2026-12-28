@@ -134,6 +134,7 @@ struct WantedView: View {
 			label: "All \(scope) \(category) in \(target)")
 	}
 	@ViewBuilder private func actions(_ row: WantedEntry) -> some View {
+		InteractiveButton(library: library, scope: .episode(row.seriesId, row.id))
 		EpisodeSearchButton(jobs: library.jobs, id: row.id)
 		if let series = row.series { Button("Search All Matching in Series") { searchAll(series) } }
 		if let show = row.series { NavigationLink("View Series") { SeriesDetails(show: show, library: library) } }

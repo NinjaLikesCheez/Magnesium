@@ -102,6 +102,7 @@ struct SonarrTabs: View {
 				}.badge(tab == .queue ? active : 0)
 			}
 		}
+		.sheet(item: Bindable(library).releaseScope) { scope in ReleasesView(library: library, scope: scope) }
 		.safeAreaInset(edge: .bottom) { JobBanner(jobs: library.jobs) }
 		.task(id: phase) { if phase == .active { await library.jobs.watch() } }
 		.onChange(of: name, initial: true) { _, value in library.serverName = value }

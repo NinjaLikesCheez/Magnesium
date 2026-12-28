@@ -197,7 +197,10 @@ struct SeriesDetails: View {
 			}.buttonStyle(.plain).accessibilityValue(open ? "Expanded" : "Collapsed")
 		}.monitorSwipe(monitored, enabled: !selecting && metadata != nil, action: toggle)
 			.contextMenu {
-				if !selecting { Button("Automatic Search", systemImage: "magnifyingglass") { searchSeason(number) } }
+				if !selecting {
+					InteractiveButton(library: library, scope: .season(show.id, number))
+					Button("Automatic Search", systemImage: "magnifyingglass") { searchSeason(number) }
+				}
 			}
 		if open {
 			if model.episodes == nil {
@@ -259,7 +262,10 @@ struct SeriesDetails: View {
 					row
 				}
 			}.monitorSwipe(episode.monitored, action: toggle)
-				.contextMenu { EpisodeSearchButton(jobs: library.jobs, id: episode.id) }
+				.contextMenu {
+					InteractiveButton(library: library, scope: .episode(show.id, episode.id))
+					EpisodeSearchButton(jobs: library.jobs, id: episode.id)
+				}
 		}
 	}
 
