@@ -130,7 +130,10 @@ struct ConnectionForm: View {
 					Section {
 						NavigationLink("Customize Tabs") { TabEditor(id: editor.vault.id) }
 						if let saved = try? editor.vault.load(), let client = try? saved.client() {
-							if let jobs { NavigationLink("Server Status") { ServerOverview(client: client, jobs: jobs) } }
+							if let jobs {
+								NavigationLink("Tasks") { TaskCenterView(client: client, jobs: jobs, name: name) }
+								NavigationLink("Server Status") { ServerOverview(client: client, jobs: jobs) }
+							}
 							NavigationLink("Root Folders") { RootFoldersView(client: client) }
 						}
 					}
