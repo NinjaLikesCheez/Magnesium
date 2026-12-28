@@ -16,23 +16,18 @@ struct QueueView: View {
 	}
 	var body: some View {
 		List {
-			if let summary {
-				Section {
-					Text("\(pages.total) matching · \(summary.unknownCount) unmatched of \(summary.totalCount)")
-						.font(.subheadline).foregroundStyle(.secondary)
-					if summary.errors || summary.unknownErrors {
-						Label("Download errors", systemImage: "exclamationmark.circle").foregroundStyle(.red)
-					}
-					if summary.warnings || summary.unknownWarnings {
-						Label("Downloads need attention", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-					}
-				}
+			if let summary, summary.errors || (filter.unknown && summary.unknownErrors) {
+				Label("Download errors", systemImage: "exclamationmark.circle").foregroundStyle(.red)
+			} else if let summary, summary.warnings || (filter.unknown && summary.unknownWarnings) {
+				Label("Downloads need attention", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
 			}
 			ForEach(pages.rows) { row in
-				DisclosureGroup {
+				NavigationLink {
 					QueueInformation(row: row, library: library)
 				} label: {
-					QueueLine(row: row)
+					ActivityRow(id: row.artworkID, library: library, title: row.heading, subtitle: row.context) {
+						QueueProgress(row: row)
+					}
 				}
 			}
 			if pages.loading {
@@ -45,7 +40,7 @@ struct QueueView: View {
 				Button("Load More") { Task { await load(false) } }
 			}
 		}
-		.toolbar { Menu("Filter and Sort", systemImage: "line.3.horizontal.decrease.circle") { filters } }
+		.toolbar { ActivityFilters(value: $filter, baseline: QueueFilter()) { draft in filters(draft) } }
 		.refreshable { await load(true) }
 		.task(id: Request(filter: filter, active: phase == .active, revision: library.jobs.revision)) {
 			guard phase == .active else { return }
@@ -79,57 +74,60 @@ struct QueueView: View {
 		}
 		summary = try? await library.client.queueStatus()
 	}
-	@ViewBuilder private var filters: some View {
-		Toggle("Include Unmatched", isOn: $filter.unknown)
-		choices("Series", shows, $filter.seriesIds)
-		choices("Quality", qualities, $filter.quality)
-		choices("Language", languages, $filter.languages)
-		Picker("Protocol", selection: $filter.source) {
-			Text("Any").tag(""); Text("Torrent").tag("torrent"); Text("Usenet").tag("usenet")
-		}
-		Picker("Status", selection: $filter.status) {
-			Text("Any").tag("")
-			ForEach(
-				[
-					"queued", "downloading", "paused", "delay", "completed", "warning", "failed", "downloadClientUnavailable",
-					"fallback", "unknown",
-				], id: \.self
-			) { Text($0.capitalized).tag($0) }
-		}
-		Picker("Sort", selection: $filter.sort) {
-			ForEach(["progress", "size", "status", "title", "quality", "languages", "series.sortTitle"], id: \.self) {
-				Text($0 == "series.sortTitle" ? "Series" : $0.capitalized).tag($0)
+	@ViewBuilder private func filters(_ draft: Binding<QueueFilter>) -> some View {
+		Section("Transfers") {
+			Picker("Status", selection: draft.status) {
+				Text("Any").tag("")
+				ForEach(
+					[
+						"queued", "downloading", "paused", "delay", "completed", "warning", "failed", "downloadClientUnavailable",
+						"fallback", "unknown",
+					], id: \.self
+				) { Text($0 == "downloadClientUnavailable" ? "Client unavailable" : $0.capitalized).tag($0) }
 			}
+
+			Picker("Protocol", selection: draft.source) {
+				Text("Any").tag(""); Text("Torrent").tag("torrent"); Text("Usenet").tag("usenet")
+			}
+			.pickerStyle(.segmented)
 		}
-		Toggle("Ascending", isOn: $filter.ascending)
-		Button("Reset Filters") { filter = QueueFilter() }
+		Section("Downloads") {
+			Toggle("Include Unmatched", isOn: draft.unknown)
+			choices("Series", shows, draft.seriesIds)
+			choices("Quality", qualities, draft.quality)
+			choices("Language", languages, draft.languages)
+		}
+		Section("Order") {
+			Picker("Sort by", selection: draft.sort) {
+				ForEach(["progress", "size", "status", "title", "quality", "languages", "series.sortTitle"], id: \.self) {
+					Text($0 == "series.sortTitle" ? "Series" : $0.capitalized).tag($0)
+				}
+			}
+			SortDirection(ascending: draft.ascending)
+		}
 	}
 	private func choices(_ title: String, _ options: [Int: String], _ value: Binding<Int?>) -> some View {
 		Picker(title, selection: value) {
 			Text("Any").tag(Int?.none)
-			ForEach(options.keys.sorted(), id: \.self) { id in Text(options[id] ?? "").tag(Optional(id)) }
+			ForEach(options.keys.sorted { (options[$0] ?? "") < (options[$1] ?? "") }, id: \.self) { id in
+				Text(options[id] ?? "").tag(Optional(id))
+			}
 		}
 	}
 }
 
-private struct QueueLine: View {
+private struct QueueProgress: View {
 	let row: QueueEntry
 	var body: some View {
 		VStack(alignment: .leading, spacing: 6) {
-			Text(row.series?.title ?? row.title ?? "Unmatched").font(.headline).lineLimit(2)
-			if let episode = row.episode {
-				Text(episode.numbering(type: row.series?.seriesType) + " · " + (episode.title ?? "")).lineLimit(1)
-			} else if row.seriesId == nil {
-				Text("Unmatched").foregroundStyle(.secondary)
-			}
 			if let progress = row.progress { ProgressView(value: progress) }
 			HStack {
-				Text(row.state)
+				Text(row.state).fontWeight(.semibold)
 				if let progress = row.progress { Text(progress, format: .percent.precision(.fractionLength(0))) }
 				Spacer()
 				if let eta = row.timeleft { Text("ETA \(eta)") }
 			}.font(.caption).monospacedDigit()
-		}.font(.subheadline).padding(.vertical, 4)
+		}.padding(.top, 4)
 	}
 }
 
@@ -139,40 +137,68 @@ private struct QueueInformation: View {
 	@State private var related: [QueueEntry] = []
 	@State private var details = Details()
 	var body: some View {
-		Group {
+		List {
+			ActivityHeader(
+				id: row.artworkID, library: library, title: row.heading,
+				facts: [row.context, row.quality?.quality?.name, row.downloadClient])
+			Section { QueueProgress(row: row) }
 			if let issue = row.errorMessage { Text(issue).foregroundStyle(.red) }
 			ForEach(Array((row.statusMessages ?? []).enumerated()), id: \.offset) { _, notice in
 				Text(([notice.title].compactMap { $0 } + (notice.messages ?? [])).joined(separator: "\n"))
 			}
-			if let series = row.series { NavigationLink("View Series") { SeriesDetails(show: series, library: library) } }
-			if let id = row.seriesId {
-				ForEach(related.isEmpty ? [row] : related) { item in
-					if let episode = item.episode {
-						NavigationLink(episode.numbering(type: row.series?.seriesType) + " " + (episode.title ?? "")) {
-							EpisodeDetails(
-								episode: episode, type: row.series?.seriesType, model: details, client: library.client, seriesID: id,
-								library: library)
+			if let series = row.series {
+				Section {
+					NavigationLink {
+						SeriesDetails(show: series, library: library)
+					} label: {
+						Label("View Series", systemImage: "tv").frame(maxWidth: .infinity, minHeight: 44)
+					}.buttonStyle(.borderedProminent).listRowBackground(Color.clear)
+				}
+			}
+			if let id = row.artworkID, row.episode != nil || !related.isEmpty {
+				Section("Episodes") {
+					ForEach(related.isEmpty ? [row] : related) { item in
+						if let episode = item.episode {
+							NavigationLink(episode.activityTitle(type: row.series?.seriesType)) {
+								EpisodeDetails(
+									episode: episode, type: row.series?.seriesType, model: details, client: library.client, seriesID: id,
+									library: library, activitySeries: row.series)
+							}
 						}
 					}
 				}
 			}
-			fields
-		}.font(.subheadline)
-			.task(id: row.id) {
-				guard let id = row.seriesId, let download = row.downloadId else { return }
-				let items = try? await library.client.queueDetails(series: id, episode: nil)
-				related = items?.filter { $0.downloadId == download && $0.episode != nil } ?? []
-			}
+			Section("Download") { fields }
+		}
+		.navigationTitle("Download")
+		#if os(iOS)
+			.navigationBarTitleDisplayMode(.inline)
+			.contentMargins(.top, 0, for: .scrollContent)
+		#endif
+		.task(id: row.id) {
+			guard let id = row.artworkID, let download = row.downloadId else { return }
+			let items = try? await library.client.queueDetails(series: id, episode: nil)
+			related = items?.filter { $0.downloadId == download && $0.episode != nil } ?? []
+		}
 	}
 	@ViewBuilder private var fields: some View {
 		LabeledContent("Release", value: row.title ?? "Unknown")
 		if let size = row.size, let bytes = Int64(exactly: size.rounded()) {
 			LabeledContent("Size", value: bytes, format: .byteCount(style: .file))
 		}
-		if let eta = row.estimatedCompletionTime { LabeledContent("Completion", value: eta) }
+		if let eta = row.estimatedCompletionTime {
+			let date =
+				(try? Date(eta, strategy: .iso8601))
+				?? (try? Date(eta, strategy: .iso8601.time(includingFractionalSeconds: true)))
+			if let date { LabeledContent("Completion", value: date.formatted(date: .abbreviated, time: .shortened)) }
+		}
 		if let quality = row.quality?.quality?.name { LabeledContent("Quality", value: quality) }
-		if let names = row.languages { Text(names.compactMap(\.name).joined(separator: ", ")) }
-		if let formats = row.customFormats, !formats.isEmpty { Text(formats.compactMap(\.name).joined(separator: ", ")) }
+		if let names = row.languages, !names.isEmpty {
+			LabeledContent("Languages", value: names.compactMap(\.name).joined(separator: ", "))
+		}
+		if let formats = row.customFormats, !formats.isEmpty {
+			LabeledContent("Formats", value: formats.compactMap(\.name).joined(separator: ", "))
+		}
 		if let score = row.customFormatScore { LabeledContent("Score", value: String(score)) }
 		if let state = row.trackedDownloadState { LabeledContent("State", value: state) }
 		if let client = row.downloadClient { LabeledContent("Client", value: client) }

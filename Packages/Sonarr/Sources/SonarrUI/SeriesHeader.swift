@@ -66,7 +66,7 @@ struct AddSeriesHeader: View {
 	}
 }
 
-private struct SeriesHero<Backdrop: View, Cover: View>: View {
+struct SeriesHero<Backdrop: View, Cover: View>: View {
 	let title: String
 	let facts: [String?]
 	let overview: String?

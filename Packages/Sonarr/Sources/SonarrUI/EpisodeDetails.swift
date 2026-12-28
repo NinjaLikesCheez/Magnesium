@@ -8,6 +8,7 @@ struct EpisodeDetails: View {
 	let client: Client
 	let seriesID: Int
 	let library: Library
+	var activitySeries: Series?
 	private var monitored: Bool { model.episodes?.first { $0.id == episode.id }?.monitored ?? episode.monitored }
 	private func toggle() {
 		Task { await library.apply(.episodes([episode.id], !monitored), to: seriesID, details: model) }
@@ -17,19 +18,32 @@ struct EpisodeDetails: View {
 
 	var body: some View {
 		List {
+			if let show = activitySeries {
+				ActivityHeader(
+					id: seriesID, library: library, title: show.title,
+					facts: [episode.numbering(type: type), episode.title, episode.airDate], overview: episode.overview)
+				Section {
+					EpisodeSearchButton(jobs: library.jobs, id: episode.id).buttonStyle(.borderedProminent).controlSize(.large)
+					NavigationLink {
+						SeriesDetails(show: show, library: library)
+					} label: {
+						Label("View Series", systemImage: "tv").frame(minHeight: 44)
+					}
+				}
+			}
 			Section(episode.numbering(type: type)) {
-				if let url = episode.images?.first?.address { Still(url: url) }
+				if activitySeries == nil, let url = episode.images?.first?.address { Still(url: url) }
 				if let date = episode.airtime {
 					Text(date.formatted(date: .long, time: .shortened))
 				} else if let date = episode.airDate {
 					Text(date)
 				}
 				EpisodeStatus(episode: episode)
-				EpisodeSearchButton(jobs: library.jobs, id: episode.id)
+				if activitySeries == nil { EpisodeSearchButton(jobs: library.jobs, id: episode.id) }
 				Button(action: toggle) {
 					Label(monitored ? "Monitored" : "Unmonitored", systemImage: monitored ? "bookmark.fill" : "bookmark")
 				}.disabled(library.monitorBusy).monitorSwipe(monitored, action: toggle)
-				if let overview = episode.overview, !overview.isEmpty { Text(overview) }
+				if activitySeries == nil, let overview = episode.overview, !overview.isEmpty { Text(overview) }
 			}
 			Section("Episode file") {
 				if let file = model.files?.file(for: episode) {
@@ -45,7 +59,11 @@ struct EpisodeDetails: View {
 				}
 			}
 		}
-		.navigationTitle(episode.title ?? "Episode")
+		.navigationTitle(activitySeries == nil ? (episode.title ?? "Episode") : "Episode")
+		#if os(iOS)
+			.navigationBarTitleDisplayMode(.inline)
+			.contentMargins(.top, activitySeries == nil ? nil : 0, for: .scrollContent)
+		#endif
 		.task(id: phase == .active ? retry : nil) {
 			if phase == .active, episode.hasFile, model.files == nil { await model.loadFiles(seriesID, client: client) }
 		}

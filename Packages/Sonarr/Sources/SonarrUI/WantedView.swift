@@ -56,14 +56,14 @@ struct WantedView: View {
 						} label: {
 							HStack {
 								Image(systemName: model.selection.contains(row.id) ? "checkmark.circle.fill" : "circle")
-								WantedLabel(row: row)
+								WantedLabel(library: library, row: row)
 							}
 						}.disabled(pages.loading)
 					} else {
 						NavigationLink {
 							WantedEpisode(row: row, library: library)
 						} label: {
-							WantedLabel(row: row)
+							WantedLabel(library: library, row: row)
 						}
 						.contextMenu { actions(row) }
 					}
@@ -77,17 +77,15 @@ struct WantedView: View {
 				} else if pages.next != nil {
 					Button("Load More") { Task { await model.load(library.client, reset: false) } }
 				}
-			} header: {
-				Text("\(pages.total) \(model.query.monitored ? "monitored":"unmonitored") · \(model.selection.count) selected")
 			}
 		}
 		.confirmSearch($search, library: library)
 		.safeAreaInset(edge: .bottom) {
 			if selecting {
-				Button("Search Selected (\(model.selection.count))") {
+				Button(model.selection.isEmpty ? "Select Episodes" : "Search Selected (\(model.selection.count))") {
 					search = SearchTarget(
 						command: .episodes(model.selection), label: "\(model.selection.count) selected episodes")
-				}.buttonStyle(.borderedProminent).disabled(model.selection.isEmpty || pages.loading)
+				}.buttonStyle(.borderedProminent).controlSize(.large).disabled(model.selection.isEmpty || pages.loading)
 			}
 		}
 		.refreshable { await model.load(library.client, reset: true) }
@@ -108,17 +106,21 @@ struct WantedView: View {
 			Button(selecting ? "Done" : "Select") {
 				selecting.toggle(); model.selection = []
 			}
-			Menu("Filter and Sort", systemImage: "line.3.horizontal.decrease.circle") {
-				Picker("Scope", selection: $model.query.monitored) {
-					Text("Monitored").tag(true)
-					Text("Unmonitored").tag(false)
+			ActivityFilters(value: $model.query, baseline: model.query.resetFilters) { draft in
+				Section("Episodes") {
+					Picker("Monitoring", selection: draft.monitored) {
+						Text("Monitored").tag(true)
+						Text("Unmonitored").tag(false)
+					}.pickerStyle(.segmented)
 				}
-				Picker("Sort", selection: $model.query.sort) {
-					Text("Air Date").tag("episodes.airDateUtc")
-					Text("Last Search").tag("episodes.lastSearchTime")
-					Text("Series").tag("series.sortTitle")
+				Section("Order") {
+					Picker("Sort by", selection: draft.sort) {
+						Text("Air Date").tag("episodes.airDateUtc")
+						Text("Last Search").tag("episodes.lastSearchTime")
+						Text("Series").tag("series.sortTitle")
+					}
+					SortDirection(ascending: draft.ascending)
 				}
-				Toggle("Ascending", isOn: $model.query.ascending)
 			}
 		}
 	}
@@ -141,27 +143,41 @@ struct WantedView: View {
 	}
 }
 
+extension WantedQuery {
+	var resetFilters: Self {
+		var defaults = Self()
+		defaults.cutoff = cutoff
+		return defaults
+	}
+}
+
 private struct WantedLabel: View {
+	let library: Library
 	let row: WantedEntry
 	var body: some View {
-		VStack(alignment: .leading, spacing: 4) {
-			Text(row.series?.title ?? "Series \(row.seriesId)").font(.headline)
-			Text(row.episode.numbering(type: row.series?.seriesType) + " · " + (row.episode.title ?? ""))
-			HStack {
-				Image(systemName: row.episode.monitored ? "bookmark.fill" : "bookmark")
-					.accessibilityLabel(row.episode.monitored ? "Monitored" : "Unmonitored")
-				if let date = row.episode.airtime {
-					Text(date, style: .date)
-				} else if let day = row.episode.airDate {
-					Text(day)
+		ActivityRow(
+			id: row.seriesId, library: library, title: row.series?.title ?? "Series \(row.seriesId)",
+			subtitle: row.episode.activityTitle(type: row.series?.seriesType)
+		) {
+			VStack(alignment: .leading, spacing: 4) {
+				HStack {
+					Image(systemName: row.episode.monitored ? "bookmark.fill" : "bookmark")
+						.accessibilityLabel(row.episode.monitored ? "Monitored" : "Unmonitored")
+					if let date = row.episode.airtime {
+						Text(date, style: .date)
+					} else if let day = row.episode.airDate {
+						Text(day)
+					}
 				}
 				if let file = row.episodeFile {
-					if let name = file.quality?.quality?.name { Text(name) }
-					if let score = file.customFormatScore { Text("Score \(score)") }
+					HStack {
+						if let name = file.quality?.quality?.name { Text(name) }
+						if let score = file.customFormatScore { Text("Score \(score)") }
+					}
 				}
 			}.foregroundStyle(.secondary)
 			if row.episodeFile?.qualityCutoffNotMet == true { Text("Below quality cutoff").foregroundStyle(.secondary) }
-		}.font(.subheadline).padding(.vertical, 4)
+		}
 	}
 }
 
@@ -172,10 +188,7 @@ private struct WantedEpisode: View {
 	var body: some View {
 		EpisodeDetails(
 			episode: row.episode, type: row.series?.seriesType, model: details, client: library.client,
-			seriesID: row.seriesId, library: library
+			seriesID: row.seriesId, library: library, activitySeries: row.series
 		)
-		.toolbar {
-			if let show = row.series { NavigationLink("Series") { SeriesDetails(show: show, library: library) } }
-		}
 	}
 }
