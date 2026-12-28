@@ -145,6 +145,11 @@ struct LibraryView: View {
 		}
 		.searchable(text: $model.search, prompt: "Titles and aliases")
 		.toolbar {
+			NavigationLink {
+				BatchView(library: model, matches: results)
+			} label: {
+				Label("Manage Series", systemImage: "checklist")
+			}
 			Button("Add Series", systemImage: "plus") { lookup = true }.disabled(model.shows == nil)
 			Menu("Sort series", systemImage: "arrow.up.arrow.down") {
 				Picker("Sort by", selection: $model.choices.order) {
