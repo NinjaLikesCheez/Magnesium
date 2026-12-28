@@ -99,9 +99,9 @@ private struct ConnectionSettings: View {
 	let session: Session
 	var body: some View {
 		let name = integrations.installed.first { $0.id == session.vault.id }?.name ?? "Sonarr"
-		ConnectionForm(vault: session.vault, name: name) {
+		ConnectionForm(vault: session.vault, name: name, jobs: session.library?.jobs) {
 			session.reconnect()
 			dismiss()
-		}
+		}.task { session.restore() }
 	}
 }
