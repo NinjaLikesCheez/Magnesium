@@ -45,6 +45,10 @@ final class MockTorrentSession: TorrentSessionProtocol {
 	// MARK: - Test Helpers
 
 	func setMockClient(_ client: any TorrentClient) {
+		// A configured session needs a server before TorrentManager can refresh.
+		if server == nil {
+			server = TestDataFactory.createServer()
+		}
 		self.client = client
 	}
 

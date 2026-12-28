@@ -16,7 +16,7 @@ public class TorrentModule: MagnesiumFeatureModule, Equatable, Hashable {
 
 	public init() {
 		preferences = .init(userDefaults: .standard, keychain: SystemKeychain())
-		session = .init(preferences)
+		session = .init(deferredRestoration: preferences)
 		manager = .init(session: session, preferences: preferences)
 	}
 
@@ -38,6 +38,18 @@ public class TorrentModule: MagnesiumFeatureModule, Equatable, Hashable {
 
 	public var isEnabled: Bool {
 		session.server != nil
+	}
+
+	public var needsRestoration: Bool { session.needsRestoration }
+
+	public func restoreIfNeeded() async throws(TorrentPreferences.Error) {
+		try await session.restoreIfNeeded {
+			#if canImport(UIKit)
+				UIApplication.shared.isProtectedDataAvailable
+			#else
+				true
+			#endif
+		}
 	}
 
 	public func reset() {

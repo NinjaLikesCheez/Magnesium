@@ -6,17 +6,25 @@
 //
 
 import Common
-import Logging
+import CommonUI
 import SwiftUI
 import SwiftUINavigation
 import TorrentUI
+#if canImport(UIKit)
+	import UIKit
+#endif
 
 struct AppView: View {
 	@Environment(AppModules.self) var modules
+	@Environment(\.scenePhase) private var scenePhase
 
-	@State private var appState = AppState.resuming
-	@State private var appPreferences = AppPreferences()
 	@State private var model = Model()
+	@State private var restorationAttempt = 0
+
+	private var appState: AppState {
+		if modules.torrent.needsRestoration { return .resuming }
+		return modules.torrent.isEnabled ? .onboarded : .unboarded
+	}
 
 	var body: some View {
 		@Bindable var model = model
@@ -64,6 +72,16 @@ struct AppView: View {
 			case .resuming:
 				ProgressView()
 					.containerRelativeFrame([.horizontal, .vertical])
+					.task(id: scenePhase == .active ? restorationAttempt : nil) {
+						await restoreSession()
+					}
+					#if canImport(UIKit)
+						.onReceive(
+							NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)
+						) { _ in
+							restorationAttempt += 1
+						}
+					#endif
 			case .error(let error):
 				ContentUnavailableView(
 					"Error: \(error.localizedDescription)",
@@ -71,12 +89,21 @@ struct AppView: View {
 				)
 			}
 		}
-		.task {
-			appState = modules.torrent.isEnabled ? .onboarded : .unboarded
-			//			appState = appPreferences.onboarded ? .onboarded : .unboarded
+		.panel(item: $model.error.restore) { error in
+			ErrorPanelCard(error: error, primaryButtonTitle: "Retry") {
+				model.error = nil
+				restorationAttempt += 1
+			}
 		}
-		.onChange(of: modules.torrent.isEnabled) { _, newValue in
-			appState = newValue ? .onboarded : .unboarded
+	}
+
+	private func restoreSession() async {
+		guard scenePhase == .active else { return }
+		model.error = nil
+		do {
+			try await modules.torrent.restoreIfNeeded()
+		} catch {
+			model.error = .restore(error)
 		}
 	}
 }
@@ -85,12 +112,20 @@ extension AppView {
 	@Observable
 	final class Model {
 		var sheet: Sheet?
+		var error: Error?
 
 		init() {}
 
 		@CasePathable
 		enum Sheet: Hashable, Identifiable {
 			case settings
+
+			var id: Self { self }
+		}
+
+		@CasePathable
+		enum Error: Hashable, Identifiable {
+			case restore(TorrentPreferences.Error)
 
 			var id: Self { self }
 		}

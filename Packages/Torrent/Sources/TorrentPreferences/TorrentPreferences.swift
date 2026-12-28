@@ -86,24 +86,24 @@ public extension TorrentPreferences {
 	}
 
 	func getSelectedServer() throws(Error) -> TorrentServer? {
-		let servers = try getServers()
-		guard let selectedServerID = selectedServerID else { return servers.first }
-		return servers.first { $0.id == selectedServerID } ?? servers.first
+		let servers = servers
+		let selectedID = selectedServerID
+		guard let server = servers.first(where: { $0.id == selectedID }) ?? servers.first else { return nil }
+		return try loadCredentials(for: server)
 	}
 
 	func getServers() throws(Error) -> [TorrentServer] {
-		var servers = servers
-		for (index, server) in servers.enumerated() {
-			var server = server
-			do {
-				server.keychainData = try keychain.data(for: .server(server))
-			} catch {
-				throw .keychain(error)
-			}
-			servers[index] = server
-		}
+		try servers.map(loadCredentials)
+	}
 
-		return servers
+	private func loadCredentials(for server: TorrentServer) throws(Error) -> TorrentServer {
+		var server = server
+		do {
+			server.keychainData = try keychain.data(for: .server(server))
+		} catch {
+			throw .keychain(error)
+		}
+		return server
 	}
 
 	func addOrUpdate(server: TorrentServer) throws(Error) {

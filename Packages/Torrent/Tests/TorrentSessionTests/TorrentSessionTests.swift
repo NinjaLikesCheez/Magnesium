@@ -1,5 +1,7 @@
+import Combine
 import Common
 import Foundation
+import Security
 import Testing
 import TorrentCore
 import TorrentPreferences
@@ -40,7 +42,6 @@ class TorrentSessionTests {
 	@Test("TorrentSession initializes with selected server from preferences")
 	func sessionInitializesWithSelectedServerFromPreferences() throws {
 		// Arrange - Set up server in preferences first
-		let preferences = TorrentPreferences(keychain: InMemoryKeychain())
 		let server = TestDataFactory.createServer(
 			name: "Test Server", type: .deluge, data: serverSettingsData, keychainData: keychainData)
 		try preferences.addOrUpdate(server: server)
@@ -436,5 +437,146 @@ class TorrentSessionTests {
 		await expectNullImplementation { try await nullClient.setLabel(testLabel, [testTorrent]) }
 		await expectNullImplementation { try await nullClient.updateTrackers([testTorrent]) }
 		await expectNullImplementation { try await nullClient.moveDownloadFolder("/test/path", [testTorrent]) }
+	}
+}
+
+@Suite("Session restoration")
+@MainActor
+final class SessionRestorationTests {
+	private let suiteName = "test-\(UUID().uuidString)"
+	private let keychain = LockableKeychain()
+	private let preferences: TorrentPreferences
+	private let servers = TestDataFactory.createMultipleServers(count: 2)
+
+	init() throws {
+		let defaults = try #require(UserDefaults(suiteName: suiteName))
+		preferences = TorrentPreferences(userDefaults: defaults, keychain: keychain)
+		for server in servers {
+			try preferences.addOrUpdate(server: server)
+		}
+		preferences.selectedServerID = servers[1].id
+		keychain.reads = []
+	}
+
+	deinit {
+		UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
+	}
+
+	@Test("A locked Keychain at launch preserves the selected server")
+	func lockedKeychainPreservesSelection() async throws {
+		keychain.readErrors = [.system(errSecInteractionNotAllowed)]
+		let session = TorrentSession(preferences)
+
+		#expect(session.needsRestoration)
+		#expect(session.server == nil)
+		#expect(session.client is NullTorrentClient)
+		#expect(preferences.selectedServerID == servers[1].id)
+
+		try await session.restoreIfNeeded { true }
+		#expect(!session.needsRestoration)
+		#expect(session.server == servers[1])
+		#expect(!(session.client is NullTorrentClient))
+	}
+
+	@Test("Prewarming defers reads until unlock and later activations keep the live client")
+	func deferredRestoration() async throws {
+		let session = TorrentSession(deferredRestoration: preferences)
+		try await session.restoreIfNeeded { false }
+		#expect(session.needsRestoration)
+		#expect(keychain.reads.isEmpty)
+
+		try await session.restoreIfNeeded { true }
+		let client = session.client
+		try await session.restoreIfNeeded { true }
+		#expect(session.server == servers[1])
+		#expect(session.client === client)
+		#expect(keychain.reads == [.server(servers[1])])
+	}
+
+	@Test("A temporary failure after unlock is retried", arguments: [errSecInteractionNotAllowed, errSecNotAvailable])
+	func temporaryFailure(status: OSStatus) async throws {
+		let session = TorrentSession(deferredRestoration: preferences)
+		keychain.readErrors = [.system(status)]
+		try await session.restoreIfNeeded { true }
+		#expect(session.server == servers[1])
+		#expect(keychain.reads.count == 2)
+	}
+
+	@Test("Persistent failures allow a manual retry without clearing the selection")
+	func persistentFailure() async throws {
+		let session = TorrentSession(deferredRestoration: preferences)
+		keychain.readErrors = Array(repeating: .system(errSecNotAvailable), count: 3)
+		await #expect(throws: TorrentPreferences.Error.keychain(.system(errSecNotAvailable))) {
+			try await session.restoreIfNeeded { true }
+		}
+		#expect(keychain.reads.count == 3)
+		#expect(session.needsRestoration)
+		#expect(preferences.selectedServerID == servers[1].id)
+		try await session.restoreIfNeeded { true }
+		#expect(session.server == servers[1])
+	}
+
+	@Test("Other Keychain errors surface immediately without resetting the selection")
+	func nonTransientFailure() async {
+		let session = TorrentSession(deferredRestoration: preferences)
+		keychain.readErrors = [.unknown]
+		await #expect(throws: TorrentPreferences.Error.keychain(.unknown)) {
+			try await session.restoreIfNeeded { true }
+		}
+		#expect(keychain.reads.count == 1)
+		#expect(session.needsRestoration)
+		#expect(preferences.selectedServerID == servers[1].id)
+	}
+
+	@Test("A genuinely missing credential does not wait for unlock")
+	func missingCredential() async throws {
+		keychain.removeData(for: .server(servers[1]))
+		let session = TorrentSession(deferredRestoration: preferences)
+		try await session.restoreIfNeeded { true }
+		#expect(!session.needsRestoration)
+		#expect(session.server == nil)
+		#expect(keychain.reads == [.server(servers[1])])
+	}
+
+	@Test("An explicit reset cancels pending restoration")
+	func resetWhileLocked() async throws {
+		let session = TorrentSession(deferredRestoration: preferences)
+		session.reset()
+		try await session.restoreIfNeeded { true }
+		#expect(!session.needsRestoration)
+		#expect(session.server == nil)
+		#expect(preferences.selectedServerID == nil)
+		#expect(keychain.reads.isEmpty)
+	}
+
+	@Test("No saved servers completes restoration for onboarding")
+	func noServers() async throws {
+		try preferences.removeServers()
+		let session = TorrentSession(deferredRestoration: preferences)
+		try await session.restoreIfNeeded { true }
+		#expect(!session.needsRestoration)
+		#expect(session.server == nil)
+		#expect(keychain.reads.isEmpty)
+	}
+}
+
+private final class LockableKeychain: Keychain {
+	private let storage = InMemoryKeychain()
+	var reads: [KeychainQuery] = []
+	var readErrors: [KeychainError] = []
+	var changePublisher: AnyPublisher<KeychainChange, Never> { storage.changePublisher }
+
+	func data(for query: KeychainQuery) throws(KeychainError) -> Data? {
+		reads.append(query)
+		if !readErrors.isEmpty { throw readErrors.removeFirst() }
+		return storage.data(for: query)
+	}
+
+	func set(_ data: Data, for query: KeychainQuery) {
+		storage.set(data, for: query)
+	}
+
+	func removeData(for query: KeychainQuery) {
+		storage.removeData(for: query)
 	}
 }
