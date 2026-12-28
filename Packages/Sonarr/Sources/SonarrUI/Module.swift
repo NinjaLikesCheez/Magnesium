@@ -13,6 +13,7 @@ extension ModuleDefinition {
 			allowsMultiple: true,
 			cleanup: { id in
 				try Vault(id: id, store: store).forget()
+				UserDefaults.standard.removeObject(forKey: TabLayout.key(id))
 				UserDefaults.standard.removeObject(forKey: Library.preferenceKey(id))
 				UserDefaults.standard.removeObject(forKey: AddSeriesForm.preferenceKey(id))
 				UserDefaults.standard.removeObject(forKey: ScheduleSettings.key(id))
@@ -58,25 +59,19 @@ private struct SonarrModule: MagnesiumFeatureModule {
 	func root(name: String, menu: AnyView) -> some View {
 		Group {
 			if let library = session.library, let schedule = session.schedule {
-				TabView {
-					Tab("Series", systemImage: "tv") {
-						ModuleStack(menu: menu) { LibraryView(model: library).navigationTitle(name) }
+				SonarrTabs(library: library, schedule: schedule, name: name, menu: menu)
+					.alert(
+						"Monitoring",
+						isPresented: Binding(
+							get: { library.monitorMessage != nil }, set: { if !$0 { library.monitorMessage = nil } })
+					) {
+						Button("OK") { library.monitorMessage = nil }
+					} message: {
+						Text(library.monitorMessage ?? "")
 					}
-					Tab("Calendar", systemImage: "calendar") {
-						ModuleStack(menu: menu) { ScheduleView(model: schedule, library: library).navigationTitle("Calendar") }
+					.overlay(alignment: .top) {
+						if library.monitorBusy { ProgressView().padding().background(.regularMaterial, in: Circle()) }
 					}
-				}
-				.alert(
-					"Monitoring",
-					isPresented: Binding(get: { library.monitorMessage != nil }, set: { if !$0 { library.monitorMessage = nil } })
-				) {
-					Button("OK") { library.monitorMessage = nil }
-				} message: {
-					Text(library.monitorMessage ?? "")
-				}
-				.overlay(alignment: .top) {
-					if library.monitorBusy { ProgressView().padding().background(.regularMaterial, in: Circle()) }
-				}
 			} else {
 				ModuleStack(menu: menu) {
 					Group {
