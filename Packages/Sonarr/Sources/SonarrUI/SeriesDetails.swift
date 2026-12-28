@@ -126,6 +126,11 @@ struct SeriesDetails: View {
 					Button(number == 0 ? "Specials" : "Season \(number)") { searchSeason(number) }
 				}
 			}
+			NavigationLink {
+				SeriesEditor(library: library, show: current)
+			} label: {
+				Label("Edit Series", systemImage: "pencil")
+			}
 			MonitoringMenu(show: current, busy: library.monitorBusy, apply: update)
 			NavigationLink {
 				List {
