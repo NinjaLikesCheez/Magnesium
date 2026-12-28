@@ -30,6 +30,7 @@ extension ServerPreferences {
 	}
 	@ViewBuilder func entry(_ key: String, _ title: String) -> some View {
 		if draft?.values[key] != nil {
+			Text(title).font(.caption)
 			TextField(title, text: binding(key)).autocorrectionDisabled().accessibilityLabel(title)
 			error(key)
 		}

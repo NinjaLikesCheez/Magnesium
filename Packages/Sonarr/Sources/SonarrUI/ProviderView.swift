@@ -4,10 +4,11 @@ import SwiftUI
 struct ProviderSettings: View {
 	let client: Client
 	let server: String
+	let jobs: Jobs
 	var body: some View {
 		List {
 			ForEach(ProviderType.allCases, id: \.rawValue) { kind in
-				NavigationLink(kind.title) { ProviderList(client: client, server: server, type: kind) }
+				NavigationLink(kind.title) { ProviderList(client: client, server: server, type: kind, jobs: jobs) }
 			}
 		}.navigationTitle("Providers")
 	}
@@ -17,6 +18,8 @@ struct ProviderList: View {
 	let client: Client
 	let server: String
 	let type: ProviderType
+	let jobs: Jobs
+	@State private var sync = false
 	@State private var providers = ServerSnapshot<[Provider]>()
 	@State private var templates = ServerSnapshot<[Provider]>()
 	@State private var draft: Provider?
@@ -36,6 +39,13 @@ struct ProviderList: View {
 					Text("Enabled consumers can create or replace metadata and artwork in library folders.")
 				}
 			}
+			if type == .indexer {
+				NavigationLink("Indexer Options") { ServerPreferences(client: client, server: server, section: .indexer) }
+				Button("Sync RSS Now") { sync = true }.disabled(jobs.busy(.maintenance(.feeds)))
+			}
+			if !type.switches.isEmpty, let items = providers.value, !items.isEmpty {
+				NavigationLink("Bulk Edit") { ProviderBulkView(client: client, server: server, type: type, items: items) }
+			}
 			ServerSection(title: server, snapshot: providers, refresh: refresh) { items in
 				if items.isEmpty { Text("No providers configured") }
 				ForEach(items) { item in
@@ -45,6 +55,9 @@ struct ProviderList: View {
 						} label: {
 							VStack(alignment: .leading) {
 								Text(item.title).font(.headline)
+								if type == .indexer {
+									Text(item.resource["protocol"].string.capitalized + " · Priority " + item.resource["priority"].string)
+								}
 								if type == .metadata { Text(item.resource["enable"].enabled ? "Enabled" : "Disabled") }
 								if type == .notification { Text("Active events: " + String(ConnectEvent.active(item.resource).count)) }
 								Text(item.resource["implementationName"].string).foregroundStyle(.secondary)
@@ -69,6 +82,13 @@ struct ProviderList: View {
 			}
 		}
 		.navigationTitle(type.title)
+		.safeAreaInset(edge: .bottom) { JobBanner(jobs: jobs) }
+		.task { await jobs.watch() }
+		.confirmationDialog("Sync RSS on \(server)?", isPresented: $sync, titleVisibility: .visible) {
+			Button("Sync RSS") { Task { await jobs.submit(.maintenance(.feeds)) } }
+		} message: {
+			Text(Maintenance.feeds.impact)
+		}
 		.disabled(testing)
 		.task {
 			await refresh(); await readTemplates()
@@ -132,6 +152,7 @@ struct ProviderEditor: View {
 					}
 				}
 				if type == .notification { triggers }
+				if type == .indexer { indexerOptions }
 				if type == .metadata {
 					Text("When enabled, Sonarr may write metadata and artwork beside existing media on " + server + ".")
 				}
@@ -175,6 +196,14 @@ struct ProviderEditor: View {
 	}
 	private func submit(_ action: Client.ProviderOperation) async {
 		guard !busy, !uncertain || action == .test else { return }
+		if type == .indexer && action != .delete {
+			guard (1...50).contains(draft.resource["priority"].integer ?? 0),
+				(draft.resource["seasonSearchMaximumSingleEpisodeAge"].integer ?? 0) >= 0
+			else {
+				message = "Check priority and episode age."
+				return
+			}
+		}
 		busy = true
 		defer { busy = false }
 		do {

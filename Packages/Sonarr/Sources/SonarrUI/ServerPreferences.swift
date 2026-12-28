@@ -26,6 +26,14 @@ struct ServerPreferences: View {
 				case .ui: web
 				case .naming: naming
 				case .media: media
+				case .indexer:
+					Section("Indexer options") {
+						entry("minimumAge", "Minimum age (minutes)")
+						entry("retention", "Retention (days)")
+						entry("maximumSize", "Maximum size (MB)")
+						entry("rssSyncInterval", "RSS sync interval (minutes)")
+						Text("An interval of 0 disables scheduled RSS sync.")
+					}
 				}
 				Button("Review Changes") { review = true }
 					.disabled(draft.changed.isEmpty || uncertain)

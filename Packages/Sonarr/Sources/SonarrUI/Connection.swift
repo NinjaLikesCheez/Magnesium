@@ -137,7 +137,7 @@ struct ConnectionForm: View {
 							}
 							NavigationLink("Release Profiles") { ReleasePolicies(client: client, server: name) }
 							NavigationLink("Delay Profiles") { DelayProfiles(client: client, server: name) }
-							NavigationLink("Providers") { ProviderSettings(client: client, server: name) }
+							if let jobs { NavigationLink("Providers") { ProviderSettings(client: client, server: name, jobs: jobs) } }
 							NavigationLink("Remote Paths") { RemotePaths(client: client, server: name) }
 							NavigationLink("Root Folders") { RootFoldersView(client: client) }
 							NavigationLink("Media Management") {
