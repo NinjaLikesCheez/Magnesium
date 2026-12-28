@@ -159,6 +159,7 @@ struct LibraryView: View {
 					Text("Largest First").tag(Choices.Order.size)
 					Text("Progress").tag(Choices.Order.progress)
 				}
+				NavigationLink("Import Folders") { FolderImport(library: model) }
 				Button("Refresh", systemImage: "arrow.clockwise") { retry = UUID() }
 			}
 		}
