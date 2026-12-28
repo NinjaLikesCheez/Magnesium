@@ -7,6 +7,7 @@ struct CatalogView: View {
 	let server: String
 	@State var items: [Wire] = []
 	@State var tags: [Named] = []
+	@State var template: Wire = .null
 	@State var schema: [Wire] = []
 	@State var usage: [Wire] = []
 	@State var draft: Wire = .map([:])
@@ -29,6 +30,8 @@ struct CatalogView: View {
 				TextField(kind == .tags ? "Label" : "Name", text: text(kind.nameKey))
 				if kind == .tags {
 					ForEach(Catalog.usage(usage.first { $0["id"] == original["id"] } ?? .null), id: \.self) { Text($0) }
+				} else if kind == .profiles {
+					profileTools
 				} else {
 					conditions
 				}
@@ -104,6 +107,7 @@ struct CatalogView: View {
 	}
 	func edit(_ item: Wire) {
 		original = item; draft = item == .null ? .map([:]) : item
+		if kind == .profiles { draft = (item == .null ? template : item).addingFormats(schema) }
 		specs = draft["specifications"].items.map(Provider.init)
 		editing = true; message = ""
 	}
@@ -112,11 +116,24 @@ struct CatalogView: View {
 		busy = true; defer { busy = false }
 		do {
 			if write {
-				if kind != .tags { draft["specifications"] = .list(specs.map(\.resource)) }
+				if kind == .rules || kind == .formats { draft["specifications"] = .list(specs.map(\.resource)) }
+				if kind == .profiles && !removing {
+					let fresh: [Wire] = try await client.get("customformat")
+					guard draft.validCutoff, fresh == schema else {
+						message = "Choose an enabled cutoff and refresh changed formats."; return
+					}
+				}
 				try await client.writeCatalog(kind, original: original, value: draft, delete: removing)
 				editing = false
 			}
 			items = try await client.get(kind.rawValue)
+			if kind == .profiles {
+				template = try await client.get("qualityprofile/schema")
+				schema = try await client.get("customformat")
+				usage = try await client.get("series")
+				message = ""
+				return
+			}
 			if kind == .formats { usage = try await client.get("qualityprofile") }
 			if kind == .tags {
 				usage = try await client.get("tag/detail")
