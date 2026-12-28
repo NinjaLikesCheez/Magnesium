@@ -12,6 +12,8 @@ public struct SearchCommand: Codable, Hashable, Sendable {
 		episodeIds = ids
 		self.monitored = monitored
 	}
+	// Local marker only: command tracking must not persist source paths or file lists.
+	public static let importTracking = Self("ImportTracking")
 	public static func episodes(_ ids: Set<Int>) -> Self { Self("EpisodeSearch", ids: ids.sorted()) }
 	public static func series(_ id: Int, season: Int? = nil) -> Self {
 		Self(season == nil ? "SeriesSearch" : "SeasonSearch", series: id, season: season)
@@ -30,7 +32,7 @@ public struct SonarrJob: Decodable, Identifiable, Sendable {
 
 extension Client {
 	public func submit(_ command: SearchCommand) async throws -> SonarrJob {
-		guard command.episodeIds?.isEmpty != true else { throw Failure.invalidResponse }
+		guard command != .importTracking, command.episodeIds?.isEmpty != true else { throw Failure.invalidResponse }
 		let data = try await fetch("command", method: "POST", body: JSONEncoder().encode(command))
 		return try JSONDecoder().decode(SonarrJob.self, from: data)
 	}

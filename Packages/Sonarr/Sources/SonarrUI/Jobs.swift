@@ -51,6 +51,12 @@ import SwiftUI
 			update(job)
 		} catch { notice = "Search not confirmed. Check Sonarr before trying again." }
 	}
+	func tracking(_ id: Int) -> Bool { accepted[id] != nil }
+	func trackImport(_ job: SonarrJob) {
+		accepted[job.id] = .importTracking
+		hidden.remove(job.id)
+		update(job)
+	}
 	private func update(_ job: SonarrJob) {
 		guard accepted[job.id] != nil else { return }
 		if jobs[job.id]?.status == "started", job.status == "queued" { return }
@@ -101,6 +107,8 @@ import SwiftUI
 private extension SonarrJob {
 	var displayTitle: String {
 		switch name {
+		case "ManualImport": "Manual import"
+		case "DownloadedEpisodesScan": "Automatic import"
 		case "EpisodeSearch": "Episode search"
 		case "SeasonSearch": "Season search"
 		case "SeriesSearch": "Series search"
@@ -148,7 +156,7 @@ private struct Toast: View {
 	private var status: String {
 		switch job?.status {
 		case "started": "In progress"
-		case "completed": "Complete"
+		case "completed": job?.result == "unsuccessful" ? "No files imported" : "Complete"
 		case "cancelled": "Cancelled"
 		default: job?.status.capitalized ?? ""
 		}

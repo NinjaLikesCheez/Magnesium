@@ -72,7 +72,10 @@ struct QueueView: View {
 			Button(selecting ? "Done" : "Select") {
 				selected = []; selecting.toggle()
 			}
-			InteractiveButton(library: library, scope: .rss)
+			Menu("Import and Releases", systemImage: "tray.and.arrow.down") {
+				NavigationLink("Import Files") { ImportView(library: library) }
+				InteractiveButton(library: library, scope: .rss)
+			}
 			ActivityFilters(value: $filter, baseline: QueueFilter()) { draft in filters(draft) }
 		}
 		.refreshable { await load(true) }
@@ -221,6 +224,13 @@ private struct QueueInformation: View {
 			}
 			if let download = row.downloadId, !download.isEmpty {
 				NavigationLink("Download History") { HistoryView(library: library, scope: .download(download)) }
+			}
+			if let download = row.downloadId, !download.isEmpty, !row.pending {
+				NavigationLink {
+					ImportView(library: library, download: row)
+				} label: {
+					Label("Import Files", systemImage: "tray.and.arrow.down").frame(minHeight: 44)
+				}
 			}
 			Section("Download") { fields }
 		}
