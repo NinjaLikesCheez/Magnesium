@@ -136,6 +136,7 @@ struct ConnectionForm: View {
 								NavigationLink("Server Status") { ServerOverview(client: client, jobs: jobs) }
 							}
 							NavigationLink("Tags") { CatalogView(client: client, kind: .tags, server: name) }
+							NavigationLink("Custom Formats") { CatalogView(client: client, kind: .formats, server: name) }
 							NavigationLink("Automatic Tagging") { CatalogView(client: client, kind: .rules, server: name) }
 							NavigationLink("Release Profiles") { ReleasePolicies(client: client, server: name) }
 							NavigationLink("Delay Profiles") { DelayProfiles(client: client, server: name) }
