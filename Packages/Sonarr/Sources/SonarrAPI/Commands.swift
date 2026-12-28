@@ -13,6 +13,7 @@ public struct SearchCommand: Codable, Hashable, Sendable {
 		self.monitored = monitored
 	}
 	// Local marker only: command tracking must not persist source paths or file lists.
+	public static let clearBlocklist = Self("ClearBlocklist")
 	public static let importTracking = Self("ImportTracking")
 	public static func episodes(_ ids: Set<Int>) -> Self { Self("EpisodeSearch", ids: ids.sorted()) }
 	public static func series(_ id: Int, season: Int? = nil) -> Self {

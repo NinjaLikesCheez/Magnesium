@@ -49,7 +49,11 @@ import SwiftUI
 			accepted[job.id] = command
 			hidden.remove(job.id)
 			update(job)
-		} catch { notice = "Search not confirmed. Check Sonarr before trying again." }
+		} catch {
+			notice =
+				command == .clearBlocklist
+				? "Clear not confirmed. Check the blocklist." : "Search not confirmed. Check Sonarr before trying again."
+		}
 	}
 	func tracking(_ id: Int) -> Bool { accepted[id] != nil }
 	func trackImport(_ job: SonarrJob) {
@@ -107,6 +111,7 @@ import SwiftUI
 private extension SonarrJob {
 	var displayTitle: String {
 		switch name {
+		case "ClearBlocklist": "Clear blocklist"
 		case "ManualImport": "Manual import"
 		case "DownloadedEpisodesScan": "Automatic import"
 		case "EpisodeSearch": "Episode search"

@@ -52,6 +52,11 @@ struct HistoryView: View {
 		.navigationTitle("History")
 		.toolbar {
 			if scope == .all {
+				NavigationLink {
+					BlocklistView(library: library)
+				} label: {
+					Label("Blocklist", systemImage: "nosign")
+				}
 				ActivityFilters(value: $filter, baseline: HistoryFilter()) { draft in
 					Picker("Event", selection: draft.event) {
 						Text("Any").tag(Int?.none)
