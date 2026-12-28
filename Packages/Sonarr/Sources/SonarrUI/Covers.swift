@@ -34,7 +34,7 @@ struct Poster: View {
 	var body: some View {
 		Color.secondary.opacity(0.1).aspectRatio(2.0 / 3, contentMode: .fit).overlay {
 			if let image { Image(decorative: image, scale: 1).resizable().scaledToFit() } else { Image(systemName: "tv") }
-		}.accessibilityHidden(true)
+		}.clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)).accessibilityHidden(true)
 			.task(id: phase == .active ? id : nil) {
 				guard phase == .active else { return }
 				let result = try? await library.covers.image(id, client: library.client)

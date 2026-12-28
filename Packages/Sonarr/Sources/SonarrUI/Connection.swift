@@ -123,19 +123,43 @@ struct ConnectionForm: View {
 		Form {
 			if !editor.locked {
 				Section {
-					TextField("Server URL including base path", text: $editor.draft.address)
-						.autocorrectionDisabled()
-						#if os(iOS) || os(visionOS)
-							.textInputAutocapitalization(.never).keyboardType(.URL)
-						#endif
-					SecureField("API key", text: $editor.draft.secret)
+					VStack(alignment: .leading, spacing: 8) {
+						Image("SonarrLogo", bundle: .module).resizable().scaledToFit().frame(width: 54, height: 54)
+							.accessibilityHidden(true)
+						Text(editor.saved ? "Connection settings" : "Connect to Sonarr")
+							.font(.title2.bold()).accessibilityAddTraits(.isHeader)
+						Text("Find your API key in Sonarr under Settings → General → Security.")
+							.foregroundStyle(.secondary)
+					}.padding(.vertical, 6)
+				}.listRowBackground(Color.clear)
+				Section {
+					VStack(alignment: .leading, spacing: 6) {
+						Text("Server URL").font(.subheadline.weight(.medium))
+						TextField("Address including base path", text: $editor.draft.address)
+							.accessibilityLabel("Server URL")
+							.autocorrectionDisabled()
+							#if os(iOS) || os(visionOS)
+								.textInputAutocapitalization(.never).keyboardType(.URL)
+							#endif
+					}
+					VStack(alignment: .leading, spacing: 6) {
+						Text("API key").font(.subheadline.weight(.medium))
+						SecureField("Enter API key", text: $editor.draft.secret).accessibilityLabel("API key")
+					}
 				} footer: {
 					Text("Include the reverse proxy path. Use HTTPS to protect your key.")
 				}
-				Button("Test Connection") { attempt = UUID() }.disabled(editor.token != nil)
-				if editor.token != nil { ProgressView("Testing") }
-				if let server = editor.verified { Text(server) }
-				Button("Save") { if editor.commit() { changed() } }.disabled(editor.verified == nil)
+				Section {
+					if let server = editor.verified {
+						Label(server, systemImage: "checkmark.circle.fill")
+						Button("Save Connection") { if editor.commit() { changed() } }
+					} else if editor.token != nil {
+						ProgressView("Testing connection")
+					} else {
+						Button("Test Connection", systemImage: "network") { attempt = UUID() }
+							.disabled(editor.draft.address.isEmpty || editor.draft.secret.isEmpty)
+					}
+				}
 				if editor.saved {
 					Button("Forget Connection", role: .destructive) { confirming = true }
 						.confirmationDialog("Forget \(name)?", isPresented: $confirming, titleVisibility: .visible) {

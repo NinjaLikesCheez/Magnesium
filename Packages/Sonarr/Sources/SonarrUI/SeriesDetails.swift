@@ -45,7 +45,9 @@ import SwiftUI
 
 struct SeriesDetails: View {
 	let show: Series
-	let client: Client
+	let library: Library
+	private var client: Client { library.client }
+	@State private var selectedSeason: Int?
 	@Environment(\.scenePhase) private var phase
 	@State private var model = Details()
 	@State private var retry = UUID()
@@ -56,26 +58,35 @@ struct SeriesDetails: View {
 	}
 	var body: some View {
 		List {
-			Section("Series") { summary }
-			if let issue = model.metadataProblem { ProblemView(problem: issue) { retry = UUID() } }
-			if let files = model.files {
-				Section("Storage") {
-					LabeledContent("Files", value: String(files.files.count))
-					Text(files.totalBytes, format: .byteCount(style: .file))
+			Section {
+				SeriesHeader(show: current, library: library)
+				if let overview = current.overview, !overview.isEmpty {
+					Synopsis(text: overview)
+				}
+				DisclosureGroup("Series Details") {
+					summary
+					if let files = model.files {
+						LabeledContent("Files", value: String(files.files.count))
+						LabeledContent("Storage", value: files.totalBytes, format: .byteCount(style: .file))
+					}
 				}
 			}
+			if let issue = model.metadataProblem { ProblemView(problem: issue) { retry = UUID() } }
 			if let issue = model.fileProblem { Section("Files") { ProblemView(problem: issue) { retry = UUID() } } }
 			if let issue = model.episodeProblem { Section("Episodes") { ProblemView(problem: issue) { retry = UUID() } } }
 			if let episodes = model.episodes {
 				if episodes.isEmpty { Text("No episodes yet") }
-				ForEach(seasons, id: \.self) { number in
+				if let number = SeasonSelection.resolve(selectedSeason, available: seasons) {
 					season(number, episodes: episodes)
 				}
 			} else if model.episodeProblem == nil {
 				ProgressView("Loading episodes")
 			}
 		}
-		.navigationTitle(show.title)
+		.navigationTitle("Series")
+		#if os(iOS)
+			.navigationBarTitleDisplayMode(.inline)
+		#endif
 		.task(id: phase == .active ? retry : nil) {
 			guard phase == .active else { return }
 			async let metadata: Void = model.loadMetadata(show.id, client: client)
@@ -86,7 +97,7 @@ struct SeriesDetails: View {
 	}
 
 	@ViewBuilder private var summary: some View {
-		if let overview = current.overview { Text(overview) }
+
 		if let network = current.network { LabeledContent("Network", value: network) }
 		if let runtime = current.runtime { Text("\(runtime) minutes") }
 		if let certification = current.certification { LabeledContent("Certification", value: certification) }
@@ -115,18 +126,26 @@ struct SeriesDetails: View {
 
 	private func season(_ number: Int, episodes: [Episode]) -> some View {
 		let season = current.seasons?.first { $0.seasonNumber == number }
-		return Section(number == 0 ? "Specials" : "Season \(number)") {
+		let rows = episodes.filter { $0.seasonNumber == number }
+		return Section {
+			Picker("Episodes", selection: Binding(get: { number }, set: { selectedSeason = $0 })) {
+				ForEach(seasons, id: \.self) { item in
+					Text(item == 0 ? "Specials" : "Season \(item)").tag(item)
+				}
+			}.pickerStyle(.menu)
+			if rows.isEmpty { Text("No episodes in this season").foregroundStyle(.secondary) }
 			if let url = season?.images?.first?.address { Still(url: url) }
 			if let stats = season?.statistics { Text("\(stats.episodeFileCount) of \(stats.episodeCount) episodes") }
-			ForEach(episodes.filter { $0.seasonNumber == number }) { episode in
+			ForEach(rows) { episode in
 				NavigationLink {
 					EpisodeDetails(episode: episode, type: current.seriesType, model: model, client: client, seriesID: show.id)
 				} label: {
-					VStack(alignment: .leading) {
-						Text(episode.title ?? "Untitled")
-						Text(episode.numbering(type: current.seriesType)).font(.caption)
-						Text(episode.availability(at: .now)).font(.caption)
-					}
+					VStack(alignment: .leading, spacing: 5) {
+						Text(episode.numbering(type: current.seriesType)).font(.caption.monospacedDigit()).foregroundStyle(
+							.secondary)
+						Text(episode.title ?? "Untitled").font(.headline)
+						EpisodeStatus(episode: episode)
+					}.padding(.vertical, 4).accessibilityElement(children: .combine)
 				}
 			}
 		}
