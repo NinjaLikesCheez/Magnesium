@@ -17,3 +17,20 @@ import Testing
 	let changed = try SettingsDraft(section: .ui, resource: data)
 	#expect(throws: ConfigError.self) { try edit.merged(with: changed) }
 }
+@Test func namingPreviewUsesDraftAndNullMeansInvalid() async throws {
+	let client = try Client(
+		address: "https://example.invalid", key: { "test" },
+		transport: { request in
+			let url = try #require(request.url)
+			#expect(request.httpMethod == "GET")
+			#expect(url.path == "/api/v3/config/naming/examples")
+			#expect(url.query?.contains("id=1") == true)
+			#expect(url.query?.contains("standardEpisodeFormat=updated") == true)
+			let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+			return (Data(#"{"singleEpisodeExample":null,"dailyEpisodeExample":"A"}"#.utf8), response)
+		})
+	var draft = try SettingsDraft(section: .naming, resource: Data(#"{"id":1,"standardEpisodeFormat":"old"}"#.utf8))
+	draft.values["standardEpisodeFormat"] = "updated"
+	let examples = try await client.namingExamples(draft)
+	#expect(examples == ["dailyEpisodeExample": "A"])
+}
