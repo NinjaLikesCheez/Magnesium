@@ -25,6 +25,7 @@ struct EpisodeDetails: View {
 					Text(date)
 				}
 				EpisodeStatus(episode: episode)
+				EpisodeSearchButton(jobs: library.jobs, id: episode.id)
 				Button(action: toggle) {
 					Label(monitored ? "Monitored" : "Unmonitored", systemImage: monitored ? "bookmark.fill" : "bookmark")
 				}.disabled(library.monitorBusy).monitorSwipe(monitored, action: toggle)

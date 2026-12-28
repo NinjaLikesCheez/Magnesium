@@ -172,6 +172,7 @@ struct ScheduleView: View {
 		Task { await library.apply(.episodes([airing.id], !airing.episode.monitored), to: airing.series.id) }
 	}
 	@ViewBuilder private func actions(_ airing: Airing) -> some View {
+		EpisodeSearchButton(jobs: library.jobs, id: airing.episode.id)
 		Button(airing.episode.monitored ? "Unmonitor" : "Monitor", systemImage: "bookmark") { toggle(airing) }
 		Button("Episode Details", systemImage: "play.rectangle") { target = Destination(airing: airing, series: false) }
 		Button("View Series", systemImage: "tv") { target = Destination(airing: airing, series: true) }

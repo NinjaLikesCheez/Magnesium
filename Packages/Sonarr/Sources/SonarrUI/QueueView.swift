@@ -50,6 +50,22 @@ struct QueueView: View {
 		.task(id: Request(filter: filter, active: phase == .active, revision: library.jobs.revision)) {
 			guard phase == .active else { return }
 			await load(true)
+			while !Task.isCancelled {
+				do { try await Task.sleep(for: .seconds(15)) } catch { break }
+				guard !pages.loading else { continue }
+				let snapshot = pages
+				let count = snapshot.rows.count
+				let query = filter
+				let fresh = ServerPages<QueueEntry>()
+				repeat {
+					await fresh.load(reset: false) { try await library.client.queue(query, page: $0) }
+				} while fresh.rows.count < count && fresh.next != nil && fresh.problem == nil && !Task.isCancelled
+				guard !Task.isCancelled else { return }
+				if fresh.problem == nil, pages === snapshot, !pages.loading, pages.rows.count == count {
+					pages = fresh
+					summary = try? await library.client.queueStatus()
+				}
+			}
 		}
 	}
 	private func load(_ reset: Bool) async {

@@ -52,6 +52,7 @@ struct SeriesDetails: View {
 	let show: Series
 	let library: Library
 	private var client: Client { library.client }
+	@State private var search: SearchTarget?
 	@State private var selecting = false
 	@State private var selection: Set<Int> = []
 	@State private var expansion = SeasonExpansion()
@@ -106,12 +107,19 @@ struct SeriesDetails: View {
 			.navigationBarTitleDisplayMode(.inline)
 			.contentMargins(.top, 0, for: .scrollContent)
 		#endif
+		.confirmSearch($search, library: library)
 		.safeAreaInset(edge: .bottom) { if selecting { bulkBar } }
 		.toolbar {
 			Button(selecting ? "Done" : "Select") {
 				selecting.toggle()
 				selection = []
 				if selecting && expansion.open.isEmpty { expansion.toggleAll(numbers) }
+			}
+			Menu("Automatic Search", systemImage: "magnifyingglass") {
+				Button("Entire Series") { search = SearchTarget(command: .series(show.id), label: current.title) }
+				ForEach(numbers, id: \.self) { number in
+					Button(number == 0 ? "Specials" : "Season \(number)") { searchSeason(number) }
+				}
 			}
 			MonitoringMenu(show: current, busy: library.monitorBusy, apply: update)
 			NavigationLink {
@@ -165,6 +173,10 @@ struct SeriesDetails: View {
 		}
 	}
 
+	private func searchSeason(_ number: Int) {
+		let label = number == 0 ? "Specials" : "Season \(number)"
+		search = SearchTarget(command: .series(show.id, season: number), label: current.title + " · " + label)
+	}
 	@ViewBuilder private func season(_ number: Int, metadata: Season?, episodes: [Episode]) -> some View {
 		let open = expansion.open.contains(number)
 		let monitored = metadata?.monitored ?? episodes.contains(where: { $0.monitored })
@@ -183,6 +195,9 @@ struct SeriesDetails: View {
 				SeasonRow(number: number, season: metadata, episodes: episodes, expanded: open)
 			}.buttonStyle(.plain).accessibilityValue(open ? "Expanded" : "Collapsed")
 		}.monitorSwipe(monitored, enabled: !selecting && metadata != nil, action: toggle)
+			.contextMenu {
+				if !selecting { Button("Automatic Search", systemImage: "magnifyingglass") { searchSeason(number) } }
+			}
 		if open {
 			if model.episodes == nil {
 				if model.episodeProblem == nil {
@@ -210,6 +225,9 @@ struct SeriesDetails: View {
 		HStack {
 			Text("\(selection.count) selected").font(.subheadline)
 			Spacer()
+			Button("Search", systemImage: "magnifyingglass") {
+				search = SearchTarget(command: .episodes(selection), label: "\(selection.count) episodes of \(current.title)")
+			}.labelStyle(.iconOnly)
 			Button("Monitor") { update(.episodes(selection, true)) }
 			Button("Unmonitor") { update(.episodes(selection, false)) }
 		}.disabled(selection.isEmpty || library.monitorBusy).padding().background(.regularMaterial)
@@ -240,6 +258,7 @@ struct SeriesDetails: View {
 					row
 				}
 			}.monitorSwipe(episode.monitored, action: toggle)
+				.contextMenu { EpisodeSearchButton(jobs: library.jobs, id: episode.id) }
 		}
 	}
 

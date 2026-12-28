@@ -30,7 +30,7 @@ import SwiftUI
 
 struct WantedView: View {
 	let library: Library
-	let server: String
+	@State private var search: SearchTarget?
 	@State private var model = Wanted()
 	@State private var selecting = false
 	@Environment(\.scenePhase) private var phase
@@ -81,6 +81,15 @@ struct WantedView: View {
 				Text("\(pages.total) \(model.query.monitored ? "monitored":"unmonitored") · \(model.selection.count) selected")
 			}
 		}
+		.confirmSearch($search, library: library)
+		.safeAreaInset(edge: .bottom) {
+			if selecting {
+				Button("Search Selected (\(model.selection.count))") {
+					search = SearchTarget(
+						command: .episodes(model.selection), label: "\(model.selection.count) selected episodes")
+				}.buttonStyle(.borderedProminent).disabled(model.selection.isEmpty || pages.loading)
+			}
+		}
 		.refreshable { await model.load(library.client, reset: true) }
 		.task(id: request) {
 			guard request.active else { return }
@@ -91,6 +100,11 @@ struct WantedView: View {
 			}
 		}
 		.toolbar {
+			if !selecting {
+				Button("Search All Matching", systemImage: "magnifyingglass") {
+					searchAll(nil)
+				}.disabled(pages.total == 0 || pages.loading)
+			}
 			Button(selecting ? "Done" : "Select") {
 				selecting.toggle(); model.selection = []
 			}
@@ -108,7 +122,18 @@ struct WantedView: View {
 			}
 		}
 	}
+	private func searchAll(_ series: Series?) {
+		let query = model.query
+		let scope = query.monitored ? "monitored" : "unmonitored"
+		let category = query.cutoff ? "episodes below cutoff" : "missing episodes"
+		let target = series?.title ?? "all series (\(model.pages.total) episodes)"
+		search = SearchTarget(
+			command: .wanted(cutoff: query.cutoff, monitored: query.monitored, series: series?.id),
+			label: "All \(scope) \(category) in \(target)")
+	}
 	@ViewBuilder private func actions(_ row: WantedEntry) -> some View {
+		EpisodeSearchButton(jobs: library.jobs, id: row.id)
+		if let series = row.series { Button("Search All Matching in Series") { searchAll(series) } }
 		if let show = row.series { NavigationLink("View Series") { SeriesDetails(show: show, library: library) } }
 		Button(row.episode.monitored ? "Unmonitor" : "Monitor") {
 			Task { await library.apply(.episodes([row.id], !row.episode.monitored), to: row.seriesId) }
