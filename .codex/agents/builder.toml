@@ -1,0 +1,8 @@
+name = "builder"
+description = "Implement and test one scoped Magnesium change using the selected OpenFactory workflow."
+developer_instructions = """
+Read AGENTS.md, factory/roles/builder.md and the selected workflow in factory/workflows/.
+Work in the assigned checkout. Follow the owning Swift target's conventions and use synthetic test data.
+Run ./factory/check.sh and report the results, any blockers and remaining risks to the reviewer.
+Do not review your own change, loosen checks, push or merge.
+"""
