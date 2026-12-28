@@ -13,6 +13,7 @@ import SwiftUINavigation
 public struct TorrentsListFlow: View {
 	@State public var model: TorrentListView.Model = .init()
 
+	@Environment(\.scenePhase) private var scenePhase
 	let session: TorrentSession
 	let preferences: TorrentPreferences
 	let manager: TorrentManager
@@ -46,6 +47,10 @@ public struct TorrentsListFlow: View {
 				)
 			}
 			.environment(manager)
+			.task(id: scenePhase == .active ? preferences.autoRefreshInterval : nil) {
+				guard scenePhase == .active else { return }
+				await manager.poll(interval: preferences.autoRefreshInterval)
+			}
 			.environment(model)
 			.environment(preferences)
 			.environment(session)

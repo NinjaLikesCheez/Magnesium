@@ -6,6 +6,7 @@ public enum TorrentClientError: Error {
 	case nullImplementation
 
 	case invalidLinkAdded
+	case staleSelection
 
 	case deluge(Deluge.Error)
 

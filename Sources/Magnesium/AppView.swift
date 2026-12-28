@@ -43,6 +43,7 @@ struct AppView: View {
 					modules
 						.torrent
 						.entry
+						.id(modules.torrent.activation)
 						.toolbar {
 							#if os(macOS)
 								ToolbarItem(placement: .primaryAction) {

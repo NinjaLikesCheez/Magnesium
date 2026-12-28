@@ -18,6 +18,7 @@ public struct ClientFailure: VisualError, Identifiable {
 extension TorrentClientError {
 	public var title: String {
 		switch self {
+		case .staleSelection: return "Selection Changed"
 		case .nullImplementation:
 			return "Null Implementation"
 		case .invalidLinkAdded:
@@ -31,6 +32,7 @@ extension TorrentClientError {
 
 	public var systemName: String {
 		switch self {
+		case .staleSelection: return "arrow.triangle.2.circlepath"
 		case .nullImplementation:
 			return "exclamationmark.triangle"
 		case .invalidLinkAdded:
@@ -44,6 +46,7 @@ extension TorrentClientError {
 
 	public var subtitle: String {
 		switch self {
+		case .staleSelection: return "The selected server or torrent changed. Select the torrent again."
 		case .nullImplementation:
 			return "No torrent client implementation is configured."
 		case .invalidLinkAdded:

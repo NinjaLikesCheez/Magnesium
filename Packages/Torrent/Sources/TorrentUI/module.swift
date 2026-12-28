@@ -5,19 +5,26 @@ import SwiftUI
 @_exported import TorrentManager
 
 @MainActor
-public class TorrentModule: MagnesiumFeatureModule, Equatable, Hashable {
+@Observable
+public final class TorrentModule: MagnesiumFeatureModule, Equatable, Hashable {
 	public typealias EntryPoint = TorrentsListFlow
 	public typealias SettingsFlow = TorrentSettingsFlow
 	public typealias OnboardingFlow = TorrentOnboardingFlow
 
 	let session: TorrentSession
 	let preferences: TorrentPreferences
-	let manager: TorrentManager
+	private(set) var manager: TorrentManager
+
+	public var activation: UUID { session.activationID }
 
 	public init() {
 		preferences = .init(userDefaults: .standard, keychain: SystemKeychain())
 		session = .init(deferredRestoration: preferences)
 		manager = .init(session: session, preferences: preferences)
+		session.onActivation = { [weak self] in
+			guard let self else { return }
+			manager = .init(session: session, preferences: preferences)
+		}
 	}
 
 	public let name: String = "Torrent"
@@ -62,7 +69,6 @@ public class TorrentModule: MagnesiumFeatureModule, Equatable, Hashable {
 	}
 
 	nonisolated public func hash(into hasher: inout Hasher) {
-		// TODO: this is terrible...
-		hasher.combine(name)
+		hasher.combine(ObjectIdentifier(self))
 	}
 }

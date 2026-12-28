@@ -7,6 +7,8 @@ public protocol TorrentSessionProtocol: AnyObject {
 	/// initialize a session
 	init(_ preferences: TorrentPreferences)
 
+	var activationID: UUID { get }
+
 	/// The currently selected server
 	var server: TorrentServer? { get }
 

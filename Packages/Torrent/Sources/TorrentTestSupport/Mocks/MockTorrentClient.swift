@@ -10,6 +10,7 @@ final class MockTorrentClient: TorrentClient {
 	var refreshError: TorrentClientError?
 	var refreshCallCount = 0
 	var refreshDelay: TimeInterval = 0
+	var beforeRefresh: (() async -> Void)?
 
 	var refreshFilesResult: [StandardTorrentFile] = []
 	var refreshFilesError: TorrentClientError?
@@ -56,6 +57,9 @@ final class MockTorrentClient: TorrentClient {
 
 	func refresh() async throws(TorrentClientError) -> ([StandardTorrent], [StandardLabel]) {
 		refreshCallCount += 1
+		let refreshResult = self.refreshResult
+		let refreshError = self.refreshError
+		await beforeRefresh?()
 
 		if refreshDelay > 0 {
 			try? await Task.sleep(nanoseconds: UInt64(refreshDelay * 1_000_000_000))
