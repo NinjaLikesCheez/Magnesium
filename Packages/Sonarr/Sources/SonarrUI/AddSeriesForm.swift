@@ -75,6 +75,9 @@ struct AddSeriesForm: View {
 				}
 			}
 			if loaded {
+				NavigationLink("Manage Root Folders") {
+					RootFoldersView(client: library.client).onDisappear { reload = UUID() }
+				}
 				if roots.isEmpty || profiles.isEmpty {
 					Text("Configure a root folder and a quality profile in Sonarr before adding a series.")
 					Button("Reload Server Options") { reload = UUID() }

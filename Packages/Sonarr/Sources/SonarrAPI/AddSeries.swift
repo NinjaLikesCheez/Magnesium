@@ -5,6 +5,7 @@ public struct RootFolder: Decodable, Identifiable, Sendable {
 	public let path: String
 	public let accessible: Bool?
 	public let freeSpace: Int64?
+	public let unmappedFolders: [RemotePath]?
 }
 
 public enum MonitorPreset: String, Codable, CaseIterable, Sendable {
