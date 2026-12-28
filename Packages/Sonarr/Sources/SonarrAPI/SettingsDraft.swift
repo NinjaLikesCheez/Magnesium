@@ -2,7 +2,7 @@ import CoreFoundation
 import Foundation
 
 public enum ServerConfig: String, Sendable {
-	case ui, indexer, naming, media = "mediamanagement"
+	case ui, downloadclient, indexer, naming, media = "mediamanagement"
 }
 
 public enum ConfigError: Error { case outdated, unconfirmed }

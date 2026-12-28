@@ -4,6 +4,7 @@ extension ProviderType {
 	public var switches: [String] {
 		switch self {
 		case .indexer: ["enableRss", "enableAutomaticSearch", "enableInteractiveSearch"]
+		case .downloadclient: ["enable", "removeCompletedDownloads", "removeFailedDownloads"]
 		default: []
 		}
 	}

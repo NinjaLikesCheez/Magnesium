@@ -39,6 +39,11 @@ struct ProviderList: View {
 					Text("Enabled consumers can create or replace metadata and artwork in library folders.")
 				}
 			}
+			if type == .downloadclient {
+				NavigationLink("Download Handling") {
+					ServerPreferences(client: client, server: server, section: .downloadclient)
+				}
+			}
 			if type == .indexer {
 				NavigationLink("Indexer Options") { ServerPreferences(client: client, server: server, section: .indexer) }
 				Button("Sync RSS Now") { sync = true }.disabled(jobs.busy(.maintenance(.feeds)))
@@ -55,6 +60,7 @@ struct ProviderList: View {
 						} label: {
 							VStack(alignment: .leading) {
 								Text(item.title).font(.headline)
+								if type == .downloadclient { ClientSummary(item: item) }
 								if type == .indexer {
 									Text(item.resource["protocol"].string.capitalized + " · Priority " + item.resource["priority"].string)
 								}
@@ -153,6 +159,15 @@ struct ProviderEditor: View {
 				}
 				if type == .notification { triggers }
 				if type == .indexer { indexerOptions }
+				if type == .downloadclient {
+					Section("Download handling") {
+						Text(draft.resource["protocol"].string.capitalized)
+						numeric("priority", "Priority", 1...50)
+						forClient("removeCompletedDownloads")
+						forClient("removeFailedDownloads")
+						Text("These options affect downloads in the external client, not just Sonarr’s queue.")
+					}
+				}
 				if type == .metadata {
 					Text("When enabled, Sonarr may write metadata and artwork beside existing media on " + server + ".")
 				}
@@ -188,6 +203,9 @@ struct ProviderEditor: View {
 			}
 		}
 	}
+	@ViewBuilder private func forClient(_ key: String) -> some View {
+		if type.supports(key, resource: draft.resource) { flag(key, type.label(key)) }
+	}
 	func string(_ key: String) -> Binding<String> {
 		Binding(get: { draft.resource[key].string }, set: { draft.resource[key] = .text($0) })
 	}
@@ -196,7 +214,7 @@ struct ProviderEditor: View {
 	}
 	private func submit(_ action: Client.ProviderOperation) async {
 		guard !busy, !uncertain || action == .test else { return }
-		if type == .indexer && action != .delete {
+		if (type == .indexer || type == .downloadclient) && action != .delete {
 			guard (1...50).contains(draft.resource["priority"].integer ?? 0),
 				(draft.resource["seasonSearchMaximumSingleEpisodeAge"].integer ?? 0) >= 0
 			else {

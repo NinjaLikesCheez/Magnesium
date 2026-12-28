@@ -26,6 +26,14 @@ struct ServerPreferences: View {
 				case .ui: web
 				case .naming: naming
 				case .media: media
+				case .downloadclient:
+					Section("Download handling") {
+						entry("downloadClientWorkingFolders", "Working folders")
+						toggle("enableCompletedDownloadHandling", "Import completed downloads")
+						toggle("autoRedownloadFailed", "Automatically replace failed downloads")
+						toggle("autoRedownloadFailedFromInteractiveSearch", "Replace failed interactive selections")
+						Text("Automatic replacement may queue new downloads after a failure.")
+					}
 				case .indexer:
 					Section("Indexer options") {
 						entry("minimumAge", "Minimum age (minutes)")
