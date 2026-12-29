@@ -5,6 +5,7 @@ struct QueueView: View {
 	let library: Library
 	@State private var pages = ServerPages<QueueEntry>()
 	@State private var selecting = false
+	@State private var importing = false
 	@State private var selected = Set<Int>()
 	@State private var review: QueueReview?
 	@State private var summary: QueueSummary?
@@ -73,11 +74,12 @@ struct QueueView: View {
 				selected = []; selecting.toggle()
 			}
 			Menu("Import and Releases", systemImage: "tray.and.arrow.down") {
-				NavigationLink("Import Files") { ImportView(library: library) }
+				Button("Import Files", systemImage: "folder") { importing = true }
 				InteractiveButton(library: library, scope: .rss)
 			}
 			ActivityFilters(value: $filter, baseline: QueueFilter()) { draft in filters(draft) }
 		}
+		.navigationDestination(isPresented: $importing) { ImportView(library: library) }
 		.refreshable { await load(true) }
 		.task(
 			id: Request(
