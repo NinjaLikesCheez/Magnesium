@@ -41,14 +41,19 @@ struct QueueView: View {
 					} label: {
 						line(row)
 					}
-					.swipeActions(edge: .trailing, allowsFullSwipe: false) {
-						Button("Remove", systemImage: "trash") { review = QueueReview(selected: [row], removing: true) }.tint(.red)
-						if row.pending {
-							Button("Grab Now", systemImage: "arrow.down.circle") {
-								review = QueueReview(selected: [row], removing: false)
-							}.tint(.blue)
+
+					#if !os(tvOS)
+						.swipeActions(edge: .trailing, allowsFullSwipe: false) {
+							Button("Remove", systemImage: "trash") { review = QueueReview(selected: [row], removing: true) }.tint(
+								.red)
+							if row.pending {
+								Button("Grab Now", systemImage: "arrow.down.circle") {
+									review = QueueReview(selected: [row], removing: false)
+								}.tint(.blue)
+							}
 						}
-					}
+					#endif
+
 				}
 			}
 			if pages.loading {
@@ -117,7 +122,7 @@ struct QueueView: View {
 				.disabled(!chosen.contains(where: { $0.pending }))
 			Button("Remove", role: .destructive) { review = QueueReview(selected: chosen, removing: true) }
 		}.buttonStyle(.borderedProminent).controlSize(.large).disabled(chosen.isEmpty || pages.loading).padding()
-			.background(.bar)
+			.sonarrBar()
 	}
 	private func load(_ reset: Bool) async {
 		let query = filter

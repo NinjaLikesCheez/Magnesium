@@ -51,15 +51,19 @@ struct Bookmark: View {
 
 extension View {
 	func monitorSwipe(_ monitored: Bool, enabled: Bool = true, action: @escaping () -> Void) -> some View {
-		swipeActions(edge: .leading, allowsFullSwipe: true) {
-			if enabled {
-				Button(
-					monitored ? "Unmonitor" : "Monitor", systemImage: monitored ? "bookmark.slash" : "bookmark.fill",
-					action: action
-				)
-				.tint(monitored ? .orange : .blue)
+		#if os(tvOS)
+			self
+		#else
+			swipeActions(edge: .leading, allowsFullSwipe: true) {
+				if enabled {
+					Button(
+						monitored ? "Unmonitor" : "Monitor", systemImage: monitored ? "bookmark.slash" : "bookmark.fill",
+						action: action
+					)
+					.tint(monitored ? .orange : .blue)
+				}
 			}
-		}
+		#endif
 	}
 }
 
@@ -81,12 +85,14 @@ struct SeriesTile: View {
 			Bookmark(monitored: show.monitored, subject: show.title, action: toggle)
 				.background(.regularMaterial, in: Circle()).padding(4).disabled(library.monitorBusy)
 		}
-		.simultaneousGesture(
-			DragGesture(minimumDistance: 30).onEnded { value in
-				let offset = value.translation
-				guard offset.width > 84, abs(offset.height) < offset.width / 3, !library.monitorBusy else { return }
-				toggle()
-			})
+		#if !os(tvOS)
+			.simultaneousGesture(
+				DragGesture(minimumDistance: 30).onEnded { value in
+					let offset = value.translation
+					guard offset.width > 84, abs(offset.height) < offset.width / 3, !library.monitorBusy else { return }
+					toggle()
+				})
+		#endif
 	}
 }
 

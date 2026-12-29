@@ -101,7 +101,10 @@ struct SonarrTabs: View {
 						case .queue: QueueView(library: library).navigationTitle("Queue")
 						}
 					}
-				}.badge(tab == .queue ? active : 0)
+				}
+				#if !os(tvOS)
+					.badge(tab == .queue ? active : 0)
+				#endif
 			}
 		}
 		.sheet(item: Bindable(library).releaseScope) { scope in ReleasesView(library: library, scope: scope) }

@@ -49,8 +49,7 @@ struct FolderPicker: View {
 				} label: {
 					Text("Use This Folder").frame(maxWidth: .infinity)
 				}
-				.buttonStyle(.borderedProminent).controlSize(.large).disabled(draft.isEmpty || checking).padding().background(
-					.bar)
+				.buttonStyle(.borderedProminent).controlSize(.large).disabled(draft.isEmpty || checking).padding().sonarrBar()
 			}
 			.task(id: current) {
 				listing = nil; failure = nil
@@ -100,7 +99,7 @@ struct RootFoldersView: View {
 					if root.accessible == false { Label("Inaccessible", systemImage: "exclamationmark.triangle") }
 					if let bytes = root.freeSpace { LabeledContent("Free space", value: bytes, format: .byteCount(style: .file)) }
 					if let items = root.unmappedFolders, !items.isEmpty {
-						DisclosureGroup("Unmapped folders (\(items.count))") { ForEach(items) { Text($0.path) } }
+						SonarrDisclosure("Unmapped folders (\(items.count))") { ForEach(items) { Text($0.path) } }
 					}
 					Button("Remove Registration", role: .destructive) { Task { await review(root) } }
 				}

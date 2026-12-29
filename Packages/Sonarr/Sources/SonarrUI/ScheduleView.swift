@@ -9,7 +9,9 @@ struct ScheduleView: View {
 	@Environment(\.scenePhase) private var phase
 	@State private var more: Date?
 	@State private var retry = UUID()
-	@State private var export = false
+	#if !os(tvOS)
+		@State private var export = false
+	#endif
 	@State private var target: Destination?
 	@State private var top = UUID()
 	@State private var tagRetry = UUID()
@@ -72,7 +74,9 @@ struct ScheduleView: View {
 			await model.load(request.query, more: append)
 		}
 		.task(id: phase == .active ? tagRetry : nil) { if phase == .active { await model.loadTags() } }
-		.sheet(isPresented: $export) { ScheduleExport(model: model) }
+		#if !os(tvOS)
+			.sheet(isPresented: $export) { ScheduleExport(model: model) }
+		#endif
 		.navigationDestination(item: $target) { destination in
 			if destination.series {
 				SeriesDetails(show: destination.airing.series, library: library)
@@ -107,7 +111,9 @@ struct ScheduleView: View {
 				if model.settings.filter != ScheduleFilter() {
 					Button("Clear Filters") { model.settings.filter = ScheduleFilter() }
 				}
-				Button("Export Calendar", systemImage: "square.and.arrow.up") { export = true }
+				#if !os(tvOS)
+					Button("Export Calendar", systemImage: "square.and.arrow.up") { export = true }
+				#endif
 			} label: {
 				Label(
 					"Calendar options",

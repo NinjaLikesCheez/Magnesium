@@ -4,7 +4,7 @@ import Security
 import SonarrAPI
 import SwiftUI
 
-#if os(iOS) || os(visionOS)
+#if os(iOS)
 	import CommonUI
 #endif
 
@@ -56,7 +56,7 @@ struct ProblemView: View {
 	let problem: Problem
 	let retry: () -> Void
 	var body: some View {
-		#if os(iOS) || os(visionOS)
+		#if os(iOS)
 			ErrorPanelCard(error: problem, primaryButtonTitle: "Retry", primaryButtonAction: retry)
 		#else
 			Text(problem.subtitle)

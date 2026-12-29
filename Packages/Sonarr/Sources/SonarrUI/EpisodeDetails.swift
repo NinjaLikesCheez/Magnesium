@@ -77,11 +77,11 @@ struct EpisodeDetails: View {
 		if !shared.isEmpty {
 			LabeledContent("Shared with", value: shared.map { $0.numbering(type: type) }.joined(separator: ", "))
 		}
-		if let path = file.relativePath { Text(path).font(.footnote.monospaced()).textSelection(.enabled) }
+		if let path = file.relativePath { Text(path).font(.footnote.monospaced()).selectableText() }
 		LabeledContent("Size", value: file.size, format: .byteCount(style: .file))
 		if let quality = file.quality?.quality?.name { LabeledContent("Quality", value: quality) }
 		if let below = file.qualityCutoffNotMet { Text(below ? "Below cutoff" : "Cutoff met") }
-		DisclosureGroup("Release Details") {
+		SonarrDisclosure("Release Details") {
 			if let revision = file.quality?.revision {
 				Text("Revision \(revision.version ?? 1) · Real \(revision.real ?? 0)")
 			}
@@ -95,7 +95,7 @@ struct EpisodeDetails: View {
 			if let score = file.customFormatScore { Text("Format score: \(score)") }
 		}
 		if let streams = file.mediaInfo {
-			DisclosureGroup("Media Streams") {
+			SonarrDisclosure("Media Streams") {
 				LabeledContent(
 					"Video", value: [streams.resolution, streams.videoCodec].compactMap { $0 }.joined(separator: " "))
 				LabeledContent(
