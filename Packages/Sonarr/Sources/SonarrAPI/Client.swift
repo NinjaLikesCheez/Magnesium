@@ -201,3 +201,30 @@ extension Client {
 		return socket
 	}
 }
+extension Client {
+	public func logPreview(_ name: String, updates: Bool) async throws -> String {
+		guard name.hasSuffix(".txt"), !name.contains(".."),
+			name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "-.".contains($0)) })
+		else { throw Failure.path }
+		let path = updates ? "api/v3/log/file/update" : "api/v3/log/file"
+		let request = try await authorizedFile(base.appending(path: path).appending(path: name))
+		let (stream, response) = try await Self.session.bytes(for: request, delegate: RedirectBlocker())
+		guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure.invalidResponse }
+		var data = Data()
+		for try await byte in stream {
+			if data.count >= 262144 { stream.task.cancel(); break }
+			data.append(byte)
+		}
+		guard let end = data.lastIndex(of: 10), let text = String(data: data.prefix(end), encoding: .utf8) else {
+			throw Failure.invalidResponse
+		}
+		return text.split(separator: "\n").map { Diagnostic.safe(String($0)) }.joined(separator: "\n")
+	}
+	private func authorizedFile(_ url: URL) async throws -> URLRequest {
+		let secret = try await key()
+		guard !secret.isEmpty, secret.utf8.allSatisfy({ (33...126).contains($0) }) else { throw Failure.key }
+		var request = URLRequest(url: url)
+		request.setValue(secret, forHTTPHeaderField: "X-Api-Key")
+		return request
+	}
+}
