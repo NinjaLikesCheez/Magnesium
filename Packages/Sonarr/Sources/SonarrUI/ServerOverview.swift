@@ -131,6 +131,7 @@ struct ServerOverview: View {
 				}
 			}
 			.onChange(of: jobs.revision) { Task { await readHealth() } }
+			.onChange(of: jobs.healthRevision) { Task { await readHealth() } }
 			.safeAreaInset(edge: .bottom) { JobBanner(jobs: jobs) }
 	}
 	private func bytes(_ value: Int64) -> String { value.formatted(.byteCount(style: .file)) }

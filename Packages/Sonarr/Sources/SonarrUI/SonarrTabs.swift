@@ -110,6 +110,7 @@ struct SonarrTabs: View {
 		.sheet(item: Bindable(library).releaseScope) { scope in ReleasesView(library: library, scope: scope) }
 		.safeAreaInset(edge: .bottom) { JobBanner(jobs: library.jobs) }
 		.task(id: phase) { if phase == .active { await library.jobs.watch() } }
+		.task(id: phase == .active ? ObjectIdentifier(library) : nil) { if phase == .active { await library.watchLive() } }
 		.onChange(of: name, initial: true) { _, value in library.serverName = value }
 		.onChange(of: visible) { _, tabs in if !tabs.contains(selected) { selected = tabs.first ?? .series } }
 		.task(

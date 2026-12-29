@@ -49,6 +49,7 @@ struct Choices: Codable, Equatable, Sendable {
 	let covers = Covers()
 	let jobs: Jobs
 	var activityRevision = UUID()
+	var streamID = UUID()
 	var releaseScope: ReleaseScope?
 	var serverName = "Sonarr"
 	private let key: String

@@ -186,3 +186,18 @@ public struct Client: Sendable {
 		}
 	}
 }
+
+extension Client {
+	func liveSocket() async throws -> URLSessionWebSocketTask {
+		let secret = try await key()
+		guard !secret.isEmpty, secret.utf8.allSatisfy({ (33...126).contains($0) }) else { throw Failure.key }
+		var parts = URLComponents(url: base.appending(path: "signalr/messages"), resolvingAgainstBaseURL: false)
+		parts?.scheme = base.scheme?.lowercased() == "https" ? "wss" : "ws"
+		guard let url = parts?.url else { throw Failure.address }
+		var request = URLRequest(url: url, timeoutInterval: 30)
+		request.setValue(secret, forHTTPHeaderField: "X-Api-Key")
+		let socket = Self.session.webSocketTask(with: request)
+		socket.delegate = RedirectBlocker()
+		return socket
+	}
+}
