@@ -24,7 +24,7 @@ struct AppView: View {
 	private func switcher(_ current: Integration) -> some View {
 		Menu {
 			Section("Integrations") {
-				Picker("Integration", selection: Binding(get: { current.id }, set: integrations.select)) {
+				Picker("Integration", selection: Binding(get: { current.id }, set: { integrations.select($0) })) {
 					ForEach(integrations.installed) { item in
 						Label {
 							Text(item.name)

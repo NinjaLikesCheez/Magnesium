@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 
@@ -6,9 +7,17 @@ import Testing
 @testable import TorrentTestSupport
 
 // TODO: I don't know that these are great tests but... yeah
-@Suite("TorrentMapper Performance Tests")
+@Suite("TorrentMapper Performance Tests", .serialized)
 @MainActor
 struct TorrentMapperPerformanceTests {
+
+	// Mapping is synchronous on the main actor. Count work on this thread so a simulator
+	// being descheduled on a shared runner doesn't inflate the measurement.
+	private func measureCPUTime(_ operation: () -> Void) -> Duration {
+		let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+		operation()
+		return .nanoseconds(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start)
+	}
 
 	// MARK: - Filtering Performance Tests
 	@Test("Filtering performance with 1000+ torrents should complete under 100ms")
@@ -22,8 +31,7 @@ struct TorrentMapperPerformanceTests {
 		let sortOption = TorrentSortOption(property: .name, direction: .ascending)
 
 		// Act & Assert
-		let clock = ContinuousClock()
-		let elapsed = clock.measure {
+		let elapsed = measureCPUTime {
 			_ = TorrentMapper.map(torrents, query: "", sortOption: sortOption, filterOptions: filterOptions)
 		}
 
@@ -38,8 +46,7 @@ struct TorrentMapperPerformanceTests {
 		let sortOption = TorrentSortOption(property: .name, direction: .ascending)
 
 		// Act & Assert
-		let clock = ContinuousClock()
-		let elapsed = clock.measure {
+		let elapsed = measureCPUTime {
 			_ = TorrentMapper.map(torrents, query: "", sortOption: sortOption, filterOptions: filterOptions)
 		}
 
@@ -55,8 +62,7 @@ struct TorrentMapperPerformanceTests {
 		let sortOption = TorrentSortOption(property: .name, direction: .ascending)
 
 		// Act & Assert
-		let clock = ContinuousClock()
-		let elapsed = clock.measure {
+		let elapsed = measureCPUTime {
 			_ = TorrentMapper.map(torrents, query: "", sortOption: sortOption, filterOptions: filterOptions)
 		}
 
@@ -72,8 +78,7 @@ struct TorrentMapperPerformanceTests {
 		let sortOption = TorrentSortOption(property: .name, direction: .ascending)
 
 		// Act & Assert
-		let clock = ContinuousClock()
-		let elapsed = clock.measure {
+		let elapsed = measureCPUTime {
 			_ = TorrentMapper.map(torrents, query: searchQuery, sortOption: sortOption, filterOptions: TorrentFilterOptions())
 		}
 
@@ -90,8 +95,7 @@ struct TorrentMapperPerformanceTests {
 		let sortOption = TorrentSortOption(property: .name, direction: .ascending)
 
 		// Act & Assert
-		let clock = ContinuousClock()
-		let elapsed = clock.measure {
+		let elapsed = measureCPUTime {
 			_ = TorrentMapper.map(torrents, query: "", sortOption: sortOption, filterOptions: TorrentFilterOptions())
 		}
 
@@ -105,8 +109,7 @@ struct TorrentMapperPerformanceTests {
 		let sortOption = TorrentSortOption(property: .dateAdded, direction: .descending)
 
 		// Act & Assert
-		let clock = ContinuousClock()
-		let elapsed = clock.measure {
+		let elapsed = measureCPUTime {
 			_ = TorrentMapper.map(torrents, query: "", sortOption: sortOption, filterOptions: TorrentFilterOptions())
 		}
 
@@ -121,12 +124,11 @@ struct TorrentMapperPerformanceTests {
 		let uploadSortOption = TorrentSortOption(property: .uploadSpeed, direction: .descending)
 
 		// Act & Assert - Download Speed
-		let clock = ContinuousClock()
-		let downloadElapsed = clock.measure {
+		let downloadElapsed = measureCPUTime {
 			_ = TorrentMapper.map(torrents, query: "", sortOption: downloadSortOption, filterOptions: TorrentFilterOptions())
 		}
 
-		let uploadElapsed = clock.measure {
+		let uploadElapsed = measureCPUTime {
 			_ = TorrentMapper.map(torrents, query: "", sortOption: uploadSortOption, filterOptions: TorrentFilterOptions())
 		}
 
@@ -145,8 +147,7 @@ struct TorrentMapperPerformanceTests {
 		let sortOption = TorrentSortOption(property: .progress, direction: .descending)
 
 		// Act & Assert
-		let clock = ContinuousClock()
-		let elapsed = clock.measure {
+		let elapsed = measureCPUTime {
 			_ = TorrentMapper.map(torrents, query: "", sortOption: sortOption, filterOptions: TorrentFilterOptions())
 		}
 
@@ -168,8 +169,7 @@ struct TorrentMapperPerformanceTests {
 		let searchQuery = "Test"
 
 		// Act & Assert
-		let clock = ContinuousClock()
-		let elapsed = clock.measure {
+		let elapsed = measureCPUTime {
 			_ = TorrentMapper.map(torrents, query: searchQuery, sortOption: sortOption, filterOptions: filterOptions)
 		}
 
@@ -190,8 +190,7 @@ struct TorrentMapperPerformanceTests {
 		let searchQuery = "Movie Series Game"
 
 		// Act & Assert
-		let clock = ContinuousClock()
-		let elapsed = clock.measure {
+		let elapsed = measureCPUTime {
 			_ = TorrentMapper.map(torrents, query: searchQuery, sortOption: sortOption, filterOptions: filterOptions)
 		}
 
@@ -212,8 +211,7 @@ struct TorrentMapperPerformanceTests {
 		let sortOption = TorrentSortOption(property: .name, direction: .ascending)
 
 		// Act & Assert
-		let clock = ContinuousClock()
-		let elapsed = clock.measure {
+		let elapsed = measureCPUTime {
 			_ = TorrentMapper.map(torrents, query: "Test", sortOption: sortOption, filterOptions: filterOptions)
 		}
 
@@ -230,9 +228,8 @@ struct TorrentMapperPerformanceTests {
 		var measurements: [Duration] = []
 
 		// Act - Perform same operation multiple times
-		let clock = ContinuousClock()
 		for _ in 0..<20 {
-			let elapsed = clock.measure {
+			let elapsed = measureCPUTime {
 				_ = TorrentMapper.map(torrents, query: "Test", sortOption: sortOption, filterOptions: filterOptions)
 			}
 			measurements.append(elapsed)
