@@ -10,7 +10,10 @@ struct QueueView: View {
 	@State private var languages: [Int: String] = [:]
 	@State private var shows: [Int: String] = [:]
 	@Environment(\.scenePhase) private var phase
-	private struct Request: Equatable { let filter: QueueFilter; let active: Bool }
+	private struct Request: Equatable {
+		let filter: QueueFilter; let active: Bool
+		let revision: UUID
+	}
 	var body: some View {
 		List {
 			if let summary {
@@ -44,7 +47,7 @@ struct QueueView: View {
 		}
 		.toolbar { Menu("Filter and Sort", systemImage: "line.3.horizontal.decrease.circle") { filters } }
 		.refreshable { await load(true) }
-		.task(id: Request(filter: filter, active: phase == .active)) {
+		.task(id: Request(filter: filter, active: phase == .active, revision: library.jobs.revision)) {
 			guard phase == .active else { return }
 			await load(true)
 		}

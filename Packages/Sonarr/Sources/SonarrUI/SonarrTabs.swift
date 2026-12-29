@@ -69,6 +69,7 @@ struct TabEditor: View {
 }
 
 struct SonarrTabs: View {
+	private struct BadgeRequest: Equatable { let active: Bool; let revision: UUID }
 	let library: Library
 	let schedule: Schedule
 	let name: String
@@ -99,8 +100,10 @@ struct SonarrTabs: View {
 				}.badge(tab == .queue ? active : 0)
 			}
 		}
+		.safeAreaInset(edge: .bottom) { JobBanner(jobs: library.jobs) }
+		.task(id: phase) { if phase == .active { await library.jobs.watch() } }
 		.onChange(of: visible) { _, tabs in if !tabs.contains(selected) { selected = tabs.first ?? .series } }
-		.task(id: phase == .active && visible.contains(.queue)) {
+		.task(id: BadgeRequest(active: phase == .active && visible.contains(.queue), revision: library.jobs.revision)) {
 			guard phase == .active, visible.contains(.queue) else { return }
 			var filter = QueueFilter()
 			filter.status = "downloading"

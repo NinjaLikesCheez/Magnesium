@@ -1,0 +1,40 @@
+import Foundation
+
+public struct SearchCommand: Codable, Hashable, Sendable {
+	public let name: String
+	public let seriesId, seasonNumber: Int?
+	public let episodeIds: [Int]?
+	public let monitored: Bool?
+	private init(_ name: String, series: Int? = nil, season: Int? = nil, ids: [Int]? = nil, monitored: Bool? = nil) {
+		self.name = name
+		seriesId = series
+		seasonNumber = season
+		episodeIds = ids
+		self.monitored = monitored
+	}
+	public static func episodes(_ ids: Set<Int>) -> Self { Self("EpisodeSearch", ids: ids.sorted()) }
+	public static func series(_ id: Int, season: Int? = nil) -> Self {
+		Self(season == nil ? "SeriesSearch" : "SeasonSearch", series: id, season: season)
+	}
+	public static func wanted(cutoff: Bool, monitored: Bool, series: Int? = nil) -> Self {
+		Self(cutoff ? "CutoffUnmetEpisodeSearch" : "MissingEpisodeSearch", series: series, monitored: monitored)
+	}
+}
+
+public struct SonarrJob: Decodable, Identifiable, Sendable {
+	public let id: Int
+	public let name, status: String
+	public let message, queued, started, ended, result: String?
+	public var pending: Bool { status == "queued" || status == "started" }
+}
+
+extension Client {
+	public func submit(_ command: SearchCommand) async throws -> SonarrJob {
+		guard command.episodeIds?.isEmpty != true else { throw Failure.invalidResponse }
+		let data = try await fetch("command", method: "POST", body: JSONEncoder().encode(command))
+		return try JSONDecoder().decode(SonarrJob.self, from: data)
+	}
+	public func commands() async throws -> [SonarrJob] { try await get("command") }
+	public func command(_ id: Int) async throws -> SonarrJob { try await get("command/\(id)") }
+	public func cancelQueued(_ id: Int) async throws { _ = try await fetch("command/\(id)", method: "DELETE") }
+}
