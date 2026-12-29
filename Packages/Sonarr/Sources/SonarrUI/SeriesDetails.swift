@@ -127,6 +127,11 @@ struct SeriesDetails: View {
 				}
 			}
 			NavigationLink {
+				OrganizeView(library: library, shows: [current])
+			} label: {
+				Label("Organize", systemImage: "folder")
+			}
+			NavigationLink {
 				SeriesEditor(library: library, show: current)
 			} label: {
 				Label("Edit Series", systemImage: "pencil")
