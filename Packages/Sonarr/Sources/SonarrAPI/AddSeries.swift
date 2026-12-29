@@ -64,9 +64,9 @@ public struct AddRequest: Sendable {
 }
 
 extension Client {
-	public func roots() async throws -> [RootFolder] { try await get("rootfolder") }
+	public func roots() async throws -> [RootFolder] { try await decode(.getRootFolder()) }
 	public func installed(tvdbID: Int) async throws -> Series? {
-		let rows: [Series] = try await get("series", query: [URLQueryItem(name: "tvdbId", value: String(tvdbID))])
+		let rows: [Series] = try await decode(.getSeries(tvdbId: tvdbID))
 		return rows.first { $0.tvdbId == tvdbID }
 	}
 	public func add(_ request: AddRequest) async throws -> Series {
@@ -74,7 +74,7 @@ extension Client {
 		if let found = try await installed(tvdbID: request.hit.id) { return found }
 		let payload = try request.payload()
 		do {
-			let bytes = try await fetch("series", method: "POST", body: payload)
+			let bytes = try await bytes(.postSeries(), preserving: payload)
 			if let created = try? JSONDecoder().decode(Series.self, from: bytes) {
 				if created.tvdbId == request.hit.id, created.id > 0 { return created }
 			}

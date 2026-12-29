@@ -14,21 +14,6 @@ public enum ImportSource: Equatable, Sendable {
 		if case .download(let id, _) = self { return id }
 		return nil
 	}
-	public func query(filterExisting: Bool) throws -> Client.Query {
-		// Sonarr switches to existing library files whenever seriesId is supplied.
-		switch self {
-		case .library(let id, let season):
-			var query: Client.Query = [.init(name: "seriesId", value: String(id))]
-			if let season { query.append(.init(name: "seasonNumber", value: String(season))) }
-			return query
-		case .folder(let value), .download(let value, _):
-			guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure.path }
-			return [
-				.init(name: downloadID == nil ? "folder" : "downloadId", value: value),
-				.init(name: "filterExistingFiles", value: String(filterExisting)),
-			]
-		}
-	}
 }
 
 public struct ImportRow: Decodable, Identifiable, Sendable {
@@ -49,7 +34,18 @@ public struct ImportRow: Decodable, Identifiable, Sendable {
 
 extension Client {
 	public func preview(_ source: ImportSource, filterExisting: Bool) async throws -> [ImportRow] {
-		let result: [ImportRow] = try await get("manualimport", query: source.query(filterExisting: filterExisting))
+		let result: [ImportRow]
+		// Sonarr switches to existing library files whenever seriesId is supplied.
+		switch source {
+		case .library(let id, let season):
+			result = try await decode(.getManualImport(seriesId: id, seasonNumber: season))
+		case .folder(let value), .download(let value, _):
+			guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure.path }
+			result = try await decode(
+				.getManualImport(
+					folder: source.downloadID == nil ? value : nil, downloadId: source.downloadID,
+					filterExistingFiles: filterExisting))
+		}
 		var seen = Set<String>()
 		return result.compactMap { row in
 			guard !row.path.isEmpty, seen.insert(row.path).inserted else { return nil }
@@ -62,12 +58,13 @@ extension Client {
 		guard let path = source.path, !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
 			throw Failure.path
 		}
-		var command = ["name": "DownloadedEpisodesScan", "path": path, "importMode": "auto"]
-		command["downloadClientId"] = source.downloadID
-		return try await importCommand(JSONEncoder().encode(command))
-	}
-	func importCommand(_ body: Data) async throws -> SonarrJob {
-		let data = try await fetch("command", method: "POST", body: body)
-		return try JSONDecoder().decode(SonarrJob.self, from: data)
+		struct Scan: Encodable {
+			let name = "DownloadedEpisodesScan"
+			let path: String
+			let importMode = "auto"
+			let downloadClientId: String?
+		}
+		let command = Scan(path: path, downloadClientId: source.downloadID)
+		return try await submitCommand(JSONEncoder().encode(command))
 	}
 }

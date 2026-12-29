@@ -29,7 +29,7 @@ public struct DelayRule: Codable, Identifiable, Equatable, Sendable {
 
 extension Client {
 	public func delayRules() async throws -> [DelayRule] {
-		let result: [DelayRule] = try await get("delayprofile")
+		let result: [DelayRule] = try await decode(.getDelayProfile())
 		return result.sorted { $0.order < $1.order }
 	}
 	public func saveDelay(_ draft: DelayRule, original: DelayRule, delete: Bool) async throws {
@@ -37,16 +37,27 @@ extension Client {
 		guard original.id == draft.id, original.id == nil || current.contains(original) else { throw ConfigError.outdated }
 		if delete {
 			guard let id = draft.id, id > 1 else { throw Failure.invalidResponse }
-			_ = try await fetch("delayprofile/\(id)", method: "DELETE")
+			_ = try await bytes(.deleteDelayProfileById(id: id))
+			return
+		}
+		guard draft.problem(in: current) == nil,
+			let preferred = SonarrV3.DownloadProtocol(rawValue: draft.preferredProtocol)
+		else { throw Failure.invalidResponse }
+		let body = try SonarrV3.DelayProfileResource(
+			id: draft.id.map(SonarrV3.integer), enableUsenet: draft.enableUsenet, enableTorrent: draft.enableTorrent,
+			preferredProtocol: preferred, usenetDelay: SonarrV3.integer(draft.usenetDelay),
+			torrentDelay: SonarrV3.integer(draft.torrentDelay), bypassIfHighestQuality: draft.bypassIfHighestQuality,
+			bypassIfAboveCustomFormatScore: draft.bypassIfAboveCustomFormatScore,
+			minimumCustomFormatScore: SonarrV3.integer(draft.minimumCustomFormatScore),
+			order: SonarrV3.integer(draft.order), tags: Set(draft.tags.map(SonarrV3.integer)))
+		if let id = draft.id {
+			_ = try await bytes(.putDelayProfileById(id: id), body: body)
 		} else {
-			guard draft.problem(in: current) == nil else { throw Failure.invalidResponse }
-			let path = draft.id.map { "delayprofile/\($0)" } ?? "delayprofile"
-			_ = try await fetch(path, method: draft.id == nil ? "POST" : "PUT", body: JSONEncoder().encode(draft))
+			_ = try await bytes(.postDelayProfile(), body: body)
 		}
 	}
 	public func reorderDelay(_ id: Int, after: Int?) async throws {
 		guard id > 1, after != id, after != 1 else { throw Failure.invalidResponse }
-		let query: Query = after.map { [URLQueryItem(name: "after", value: String($0))] } ?? []
-		_ = try await fetch("delayprofile/reorder/\(id)", query: query, method: "PUT")
+		_ = try await bytes(.putDelayProfileReorderById(id: id, after: after))
 	}
 }

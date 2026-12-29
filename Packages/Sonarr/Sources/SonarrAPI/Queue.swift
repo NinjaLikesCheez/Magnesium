@@ -42,27 +42,21 @@ public struct QueueFilter: Equatable, Sendable {
 }
 
 extension Client {
-	public func queueStatus() async throws -> QueueSummary { try await get("queue/status") }
+	public func queueStatus() async throws -> QueueSummary { try await decode(.getQueueStatus()) }
 	public func queue(_ filter: QueueFilter, page: Int, limit: Int = 30) async throws -> Page<QueueEntry> {
-		var query: Query = [
-			.init(name: "page", value: String(page)), .init(name: "pageSize", value: String(limit)),
-			.init(name: "includeUnknownSeriesItems", value: String(filter.unknown)),
-			.init(name: "includeSeries", value: "true"),
-			.init(name: "includeEpisode", value: "true"), .init(name: "sortKey", value: filter.sort),
-			.init(name: "sortDirection", value: filter.ascending ? "ascending" : "descending"),
-		]
-		for (name, value) in [
-			("seriesIds", filter.seriesIds), ("quality", filter.quality), ("languages", filter.languages),
-		] {
-			if let value { query.append(.init(name: name, value: String(value))) }
+		let source = SonarrV3.DownloadProtocol(rawValue: filter.source)
+		let status = SonarrV3.QueueStatus(rawValue: filter.status)
+		guard filter.source.isEmpty || source != nil, filter.status.isEmpty || status != nil else {
+			throw Failure.invalidResponse
 		}
-		if !filter.source.isEmpty { query.append(.init(name: "protocol", value: filter.source)) }
-		if !filter.status.isEmpty { query.append(.init(name: "status", value: filter.status)) }
-		return try await get("queue", query: query)
+		return try await decode(
+			.getQueue(
+				page: page, pageSize: limit, sortKey: filter.sort, sortDirection: filter.ascending ? .ascending : .descending,
+				includeUnknownSeriesItems: filter.unknown, includeSeries: true, includeEpisode: true,
+				seriesIds: filter.seriesIds.map { [$0] }, protocol: source, languages: filter.languages.map { [$0] },
+				quality: filter.quality.map { [$0] }, status: status.map { [$0] }))
 	}
 	public func queueDetails(series: Int, episode: Int?) async throws -> [QueueEntry] {
-		var query: Query = [.init(name: "seriesId", value: String(series)), .init(name: "includeEpisode", value: "true")]
-		if let episode { query.append(.init(name: "episodeIds", value: String(episode))) }
-		return try await get("queue/details", query: query)
+		try await decode(.getQueueDetails(seriesId: series, episodeIds: episode.map { [$0] }, includeEpisode: true))
 	}
 }

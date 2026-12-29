@@ -24,14 +24,55 @@ public enum Catalog: String, Sendable {
 	}
 }
 extension Client {
+	public func catalogItems(_ kind: Catalog) async throws -> [Wire] {
+		switch kind {
+		case .tags: try await decode(.getTag())
+		case .rules: try await decode(.getAutoTagging())
+		case .formats: try await decode(.getCustomFormat())
+		case .profiles: try await decode(.getQualityProfile())
+		}
+	}
+
+	public func catalogSchema(_ kind: Catalog) async throws -> [Wire] {
+		switch kind {
+		case .rules: try await decode(.getAutoTaggingSchema())
+		case .formats: try await decode(.getCustomFormatSchema())
+		case .tags, .profiles: throw Failure.unsupported
+		}
+	}
+
+	public func qualityTemplate() async throws -> Wire { try await decode(.getQualityProfileSchema()) }
+	public func seriesUsage() async throws -> [Wire] { try await decode(.getSeries()) }
+	public func tagUsage() async throws -> [Wire] { try await decode(.getTagDetail()) }
+
+	public enum FormatChange: Sendable {
+		case delete
+		case includeWhenRenaming(Bool)
+	}
+
+	public func changeFormats(_ ids: Set<Int>, change: FormatChange) async throws {
+		guard !ids.isEmpty, ids.allSatisfy({ $0 > 0 }) else { throw Failure.invalidResponse }
+		let selection = try Set(ids.map(SonarrV3.integer))
+		switch change {
+		case .delete:
+			_ = try await send(.deleteCustomFormatBulk(), body: .init(ids: selection))
+		case .includeWhenRenaming(let include):
+			_ = try await bytes(.putCustomFormatBulk(), body: .init(ids: selection, includeCustomFormatWhenRenaming: include))
+		}
+	}
+
 	public func writeCatalog(_ catalog: Catalog, original: Wire, value: Wire, delete: Bool = false) async throws {
-		let path = catalog.rawValue
 		let id = original["id"].integer
-		let items: [Wire] = try await get(path)
+		let items = try await catalogItems(catalog)
 		if let id {
 			guard id > 0, items.contains(original) else { throw ConfigError.outdated }
 			if delete {
-				_ = try await fetch("\(path)/\(id)", method: "DELETE")
+				switch catalog {
+				case .tags: _ = try await send(.deleteTagById(id: id))
+				case .rules: _ = try await send(.deleteAutoTaggingById(id: id))
+				case .formats: _ = try await send(.deleteCustomFormatById(id: id))
+				case .profiles: _ = try await send(.deleteQualityProfileById(id: id))
+				}
 				return
 			}
 		}
@@ -43,7 +84,15 @@ extension Client {
 			guard !duplicate else { throw ConfigError.outdated }
 			draft["label"] = .text(name)
 		}
-		let endpoint = path + (id.map { "/\($0)" } ?? "")
-		_ = try await fetch(endpoint, method: id == nil ? "POST" : "PUT", body: JSONEncoder().encode(draft))
+		let data = try JSONEncoder().encode(draft)
+		switch catalog {
+		case .tags: try await saveResource(data, id: id, create: .postTag(), update: { .putTagById(id: $0) })
+		case .rules:
+			try await saveResource(data, id: id, create: .postAutoTagging(), update: { .putAutoTaggingById(id: $0) })
+		case .formats:
+			try await saveResource(data, id: id, create: .postCustomFormat(), update: { .putCustomFormatById(id: $0) })
+		case .profiles:
+			try await saveResource(data, id: id, create: .postQualityProfile(), update: { .putQualityProfileById(id: $0) })
+		}
 	}
 }

@@ -152,9 +152,9 @@ struct ImportEditor: View {
 	private func load() async {
 		let client = library.client
 		if library.shows == nil { await library.refresh() }
-		async let names: [Named]? = try? client.get("language")
-		async let profiles: [QualityOption]? = try? client.get("qualitydefinition")
-		async let options: [Named]? = try? client.get("indexerflag")
+		async let names: [Named]? = try? client.languages()
+		async let profiles: [QualityOption]? = try? client.qualityOptions()
+		async let options: [Named]? = try? client.indexerFlags()
 		languages = await names ?? []
 		qualities = await profiles ?? []
 		flags = await options ?? []

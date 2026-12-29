@@ -13,7 +13,7 @@ private func snapshot() throws -> [QueueEntry] {
 		"""
 	return try JSONDecoder().decode([QueueEntry].self, from: Data(json.utf8))
 }
-@Test func queueReviewChecksEntirePackAndStaleRows() throws {
+@Test func queueReviewChecksEntirePackAndStaleRows() async throws {
 	let rows = try snapshot()
 	let remove = QueueReview(selected: [rows[0]], removing: true)
 	let affected = try remove.affected(in: rows)
@@ -23,9 +23,13 @@ private func snapshot() throws -> [QueueEntry] {
 	#expect(grab.targets.map(\.id) == [11, 12])
 	var choice = QueueChange()
 	choice.block = .only
-	#expect(choice.query.last?.value == "true")
+	try await checkingQuery([
+		"removeFromClient": "false", "blocklist": "true", "skipRedownload": "true", "changeCategory": "false",
+	]).applyQueue(affected, removal: choice)
 	choice.block = .replace
-	#expect(choice.query.last?.value == "false")
+	try await checkingQuery([
+		"removeFromClient": "false", "blocklist": "true", "skipRedownload": "false", "changeCategory": "false",
+	]).applyQueue(affected, removal: choice)
 	#expect(!choice.valid(rows))
 	choice.method = .category
 	#expect(!choice.valid(affected))

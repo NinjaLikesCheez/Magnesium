@@ -46,10 +46,15 @@ public struct SonarrJob: Decodable, Identifiable, Sendable {
 extension Client {
 	public func submit(_ command: SearchCommand) async throws -> SonarrJob {
 		guard command != .importTracking, command.episodeIds?.isEmpty != true else { throw Failure.invalidResponse }
-		let data = try await fetch("command", method: "POST", body: JSONEncoder().encode(command))
+		return try await submitCommand(JSONEncoder().encode(command))
+	}
+
+	// Sonarr dispatches on name and expects command-specific fields at the top level.
+	func submitCommand(_ body: Data) async throws -> SonarrJob {
+		let data = try await bytes(.postCommand(), preserving: body)
 		return try JSONDecoder().decode(SonarrJob.self, from: data)
 	}
-	public func commands() async throws -> [SonarrJob] { try await get("command") }
-	public func command(_ id: Int) async throws -> SonarrJob { try await get("command/\(id)") }
-	public func cancelQueued(_ id: Int) async throws { _ = try await fetch("command/\(id)", method: "DELETE") }
+	public func commands() async throws -> [SonarrJob] { try await decode(.getCommand()) }
+	public func command(_ id: Int) async throws -> SonarrJob { try await decode(.getCommandById(id: id)) }
+	public func cancelQueued(_ id: Int) async throws { _ = try await send(.deleteCommandById(id: id)) }
 }

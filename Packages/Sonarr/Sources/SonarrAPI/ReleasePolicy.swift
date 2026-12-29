@@ -23,15 +23,22 @@ public struct ReleasePolicy: Codable, Identifiable, Equatable, Sendable {
 }
 
 extension Client {
-	public func releasePolicies() async throws -> [ReleasePolicy] { try await get("releaseprofile") }
+	public func releasePolicies() async throws -> [ReleasePolicy] { try await decode(.getReleaseProfile()) }
 	public func changePolicy(_ edit: ReleasePolicy, original: ReleasePolicy, delete: Bool) async throws {
 		guard edit.id == original.id else { throw Failure.invalidResponse }
 		if let id = edit.id {
 			guard try await releasePolicies().contains(original) else { throw ConfigError.outdated }
-			if delete { _ = try await fetch("releaseprofile/\(id)", method: "DELETE"); return }
+			if delete { _ = try await send(.deleteReleaseProfileById(id: id)); return }
 		}
 		guard !delete, edit.valid else { throw Failure.invalidResponse }
-		let path = edit.id.map { "releaseprofile/\($0)" } ?? "releaseprofile"
-		_ = try await fetch(path, method: edit.id == nil ? "POST" : "PUT", body: JSONEncoder().encode(edit))
+		let body = try SonarrV3.ReleaseProfileResource(
+			id: edit.id.map(SonarrV3.integer), name: edit.name, enabled: edit.enabled,
+			required: .list(edit.required.map(Wire.text)), ignored: .list(edit.ignored.map(Wire.text)),
+			indexerId: SonarrV3.integer(edit.indexerId), tags: Set(edit.tags.map(SonarrV3.integer)))
+		if let id = edit.id {
+			_ = try await bytes(.putReleaseProfileById(id: id), body: body)
+		} else {
+			_ = try await bytes(.postReleaseProfile(), body: body)
+		}
 	}
 }

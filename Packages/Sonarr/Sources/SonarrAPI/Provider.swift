@@ -109,22 +109,54 @@ public struct ProviderTest: Decodable, Sendable, Identifiable {
 
 extension Client {
 	public func providers(_ type: ProviderType, templates: Bool = false) async throws -> [Provider] {
-		let result: [Wire] = try await get(type.rawValue + (templates ? "/schema" : ""))
+		let result: [Wire] =
+			switch type {
+			case .indexer: try await decode(templates ? .getIndexerSchema() : .getIndexer())
+			case .downloadclient: try await decode(templates ? .getDownloadClientSchema() : .getDownloadClient())
+			case .importlist: try await decode(templates ? .getImportListSchema() : .getImportList())
+			case .notification: try await decode(templates ? .getNotificationSchema() : .getNotification())
+			case .metadata: try await decode(templates ? .getMetadataSchema() : .getMetadata())
+			}
 		return result.flatMap { row in [Provider(row)] + (templates ? row["presets"].items.map(Provider.init) : []) }
 	}
 	public enum ProviderOperation: Sendable { case save, test, delete }
 	public func submitProvider(_ provider: Provider, type: ProviderType, operation: ProviderOperation) async throws {
-		let path = type.rawValue
 		let id = provider.serverID
 		if operation == .delete {
 			guard let id else { throw Failure.invalidResponse }
-			_ = try await fetch(path + "/\(id)", method: "DELETE")
+			switch type {
+			case .indexer: _ = try await send(.deleteIndexerById(id: id))
+			case .downloadclient: _ = try await send(.deleteDownloadClientById(id: id))
+			case .importlist: _ = try await send(.deleteImportListById(id: id))
+			case .notification: _ = try await send(.deleteNotificationById(id: id))
+			case .metadata: _ = try await send(.deleteMetadataById(id: id))
+			}
 			return
 		}
-		let route = operation == .test ? "/test" : id.map { "/\($0)" } ?? ""
-		let method = operation == .save && id != nil ? "PUT" : "POST"
+		let data = try JSONEncoder().encode(provider.resource)
 		do {
-			_ = try await fetch(path + route, method: method, body: JSONEncoder().encode(provider.resource))
+			if operation == .test {
+				switch type {
+				case .indexer: _ = try await bytes(.postIndexerTest(), preserving: data)
+				case .downloadclient: _ = try await bytes(.postDownloadClientTest(), preserving: data)
+				case .importlist: _ = try await bytes(.postImportListTest(), preserving: data)
+				case .notification: _ = try await bytes(.postNotificationTest(), preserving: data)
+				case .metadata: _ = try await bytes(.postMetadataTest(), preserving: data)
+				}
+			} else {
+				switch type {
+				case .indexer: try await saveResource(data, id: id, create: .postIndexer(), update: { .putIndexerById(id: $0) })
+				case .downloadclient:
+					try await saveResource(
+						data, id: id, create: .postDownloadClient(), update: { .putDownloadClientById(id: $0) })
+				case .importlist:
+					try await saveResource(data, id: id, create: .postImportList(), update: { .putImportListById(id: $0) })
+				case .notification:
+					try await saveResource(data, id: id, create: .postNotification(), update: { .putNotificationById(id: $0) })
+				case .metadata:
+					try await saveResource(data, id: id, create: .postMetadata(), update: { .putMetadataById(id: $0) })
+				}
+			}
 		} catch Failure.validation(let errors) {
 			throw Failure.validation(
 				errors.map {
@@ -133,15 +165,30 @@ extension Client {
 		}
 	}
 	public func testProviders(_ type: ProviderType) async throws -> [ProviderTest] {
-		let data = try await fetch(type.rawValue + "/testall", method: "POST")
+		let endpoint: SonarrEndpoint<Never, Data> =
+			switch type {
+			case .indexer: .postIndexerTestAll()
+			case .downloadclient: .postDownloadClientTestAll()
+			case .importlist: .postImportListTestAll()
+			case .notification: .postNotificationTestAll()
+			case .metadata: .postMetadataTestAll()
+			}
+		let data = try await send(endpoint)
 		return try JSONDecoder().decode([ProviderTest].self, from: data)
 	}
 	public func providerOptions(_ provider: Provider, type: ProviderType, action: String) async throws -> [Wire] {
 		guard !action.isEmpty, action.allSatisfy({ $0.isLetter || $0.isNumber }),
 			provider.fields.contains(where: { $0["selectOptionsProviderAction"].string == action })
 		else { throw Failure.path }
-		let bytes = try await fetch(
-			type.rawValue + "/action/" + action, method: "POST", body: JSONEncoder().encode(provider.resource))
+		let data = try JSONEncoder().encode(provider.resource)
+		let bytes: Data =
+			switch type {
+			case .indexer: try await self.bytes(.postIndexerActionByName(name: action), preserving: data)
+			case .downloadclient: try await self.bytes(.postDownloadClientActionByName(name: action), preserving: data)
+			case .importlist: try await self.bytes(.postImportListActionByName(name: action), preserving: data)
+			case .notification: try await self.bytes(.postNotificationActionByName(name: action), preserving: data)
+			case .metadata: try await self.bytes(.postMetadataActionByName(name: action), preserving: data)
+			}
 		let result = try JSONDecoder().decode(Wire.self, from: bytes)
 		return result["options"].items
 	}

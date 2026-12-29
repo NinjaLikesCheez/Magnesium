@@ -20,11 +20,11 @@ private func stub(_ code: Int, _ value: String) throws -> Client {
 		address: address, key: { secret },
 		transport: { request in
 			let url = try #require(request.url)
-			#expect(url.absoluteString == address + "/api/v3/episode?id=1&id=2")
+			#expect(url.absoluteString == address + "/api/v3/episode?episodeIds=1&episodeIds=2")
 			#expect(request.value(forHTTPHeaderField: "X-Api-Key") == secret)
 			return (Data(), try #require(HTTPURLResponse(url: url, statusCode: 204, httpVersion: nil, headerFields: nil)))
 		})
-	let data = try await client.fetch("episode", query: ["1", "2"].map { URLQueryItem(name: "id", value: $0) })
+	let data = try await client.bytes(.getEpisode(episodeIds: [1, 2]))
 	#expect(data.isEmpty)
 	#expect(throws: Failure.address) { try Client(address: "https://user@example.invalid", key: { secret }) }
 }
@@ -38,7 +38,7 @@ private func stub(_ code: Int, _ value: String) throws -> Client {
 	let status = try await stub(200, #"{"appName":"Sonarr","version":"4.0"}"#).probe()
 	#expect(status.supportsLibrary)
 	await #expect(throws: Failure.validation([FieldIssue(propertyName: "title", errorCode: nil)])) {
-		try await stub(400, #"[{"propertyName":"title"}]"#).fetch("series")
+		try await stub(400, #"[{"propertyName":"title"}]"#).send(.getSeries())
 	}
 }
 @Test func noReplay() async throws {
@@ -49,7 +49,7 @@ private func stub(_ code: Int, _ value: String) throws -> Client {
 			calls.withLock { $0 += 1 }
 			throw URLError(request.httpMethod == "POST" ? .timedOut : .cancelled)
 		})
-	await #expect(throws: Failure.timeout) { try await client.fetch("command", method: "POST") }
+	await #expect(throws: Failure.timeout) { try await client.send(.postCommand(), body: .init(name: "CheckHealth")) }
 	#expect(calls.withLock { $0 } == 1)
 	await #expect(throws: CancellationError.self) { try await client.probe() }
 }

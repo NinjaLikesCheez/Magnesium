@@ -51,37 +51,31 @@ public enum HistoryScope: Equatable, Sendable {
 	case all, episode(Int), series(Int, Int?), download(String)
 }
 extension Client {
-	private var historyIncludes: Query {
-		[.init(name: "includeSeries", value: "true"), .init(name: "includeEpisode", value: "true")]
-	}
 	public func history(_ scope: HistoryScope, filter: HistoryFilter, page: Int) async throws -> Page<HistoryEvent> {
-		var query = historyIncludes
-		if case .series(let id, let season) = scope {
-			query.append(.init(name: "seriesId", value: String(id)))
-			if let season { query.append(.init(name: "seasonNumber", value: String(season))) }
-			let rows: [HistoryEvent] = try await get("history/series", query: query)
+		var episodeID: Int?
+		var downloadID = filter.download.isEmpty ? nil : filter.download
+		switch scope {
+		case .series(let id, let season):
+			let rows: [HistoryEvent] = try await decode(
+				.getHistorySeries(seriesId: id, seasonNumber: season, includeSeries: true, includeEpisode: true))
 			return Page(page: 1, pageSize: max(1, rows.count), totalRecords: rows.count, records: rows)
+		case .episode(let id): episodeID = id
+		case .download(let id): downloadID = id
+		case .all: break
 		}
-		query += [
-			.init(name: "page", value: String(page)), .init(name: "pageSize", value: "30"),
-			.init(name: "sortKey", value: "date"), .init(name: "sortDirection", value: "descending"),
-		]
-		if case .episode(let id) = scope { query.append(.init(name: "episodeId", value: String(id))) }
-		if case .download(let id) = scope { query.append(.init(name: "downloadId", value: id)) }
-		if !filter.download.isEmpty { query.append(.init(name: "downloadId", value: filter.download)) }
-		for (name, value) in [
-			("eventType", filter.event), ("seriesIds", filter.series), ("languages", filter.language),
-			("quality", filter.quality),
-		] {
-			if let value { query.append(.init(name: name, value: String(value))) }
-		}
-		return try await get("history", query: query)
+		return try await decode(
+			.getHistory(
+				page: page, pageSize: 30, sortKey: "date", sortDirection: .descending, includeSeries: true,
+				includeEpisode: true, eventType: filter.event.map { [$0] }, episodeId: episodeID, downloadId: downloadID,
+				seriesIds: filter.series.map { [$0] }, languages: filter.language.map { [$0] },
+				quality: filter.quality.map { [$0] }))
 	}
 	public func historySince(_ timestamp: String) async throws -> [HistoryEvent] {
-		try await get("history/since", query: historyIncludes + [.init(name: "date", value: timestamp)])
+		guard let date = try? SonarrV3.date(timestamp) else { throw Failure.invalidResponse }
+		return try await decode(.getHistorySince(date: date, includeSeries: true, includeEpisode: true))
 	}
 	public func markFailed(_ event: HistoryEvent) async throws {
 		guard event.eligible else { throw Failure.invalidResponse }
-		_ = try await fetch("history/failed/\(event.id)", method: "POST")
+		_ = try await bytes(.postHistoryFailedById(id: event.id))
 	}
 }

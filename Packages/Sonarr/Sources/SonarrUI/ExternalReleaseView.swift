@@ -79,8 +79,8 @@ struct ExternalReleaseView: View {
 				Text("Sonarr may start downloading \(draft.title) immediately and log the link.")
 			}
 			.task {
-				indexers = (try? await library.client.get("indexer")) ?? []
-				clients = (try? await library.client.get("downloadclient")) ?? []
+				indexers = (try? await library.client.indexers()) ?? []
+				clients = (try? await library.client.downloadClients()) ?? []
 			}
 	}
 	private func run(push: Bool) {

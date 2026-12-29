@@ -35,13 +35,7 @@ public struct ScheduleFilter: Codable, Hashable, Sendable {
 	public var tags: Set<Int> = []
 	public var premieresOnly = false
 	public init() {}
-	var query: [URLQueryItem] {
-		var items = [URLQueryItem(name: "unmonitored", value: String(unmonitored))]
-		if !tags.isEmpty {
-			items.append(URLQueryItem(name: "tags", value: tags.sorted().map(String.init).joined(separator: ",")))
-		}
-		return items
-	}
+	var tagList: String? { tags.isEmpty ? nil : tags.sorted().map(String.init).joined(separator: ",") }
 }
 
 public struct FeedOptions: Equatable, Sendable {
@@ -50,14 +44,6 @@ public struct FeedOptions: Equatable, Sendable {
 	public var futureDays = 28
 	public var allDay = false
 	public init(filter: ScheduleFilter) { self.filter = filter }
-	var query: [URLQueryItem] {
-		filter.query + [
-			URLQueryItem(name: "pastDays", value: String(pastDays)),
-			URLQueryItem(name: "futureDays", value: String(futureDays)),
-			URLQueryItem(name: "premieresOnly", value: String(filter.premieresOnly)),
-			URLQueryItem(name: "asAllDay", value: String(allDay)),
-		]
-	}
 
 	static func validate(_ data: Data, excluding key: String) throws {
 		guard let raw = String(data: data, encoding: .utf8) else { throw Failure.invalidResponse }
@@ -74,14 +60,10 @@ public struct FeedOptions: Equatable, Sendable {
 
 extension Client {
 	public func airings(in range: Range<Date>, filter: ScheduleFilter) async throws -> [Airing] {
-		let query =
-			filter.query + [
-				URLQueryItem(name: "start", value: range.lowerBound.ISO8601Format()),
-				URLQueryItem(name: "end", value: range.upperBound.ISO8601Format()),
-				URLQueryItem(name: "includeSeries", value: "true"),
-				URLQueryItem(name: "includeEpisodeImages", value: "true"),
-			]
-		let items: [Airing] = try await get("calendar", query: query)
+		let items: [Airing] = try await decode(
+			.getCalendar(
+				start: range.lowerBound, end: range.upperBound, unmonitored: filter.unmonitored, includeSeries: true,
+				includeEpisodeImages: true, tags: filter.tagList))
 		return items.filter { (filter.unmonitored || $0.monitored) && (!filter.premieresOnly || $0.premiere) }
 	}
 }

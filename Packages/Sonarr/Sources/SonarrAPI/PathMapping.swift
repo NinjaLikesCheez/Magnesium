@@ -21,7 +21,7 @@ public struct PathMapping: Identifiable, Sendable, Codable, Equatable {
 }
 
 extension Client {
-	public func mappings() async throws -> [PathMapping] { try await get("remotepathmapping") }
+	public func mappings() async throws -> [PathMapping] { try await decode(.getRemotePathMapping()) }
 	public func knownHosts() async throws -> [String] {
 		struct Field: Decodable {
 			let name: String?; let value: String?
@@ -33,7 +33,7 @@ extension Client {
 			}
 		}
 		struct Host: Decodable { let fields: [Field]? }
-		let clients: [Host] = try await get("downloadclient")
+		let clients: [Host] = try await decode(.getDownloadClient())
 		let hosts = clients.flatMap { $0.fields ?? [] }.compactMap(\.value)
 		return Set(hosts.filter { !$0.isEmpty && HistoryEvent.safe($0) == $0 }).sorted()
 	}
@@ -42,16 +42,16 @@ extension Client {
 		let existing = try await mappings()
 		if item.id != nil && !existing.contains(original) { throw ConfigError.outdated }
 		if !delete && item.duplicate(in: existing) { throw Failure.validation([]) }
-		let route = "remotepathmapping"
 		if delete {
 			guard let id = item.id else { throw Failure.invalidResponse }
-			_ = try await fetch(route + "/\(id)", method: "DELETE")
+			_ = try await send(.deleteRemotePathMappingById(id: id))
 		} else {
-			let body = try JSONEncoder().encode(item)
+			let body = try SonarrV3.RemotePathMappingResource(
+				id: item.id.map(SonarrV3.integer), host: item.host, remotePath: item.remotePath, localPath: item.localPath)
 			if let id = item.id {
-				_ = try await fetch(route + "/\(id)", method: "PUT", body: body)
+				_ = try await bytes(.putRemotePathMappingById(id: id), body: body)
 			} else {
-				_ = try await fetch(route, method: "POST", body: body)
+				_ = try await bytes(.postRemotePathMapping(), body: body)
 			}
 		}
 	}

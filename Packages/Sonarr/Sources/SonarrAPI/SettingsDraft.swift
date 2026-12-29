@@ -65,14 +65,32 @@ public struct SettingsDraft: Sendable {
 
 extension Client {
 	public func settings(_ section: ServerConfig) async throws -> SettingsDraft {
-		try SettingsDraft(section: section, resource: await fetch("config/" + section.rawValue))
+		let data: Data =
+			switch section {
+			case .host: try await bytes(.getConfigHost())
+			case .ui: try await bytes(.getConfigUI())
+			case .importlist: try await bytes(.getConfigImportList())
+			case .downloadclient: try await bytes(.getConfigDownloadClient())
+			case .indexer: try await bytes(.getConfigIndexer())
+			case .naming: try await bytes(.getConfigNaming())
+			case .media: try await bytes(.getConfigMediaManagement())
+			}
+		return try SettingsDraft(section: section, resource: data)
 	}
 	public func saveSettings(_ draft: SettingsDraft) async throws -> SettingsDraft {
 		let current = try await settings(draft.section)
 		guard !draft.changed.isEmpty else { return current }
 		let body = try draft.merged(with: current)
 		do {
-			_ = try await fetch("config/" + draft.section.rawValue + "/1", method: "PUT", body: body)
+			switch draft.section {
+			case .host: _ = try await bytes(.putConfigHostById(id: 1), preserving: body)
+			case .ui: _ = try await bytes(.putConfigUIById(id: 1), preserving: body)
+			case .importlist: _ = try await bytes(.putConfigImportListById(id: 1), preserving: body)
+			case .downloadclient: _ = try await bytes(.putConfigDownloadClientById(id: 1), preserving: body)
+			case .indexer: _ = try await bytes(.putConfigIndexerById(id: 1), preserving: body)
+			case .naming: _ = try await bytes(.putConfigNamingById(id: 1), preserving: body)
+			case .media: _ = try await bytes(.putConfigMediaManagementById(id: 1), preserving: body)
+			}
 		} catch Failure.validation(let issues) { throw Failure.validation(issues) } catch { throw ConfigError.unconfirmed }
 		guard let saved = try? await settings(draft.section),
 			draft.changed.allSatisfy({ saved.values[$0] == draft.values[$0] })
@@ -84,8 +102,18 @@ extension Client {
 extension Client {
 	public func namingExamples(_ draft: SettingsDraft) async throws -> [String: String] {
 		guard draft.section == .naming else { throw Failure.invalidResponse }
-		let query = draft.values.keys.sorted().map { URLQueryItem(name: $0, value: draft.values[$0]) }
-		let samples: [String: String?] = try await get("config/naming/examples", query: query)
+		let values = draft.values
+		let samples: [String: String?] = try await decode(
+			.getConfigNamingExamples(
+				renameEpisodes: values["renameEpisodes"].flatMap(Bool.init),
+				replaceIllegalCharacters: values["replaceIllegalCharacters"].flatMap(Bool.init),
+				colonReplacementFormat: values["colonReplacementFormat"].flatMap(Int.init),
+				customColonReplacementFormat: values["customColonReplacementFormat"],
+				multiEpisodeStyle: values["multiEpisodeStyle"].flatMap(Int.init),
+				standardEpisodeFormat: values["standardEpisodeFormat"], dailyEpisodeFormat: values["dailyEpisodeFormat"],
+				animeEpisodeFormat: values["animeEpisodeFormat"], seriesFolderFormat: values["seriesFolderFormat"],
+				seasonFolderFormat: values["seasonFolderFormat"], specialsFolderFormat: values["specialsFolderFormat"],
+				id: values["id"].flatMap(Int.init), resourceName: values["resourceName"]))
 		return samples.compactMapValues { $0 }
 	}
 }

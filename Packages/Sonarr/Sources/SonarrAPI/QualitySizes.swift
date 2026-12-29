@@ -48,8 +48,8 @@ public struct QualityCatalog: Sendable {
 
 extension Client {
 	public func qualityCatalog() async throws -> QualityCatalog {
-		let bounds: SizeBounds = try await get("qualitydefinition/limits")
-		return try QualityCatalog(data: await fetch("qualitydefinition"), bounds: bounds)
+		let bounds: SizeBounds = try await decode(.getQualityDefinitionLimits())
+		return try QualityCatalog(data: await bytes(.getQualityDefinition()), bounds: bounds)
 	}
 	public func saveQuality(_ edits: [QualityRange], from catalog: QualityCatalog) async throws {
 		guard let first = edits.first else { throw Failure.invalidResponse }
@@ -59,7 +59,11 @@ extension Client {
 				throw ConfigError.outdated
 			}
 		}
-		let path = edits.count == 1 ? String(first.id) : "update"
-		_ = try await fetch("qualitydefinition/" + path, method: "PUT", body: fresh.payload(edits))
+		let body = try fresh.payload(edits)
+		if edits.count == 1 {
+			_ = try await bytes(.putQualityDefinitionById(id: first.id), preserving: body)
+		} else {
+			_ = try await bytes(.putQualityDefinitionUpdate(), preserving: body)
+		}
 	}
 }

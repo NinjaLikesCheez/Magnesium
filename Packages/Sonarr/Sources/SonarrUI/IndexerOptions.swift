@@ -36,7 +36,7 @@ private struct ClientChoice: View {
 			if selected != 0 && !choices.contains(where: { $0.id == selected }) { Text("Current #\(selected)").tag(selected) }
 			ForEach(choices) { item in Text(item.name).tag(item.id) }
 		}.task {
-			let all: [DestinationClient] = (try? await client.get("downloadclient")) ?? []
+			let all: [DestinationClient] = (try? await client.downloadClients()) ?? []
 			choices = all.filter { $0.protocol == draft.resource["protocol"].string }
 		}
 	}

@@ -40,9 +40,9 @@ public struct EditedSeries: Sendable {
 }
 
 extension Client {
-	public func editResource(_ id: Int) async throws -> Wire { try await get("series/\(id)") }
+	public func editResource(_ id: Int) async throws -> Wire { try await decode(.getSeriesById(id: id)) }
 	public func suggestedFolder(_ id: Int) async throws -> String {
-		let result: Wire = try await get("series/\(id)/folder")
+		let result: Wire = try await decode(.getSeriesByIdFolder(id: id))
 		return result["folder"].string
 	}
 	public func editSeries(_ draft: SeriesEdit) async throws -> EditedSeries {
@@ -50,13 +50,12 @@ extension Client {
 		let before = draft.moving ? try await commands().map(\.id) : []
 		let latest = try await editResource(id)
 		let body = try draft.payload(latest)
-		let query: Query = draft.moving ? [.init(name: "moveFiles", value: "true")] : []
 		do {
-			_ = try await fetch("series/\(id)", query: query, method: "PUT", body: body)
+			_ = try await bytes(.putSeriesById(id: id, moveFiles: draft.moving ? true : nil), preserving: body)
 		} catch Failure.validation(let issues) { throw Failure.validation(issues) } catch { try Task.checkCancellation() }
 		let actual = try? await editResource(id)
 		var moveID: Int?
-		if draft.moving, let jobs: [Wire] = try? await get("command") {
+		if draft.moving, let jobs: [Wire] = try? await decode(.getCommand()) {
 			moveID =
 				jobs.first { job in
 					job["name"].string == "MoveSeries" && job["body"]["seriesId"].integer == id

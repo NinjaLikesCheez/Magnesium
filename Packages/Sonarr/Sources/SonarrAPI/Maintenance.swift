@@ -47,5 +47,5 @@ public struct ScheduledJob: Decodable, Identifiable, Sendable {
 }
 
 extension Client {
-	public func scheduledJobs() async throws -> [ScheduledJob] { try await get("system/task") }
+	public func scheduledJobs() async throws -> [ScheduledJob] { try await decode(.getSystemTask()) }
 }

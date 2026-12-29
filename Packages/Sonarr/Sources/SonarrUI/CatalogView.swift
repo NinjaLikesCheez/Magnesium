@@ -118,7 +118,7 @@ struct CatalogView: View {
 			if write {
 				if kind == .rules || kind == .formats { draft["specifications"] = .list(specs.map(\.resource)) }
 				if kind == .profiles && !removing {
-					let fresh: [Wire] = try await client.get("customformat")
+					let fresh: [Wire] = try await client.catalogItems(.formats)
 					guard draft.validCutoff, fresh == schema else {
 						message = "Choose an enabled cutoff and refresh changed formats."; return
 					}
@@ -126,19 +126,19 @@ struct CatalogView: View {
 				try await client.writeCatalog(kind, original: original, value: draft, delete: removing)
 				editing = false
 			}
-			items = try await client.get(kind.rawValue)
+			items = try await client.catalogItems(kind)
 			if kind == .profiles {
-				template = try await client.get("qualityprofile/schema")
-				schema = try await client.get("customformat")
-				usage = try await client.get("series")
+				template = try await client.qualityTemplate()
+				schema = try await client.catalogItems(.formats)
+				usage = try await client.seriesUsage()
 				message = ""
 				return
 			}
-			if kind == .formats { usage = try await client.get("qualityprofile") }
+			if kind == .formats { usage = try await client.catalogItems(.profiles) }
 			if kind == .tags {
-				usage = try await client.get("tag/detail")
+				usage = try await client.tagUsage()
 			} else {
-				schema = try await client.get(kind.rawValue + "/schema"); tags = try await client.tags()
+				schema = try await client.catalogSchema(kind); tags = try await client.tags()
 			}
 			message = ""
 		} catch { message = "Unable to verify changes. Check for duplicate names, in-use items or newer server data." }

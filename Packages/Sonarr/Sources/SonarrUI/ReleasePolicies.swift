@@ -43,7 +43,7 @@ struct ReleasePolicies: View {
 	private func refresh() async {
 		await profiles.refresh { try await client.releasePolicies() }
 		tags = (try? await client.tags()) ?? []
-		indexers = (try? await client.get("indexer")) ?? []
+		indexers = (try? await client.indexers()) ?? []
 	}
 }
 

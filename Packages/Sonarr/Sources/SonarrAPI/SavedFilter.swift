@@ -123,7 +123,7 @@ public struct SeriesRule: Sendable {
 }
 extension Client {
 	public func savedFilters() async throws -> [SavedFilter] {
-		let rows: [SavedFilter] = try await get("customfilter")
+		let rows: [SavedFilter] = try await decode(.getCustomFilter())
 		return rows.filter { $0.type == "series" }
 	}
 	public func storeFilter(_ draft: SavedFilter, original: SavedFilter, remove: Bool) async throws {
@@ -131,10 +131,19 @@ extension Client {
 		if !remove && !draft.valid { throw Failure.invalidResponse }
 		if let id = original.id {
 			guard try await savedFilters().contains(original) else { throw ConfigError.outdated }
-			if remove { _ = try await fetch("customfilter/\(id)", method: "DELETE"); return }
+			if remove { _ = try await send(.deleteCustomFilterById(id: id)); return }
 		}
 		guard !remove else { throw Failure.invalidResponse }
-		let route = draft.id.map { "customfilter/\($0)" } ?? "customfilter"
-		_ = try await fetch(route, method: draft.id == nil ? "POST" : "PUT", body: JSONEncoder().encode(draft))
+		let filters = try draft.filters.map { filter -> [String: Wire] in
+			guard case .map(let fields) = filter else { throw Failure.invalidResponse }
+			return fields
+		}
+		let body = try SonarrV3.CustomFilterResource(
+			id: draft.id.map(SonarrV3.integer), type: draft.type, label: draft.label, filters: filters)
+		if let id = draft.id {
+			_ = try await bytes(.putCustomFilterById(id: id), body: body)
+		} else {
+			_ = try await bytes(.postCustomFilter(), body: body)
+		}
 	}
 }

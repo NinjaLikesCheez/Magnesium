@@ -118,8 +118,8 @@ struct ManageFiles: View {
 		do {
 			rows = try await client.fileRows(show.id); episodes = try await client.episodes(show.id)
 			ids = []; changes = FileChanges()
-			languages = (try? await client.get("language")) ?? []
-			qualities = (try? await client.get("qualitydefinition")) ?? []
+			languages = (try? await client.languageRows()) ?? []
+			qualities = (try? await client.qualityRows()) ?? []
 		} catch { rows = []; message = "Cannot verify files." }
 	}
 }
