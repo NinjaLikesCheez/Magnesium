@@ -52,3 +52,14 @@ private func fixtureProvider() throws -> Provider {
 	let results = try await client.testProviders(.notification)
 	#expect(results.map(\.passed) == [true, false])
 }
+@Test func eventsRespectCapabilitiesAndKeepDormantValues() {
+	var settings = Wire.map(["supportsOnUpgrade": .flag(true), "onUpgrade": .flag(true), "onGrab": .flag(true)])
+	#expect(!ConnectEvent.onUpgrade.available(settings))
+	#expect(ConnectEvent.active(settings).isEmpty)
+	settings["supportsOnDownload"] = .flag(true)
+	settings["onDownload"] = .flag(true)
+	#expect(ConnectEvent.active(settings) == [.onDownload, .onUpgrade])
+	settings["onDownload"] = .flag(false)
+	#expect(ConnectEvent.active(settings).isEmpty)
+	#expect(settings["onUpgrade"].enabled)
+}

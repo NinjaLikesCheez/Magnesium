@@ -36,6 +36,7 @@ struct ProviderList: View {
 						} label: {
 							VStack(alignment: .leading) {
 								Text(item.title).font(.headline)
+								if type == .notification { Text("Active events: " + String(ConnectEvent.active(item.resource).count)) }
 								Text(item.resource["implementationName"].string).foregroundStyle(.secondary)
 								if let results {
 									if let test = results.first(where: { $0.id == item.serverID }) {
@@ -120,6 +121,7 @@ struct ProviderEditor: View {
 						Text(HistoryEvent.safe(draft.resource["message"]["message"].string))
 					}
 				}
+				if type == .notification { triggers }
 				ProviderFields(client: client, type: type, draft: $draft)
 				Section {
 					Button("Test Provider") { operation = .test }
