@@ -24,13 +24,17 @@ struct AppView: View {
 	private func switcher(_ current: Integration) -> some View {
 		Menu {
 			Section("Integrations") {
-				ForEach(integrations.installed) { item in
-					Button {
-						integrations.select(item.id)
-					} label: {
-						Label(item.name, systemImage: current.id == item.id ? "checkmark" : item.definition.systemImage)
+				Picker("Integration", selection: Binding(get: { current.id }, set: { integrations.select($0) })) {
+					ForEach(integrations.installed) { item in
+						Label {
+							Text(item.name)
+						} icon: {
+							item.definition.icon
+						}
+						.tag(item.id)
 					}
 				}
+				.pickerStyle(.inline)
 			}
 			Button {
 				model.sheet = .settings

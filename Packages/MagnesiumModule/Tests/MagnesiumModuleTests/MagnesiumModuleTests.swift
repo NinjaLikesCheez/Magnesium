@@ -9,8 +9,9 @@ import Testing
 struct MagnesiumModuleTests {
 	private let suite = UUID().uuidString
 	private let defaults: UserDefaults
-	private let shows = ModuleDefinition.preview(id: "shows", title: "Series", systemImage: "tv", summary: "")
-	private let movies = ModuleDefinition.preview(id: "movies", title: "Movies", systemImage: "film", summary: "")
+	private let shows = ModuleDefinition.preview(id: "shows", title: "Series", icon: Image(systemName: "tv"), summary: "")
+	private let movies = ModuleDefinition.preview(
+		id: "movies", title: "Movies", icon: Image(systemName: "film"), summary: "")
 
 	init() throws {
 		defaults = try #require(UserDefaults(suiteName: suite))
@@ -80,7 +81,7 @@ struct MagnesiumModuleTests {
 		defer { defaults.removePersistentDomain(forName: suite) }
 		var migrations = 0
 		let legacy = ModuleDefinition(
-			id: "legacy", title: "Existing", systemImage: "tray", summary: "",
+			id: "legacy", title: "Existing", icon: Image(systemName: "tray"), summary: "",
 			migrate: {
 				migrations += 1
 				return true
@@ -119,7 +120,7 @@ struct MagnesiumModuleTests {
 		defer { defaults.removePersistentDomain(forName: suite) }
 		var requests: [UUID] = []
 		let feature = ModuleDefinition(
-			id: "probe", title: "Probe", systemImage: "tray", summary: "", allowsMultiple: true
+			id: "probe", title: "Probe", icon: Image(systemName: "tray"), summary: "", allowsMultiple: true
 		) { id in
 			requests.append(id)
 			return Probe()
@@ -140,7 +141,7 @@ struct MagnesiumModuleTests {
 	@Test func switchingRetainsTheSessionUntilRemoval() throws {
 		defer { defaults.removePersistentDomain(forName: suite) }
 		weak var session: Probe?
-		let feature = ModuleDefinition(id: "probe", title: "Probe", systemImage: "tray", summary: "") { _ in
+		let feature = ModuleDefinition(id: "probe", title: "Probe", icon: Image(systemName: "tray"), summary: "") { _ in
 			let instance = Probe()
 			session = instance
 			return instance

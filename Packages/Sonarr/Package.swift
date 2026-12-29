@@ -8,9 +8,22 @@ let package = Package(
 		.library(name: "SonarrAPI", targets: ["SonarrAPI"]),
 		.library(name: "SonarrUI", targets: ["SonarrUI"]),
 	],
-	dependencies: [.package(path: "../MagnesiumModule")],
+	dependencies: [
+		.package(path: "../MagnesiumModule"), .package(path: "../Common"),
+		.package(url: "https://github.com/pointfreeco/swift-navigation", from: "2.4.1"),
+	],
 	targets: [
 		.target(name: "SonarrAPI"),
-		.target(name: "SonarrUI", dependencies: ["MagnesiumModule", "SonarrAPI"]),
+		.testTarget(name: "SonarrAPITests", dependencies: ["SonarrAPI"]),
+		.testTarget(name: "SonarrUITests", dependencies: ["SonarrUI", "Common", "SonarrAPI"]),
+		.target(
+			name: "SonarrUI",
+			dependencies: [
+				"MagnesiumModule", "SonarrAPI", "Common",
+				.product(name: "SwiftUINavigation", package: "swift-navigation"),
+				.product(name: "CommonUI", package: "Common", condition: .when(platforms: [.iOS])),
+			],
+			resources: [.process("Resources")]
+		),
 	]
 )

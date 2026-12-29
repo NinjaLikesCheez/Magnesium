@@ -20,6 +20,20 @@
   "testTargets" : [
     {
       "target" : {
+        "containerPath" : "container:Packages/Sonarr",
+        "identifier" : "SonarrUITests",
+        "name" : "SonarrUITests"
+      }
+    },
+    {
+      "target" : {
+        "containerPath" : "container:Packages/Sonarr",
+        "identifier" : "SonarrAPITests",
+        "name" : "SonarrAPITests"
+      }
+    },
+    {
+      "target" : {
         "containerPath" : "container:Magnesium.xcodeproj",
         "identifier" : "30B191621C02E0CBB93088F4",
         "name" : "MagnesiumTests"

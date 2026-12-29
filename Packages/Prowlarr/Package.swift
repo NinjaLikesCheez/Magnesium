@@ -11,6 +11,10 @@ let package = Package(
 	dependencies: [.package(path: "../MagnesiumModule")],
 	targets: [
 		.target(name: "ProwlarrAPI"),
-		.target(name: "ProwlarrUI", dependencies: ["MagnesiumModule", "ProwlarrAPI"]),
+		.target(
+			name: "ProwlarrUI",
+			dependencies: ["MagnesiumModule", "ProwlarrAPI"],
+			resources: [.process("Resources")]
+		),
 	]
 )

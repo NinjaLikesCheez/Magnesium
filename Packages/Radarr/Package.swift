@@ -11,6 +11,10 @@ let package = Package(
 	dependencies: [.package(path: "../MagnesiumModule")],
 	targets: [
 		.target(name: "RadarrAPI"),
-		.target(name: "RadarrUI", dependencies: ["MagnesiumModule", "RadarrAPI"]),
+		.target(
+			name: "RadarrUI",
+			dependencies: ["MagnesiumModule", "RadarrAPI"],
+			resources: [.process("Resources")]
+		),
 	]
 )

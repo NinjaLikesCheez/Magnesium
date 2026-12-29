@@ -26,8 +26,9 @@ PACKAGES = test_modules()
 # propagate production changes back to lower layers.
 DEPENDENTS = {
     "Common": {"CommonUI", "TorrentCore", "Magnesium"},
-    "CommonUI": {"TorrentUI"},
-    "MagnesiumModule": {"TorrentUI"},
+    "CommonUI": {"SonarrUI", "TorrentUI"},
+    "MagnesiumModule": {"SonarrUI", "TorrentUI", "Magnesium"},
+    "SonarrAPI": {"SonarrUI"},
     "TorrentCore": {"TorrentMapping", "TorrentPreferences", "TorrentSession"},
     "TorrentMapping": {"TorrentSession"},
     "TorrentPreferences": {"TorrentSession"},
@@ -74,8 +75,10 @@ def select(paths):
             else:
                 # Manifests, locks, generators and unmapped sources.
                 sources.update(modules)
-            # Fall back to the hosted suite for packages without their own tests.
-            if not modules:
+            # The hosted logo test renders each integration's packaged artwork.
+            if not modules or folder == "Package.swift" or (
+                target.endswith("UI") and (file.name.lower() == "module.swift" or "Resources" in rest)
+            ):
                 tests.add("Magnesium")
 
     affected = set()

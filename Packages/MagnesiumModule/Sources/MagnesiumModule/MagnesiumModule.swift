@@ -16,26 +16,29 @@ public protocol MagnesiumFeatureModule {
 public struct ModuleDefinition: Identifiable {
 	public let id: String
 	public let title: String
-	public let systemImage: String
+	public let icon: Image
 	public let summary: String
 	public let isPreview: Bool
 	public let allowsMultiple: Bool
 	let migrate: @MainActor () -> Bool
+	let cleanup: @MainActor (UUID) throws -> Void
 	let make: @MainActor (UUID) -> any MagnesiumFeatureModule
 
 	public init(
-		id: String, title: String, systemImage: String, summary: String,
+		id: String, title: String, icon: Image, summary: String,
 		isPreview: Bool = false, allowsMultiple: Bool = false,
 		migrate: @escaping @MainActor () -> Bool = { false },
+		cleanup: @escaping @MainActor (UUID) throws -> Void = { _ in },
 		make: @escaping @MainActor (UUID) -> any MagnesiumFeatureModule
 	) {
 		self.id = id
 		self.title = title
-		self.systemImage = systemImage
+		self.icon = icon
 		self.summary = summary
 		self.isPreview = isPreview
 		self.allowsMultiple = allowsMultiple
 		self.migrate = migrate
+		self.cleanup = cleanup
 		self.make = make
 	}
 }

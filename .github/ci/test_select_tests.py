@@ -18,6 +18,7 @@ class SelectionTests(unittest.TestCase):
             schemes = {row["package"]: row["scheme"] for row in result["packages"]}
             self.assertEqual(schemes["Common"], "Common-Package")
             self.assertEqual(schemes["MagnesiumModule"], "MagnesiumModule")
+            self.assertEqual(schemes["Sonarr"], "Sonarr-Package")
             self.assertEqual(schemes["Torrent"], "Torrent-Package")
             self.assertTrue(all(row["flags"] == "" for row in result["packages"]))
             self.assertTrue(result["app"] and result["build"])
@@ -35,6 +36,10 @@ class SelectionTests(unittest.TestCase):
     def test_ui_only(self):
         self.assert_targets(["Packages/Torrent/Sources/TorrentUI/Settings.swift"], "TorrentUI")
 
+    def test_sonarr_sources(self):
+        self.assert_targets(["Packages/Sonarr/Sources/SonarrAPI/Client.swift"], "SonarrAPI", "SonarrUI")
+        self.assert_targets(["Packages/Sonarr/Sources/SonarrUI/Schedule.swift"], "SonarrUI")
+
     def test_test_edits_do_not_propagate(self):
         self.assert_targets([
             "Packages/Torrent/Tests/TorrentMappingTests/Example.swift",
@@ -46,9 +51,10 @@ class SelectionTests(unittest.TestCase):
             self.assert_targets(["Packages/Torrent/" + path], *PACKAGES["Torrent"], build=False)
 
     def test_shared_sources(self):
-        self.assert_targets(["Packages/Common/Sources/CommonUI/Panel.swift"], "TorrentUI")
-        self.assert_targets(["Packages/MagnesiumModule/Package.swift"], "MagnesiumModule", "TorrentUI")
-        self.assert_targets(["Packages/Common/Sources/Common/Formatters.swift"], "Common", *PACKAGES["Torrent"], app=True)
+        self.assert_targets(["Packages/Common/Sources/CommonUI/Panel.swift"], "SonarrUI", "TorrentUI")
+        self.assert_targets(["Packages/MagnesiumModule/Package.swift"], "MagnesiumModule", "SonarrUI", "TorrentUI", app=True)
+        self.assert_targets(["Packages/Common/Sources/Common/Formatters.swift"],
+                            "Common", "SonarrUI", *PACKAGES["Torrent"], app=True)
 
     def test_multiple_changes_and_overlapping_consumers(self):
         self.assert_targets([
@@ -58,5 +64,10 @@ class SelectionTests(unittest.TestCase):
         ], "TorrentSession", "TorrentManager", "TorrentUI", app=True)
 
     def test_package_graph_changes(self):
-        for path in ("Packages/Torrent/Package.swift", "Packages/Torrent/Package.resolved"):
-            self.assert_targets([path], *PACKAGES["Torrent"])
+        self.assert_targets(["Packages/Torrent/Package.swift"], *PACKAGES["Torrent"], app=True)
+        self.assert_targets(["Packages/Torrent/Package.resolved"], *PACKAGES["Torrent"])
+
+    def test_integration_logos(self):
+        self.assert_targets(["Packages/Sonarr/Sources/SonarrUI/Module.swift"], "SonarrUI", app=True)
+        self.assert_targets(["Packages/Torrent/Sources/TorrentUI/Resources/Assets.xcassets/Contents.json"],
+                            "TorrentUI", app=True)

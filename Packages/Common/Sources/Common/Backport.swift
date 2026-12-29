@@ -16,11 +16,15 @@ public extension View {
 @MainActor
 public extension Backport where Content: View {
 	@ViewBuilder func glassButtonStyle() -> some View {
-		if #available(iOS 26.0, macOS 26.0, tvOS 26.0, visionOS 26.0, *) {
+		#if os(visionOS)
 			content
-				.buttonStyle(.glass)
-		} else {
-			content
-		}
+		#else
+			if #available(iOS 26.0, macOS 26.0, tvOS 26.0, visionOS 26.0, *) {
+				content
+					.buttonStyle(.glass)
+			} else {
+				content
+			}
+		#endif
 	}
 }
