@@ -42,7 +42,7 @@ struct LogsView: View {
 			ForEach(rows.indices, id: \.self) { index in
 				let row = rows[index]
 				if section == .events {
-					DisclosureGroup(Diagnostic.safe(row["time"].string + " · " + row["level"].string)) {
+					SonarrDisclosure(LocalizedStringKey(Diagnostic.safe(row["time"].string + " · " + row["level"].string))) {
 						ForEach(["logger", "message", "exception"], id: \.self) { key in
 							Text(Diagnostic.safe(row[key].string))
 						}

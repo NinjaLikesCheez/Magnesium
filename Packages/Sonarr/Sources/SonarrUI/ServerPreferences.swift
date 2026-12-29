@@ -6,6 +6,7 @@ struct ServerPreferences: View {
 	let server: String
 	let section: ServerConfig
 	var backupOnly = false
+	var updatesOnly = false
 	@State var unixHost = false
 	@State var examples: [String: String]?
 	@State var previewFailure: String?
@@ -26,7 +27,11 @@ struct ServerPreferences: View {
 			if let draft {
 				switch section {
 				case .host:
-					if backupOnly {
+					if updatesOnly {
+						entry("branch", "Update branch"); toggle("updateAutomatically", "Automatic updates")
+						choose("updateMechanism", "Mechanism", ["builtIn", "script"]); entry("updateScriptPath", "Update script")
+						Text("Branch changes can install unstable builds. Automatic updates may interrupt service.")
+					} else if backupOnly {
 						entry("backupFolder", "Folder"); entry("backupInterval", "Interval (days)")
 						entry("backupRetention", "Retention (days)")
 					} else {

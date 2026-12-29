@@ -134,6 +134,7 @@ struct ConnectionForm: View {
 								NavigationLink("Quality Sizes") { QualitySizes(client: client, jobs: jobs, server: name) }
 								NavigationLink("Diagnostics") { LogsView(client: client, jobs: jobs, server: name) }
 								NavigationLink("Backups") { BackupsView(client: client, jobs: jobs, server: name, changed: changed) }
+								NavigationLink("Updates and Power") { LifecycleView(client: client, jobs: jobs, server: name) }
 								NavigationLink("Tasks") { TaskCenterView(client: client, jobs: jobs, name: name) }
 								NavigationLink("Server Status") { ServerOverview(client: client, jobs: jobs) }
 							}

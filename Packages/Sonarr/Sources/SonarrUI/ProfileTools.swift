@@ -68,7 +68,7 @@ private struct QualityOrder: View {
 				Button("Lower") { rows.swapAt(index, index - 1) }.disabled(index == 0)
 			}
 			if !nested && !row["items"].items.isEmpty {
-				DisclosureGroup("Group members") {
+				SonarrDisclosure(LocalizedStringKey("Group members")) {
 					AnyView(
 						QualityOrder(
 							rows: Binding(
