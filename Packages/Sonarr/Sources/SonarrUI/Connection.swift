@@ -135,6 +135,7 @@ struct ConnectionForm: View {
 								NavigationLink("Tasks") { TaskCenterView(client: client, jobs: jobs, name: name) }
 								NavigationLink("Server Status") { ServerOverview(client: client, jobs: jobs) }
 							}
+							NavigationLink("Release Profiles") { ReleasePolicies(client: client, server: name) }
 							NavigationLink("Delay Profiles") { DelayProfiles(client: client, server: name) }
 							NavigationLink("Remote Paths") { RemotePaths(client: client, server: name) }
 							NavigationLink("Root Folders") { RootFoldersView(client: client) }
