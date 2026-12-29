@@ -63,3 +63,22 @@ private func fixtureProvider() throws -> Provider {
 	#expect(ConnectEvent.active(settings).isEmpty)
 	#expect(settings["onUpgrade"].enabled)
 }
+@Test func metadataTemplatesDoNotShareValues() async throws {
+	let client = try Client(
+		address: "https://example.invalid", key: { "test" },
+		transport: { request in
+			let url = try #require(request.url)
+			#expect(url.path == "/api/v3/metadata/schema")
+			let json = """
+				[{"implementation":"A","fields":[{"name":"artwork","value":false}]},
+				{"implementation":"B","fields":[{"name":"artwork","value":false}]}]
+				"""
+			let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+			return (Data(json.utf8), response)
+		})
+	var items = try await client.providers(.metadata, templates: true)
+	try #require(items.count == 2)
+	items[0].set("artwork", .flag(true))
+	#expect(items[0].value("artwork").enabled)
+	#expect(!items[1].value("artwork").enabled)
+}

@@ -27,6 +27,15 @@ struct ProviderList: View {
 	var body: some View {
 		List {
 			if let message { Text(message) }
+			if type == .metadata {
+				Section("Metadata source") {
+					Text("TheTVDB provides series and episode information. The source is read only in Sonarr v4.")
+					if let url = URL(string: "https://www.thetvdb.com/subscribe") {
+						Link("About TheTVDB subscriptions", destination: url)
+					}
+					Text("Enabled consumers can create or replace metadata and artwork in library folders.")
+				}
+			}
 			ServerSection(title: server, snapshot: providers, refresh: refresh) { items in
 				if items.isEmpty { Text("No providers configured") }
 				ForEach(items) { item in
@@ -36,6 +45,7 @@ struct ProviderList: View {
 						} label: {
 							VStack(alignment: .leading) {
 								Text(item.title).font(.headline)
+								if type == .metadata { Text(item.resource["enable"].enabled ? "Enabled" : "Disabled") }
 								if type == .notification { Text("Active events: " + String(ConnectEvent.active(item.resource).count)) }
 								Text(item.resource["implementationName"].string).foregroundStyle(.secondary)
 								if let results {
@@ -122,6 +132,9 @@ struct ProviderEditor: View {
 					}
 				}
 				if type == .notification { triggers }
+				if type == .metadata {
+					Text("When enabled, Sonarr may write metadata and artwork beside existing media on " + server + ".")
+				}
 				ProviderFields(client: client, type: type, draft: $draft)
 				Section {
 					Button("Test Provider") { operation = .test }
