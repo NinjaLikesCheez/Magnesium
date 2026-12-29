@@ -14,6 +14,7 @@ extension ModuleDefinition {
 			cleanup: { id in
 				try Vault(id: id, store: store).forget()
 				UserDefaults.standard.removeObject(forKey: Library.preferenceKey(id))
+				UserDefaults.standard.removeObject(forKey: ScheduleSettings.key(id))
 			},
 			make: { id in
 				SonarrModule(session: Session(vault: Vault(id: id, store: store)))
@@ -24,6 +25,7 @@ extension ModuleDefinition {
 @Observable @MainActor final class Session {
 	let vault: Vault
 	private(set) var library: Library?
+	private(set) var schedule: Schedule?
 	private(set) var client: Client?
 	private(set) var revision = UUID()
 	private(set) var restored = false
@@ -33,6 +35,7 @@ extension ModuleDefinition {
 		guard !restored else { return }
 		do {
 			client = try vault.load()?.client()
+			schedule = client.map { Schedule(id: vault.id, client: $0) }
 			library = client.map { Library(id: vault.id, client: $0) }
 			restored = true
 			problem = nil
@@ -42,6 +45,7 @@ extension ModuleDefinition {
 		revision = UUID()
 		library?.stop()
 		library = nil
+		schedule = nil
 		client = nil
 		restored = false
 		restore()
@@ -51,22 +55,31 @@ extension ModuleDefinition {
 private struct SonarrModule: MagnesiumFeatureModule {
 	let session: Session
 	func root(name: String, menu: AnyView) -> some View {
-		ModuleStack(menu: menu) {
-			Group {
-				if let problem = session.problem {
-					ProblemView(problem: problem, retry: session.restore)
-				} else if let library = session.library {
-					LibraryView(model: library)
-				} else if session.restored {
-					ConnectionForm(vault: session.vault, name: name, changed: session.reconnect)
-				} else {
-					ProgressView("Opening Sonarr")
+		Group {
+			if let library = session.library, let schedule = session.schedule {
+				TabView {
+					Tab("Series", systemImage: "tv") {
+						ModuleStack(menu: menu) { LibraryView(model: library).navigationTitle(name) }
+					}
+					Tab("Calendar", systemImage: "calendar") {
+						ModuleStack(menu: menu) { ScheduleView(model: schedule, library: library).navigationTitle("Calendar") }
+					}
+				}
+			} else {
+				ModuleStack(menu: menu) {
+					Group {
+						if let problem = session.problem {
+							ProblemView(problem: problem, retry: session.restore)
+						} else if session.restored {
+							ConnectionForm(vault: session.vault, name: name, changed: session.reconnect)
+						} else {
+							ProgressView("Opening Sonarr")
+						}
+					}.navigationTitle(name)
 				}
 			}
-			.navigationTitle(name)
-			.task { session.restore() }
-		}
-		.id(session.revision)
+		}.task { session.restore() }
+			.id(session.revision)
 	}
 	var settings: some View { ConnectionSettings(session: session) }
 }
