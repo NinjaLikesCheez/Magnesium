@@ -122,6 +122,7 @@ struct ConnectionForm: View {
 	var body: some View {
 		Form {
 			if !editor.locked {
+				if editor.saved { Section { NavigationLink("Customize Tabs") { TabEditor(id: editor.vault.id) } } }
 				Section {
 					VStack(alignment: .leading, spacing: 8) {
 						Image("SonarrLogo", bundle: .module).resizable().scaledToFit().frame(width: 54, height: 54)
