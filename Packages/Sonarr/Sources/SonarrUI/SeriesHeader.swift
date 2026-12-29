@@ -88,7 +88,7 @@ struct SeriesHero<Backdrop: View, Cover: View>: View {
 	let title: String
 	let facts: [String?]
 	let overview: String?
-	var artwork: SeriesArtwork? = nil
+	var artwork: SeriesArtwork?
 	@ViewBuilder let backdrop: () -> Backdrop
 	@ViewBuilder let poster: () -> Cover
 	@Environment(\.dynamicTypeSize) private var size
