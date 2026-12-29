@@ -82,10 +82,14 @@ struct WantedView: View {
 		.confirmSearch($search, library: library)
 		.safeAreaInset(edge: .bottom) {
 			if selecting {
+				let searching = library.jobs.busy(.episodes(model.selection))
 				Button(model.selection.isEmpty ? "Select Episodes" : "Search Selected (\(model.selection.count))") {
 					search = SearchTarget(
 						command: .episodes(model.selection), label: "\(model.selection.count) selected episodes")
-				}.buttonStyle(.borderedProminent).controlSize(.large).disabled(model.selection.isEmpty || pages.loading)
+				}.buttonStyle(.borderedProminent).controlSize(.large).disabled(
+					model.selection.isEmpty || pages.loading || searching
+				)
+				.actionProgress(searching, "Searching")
 			}
 		}
 		.refreshable { await model.load(library.client, reset: true) }
@@ -99,9 +103,11 @@ struct WantedView: View {
 		}
 		.toolbar {
 			if !selecting {
+				let searching = library.jobs.busy(
+					.wanted(cutoff: model.query.cutoff, monitored: model.query.monitored, series: nil))
 				Button("Search All Matching", systemImage: "magnifyingglass") {
 					searchAll(nil)
-				}.disabled(pages.total == 0 || pages.loading)
+				}.disabled(pages.total == 0 || pages.loading || searching).actionProgress(searching, "Searching")
 			}
 			Button(selecting ? "Done" : "Select") {
 				selecting.toggle(); model.selection = []
@@ -140,7 +146,7 @@ struct WantedView: View {
 		if let show = row.series { NavigationLink("View Series") { SeriesDetails(show: show, library: library) } }
 		Button(row.episode.monitored ? "Unmonitor" : "Monitor") {
 			Task { await library.apply(.episodes([row.id], !row.episode.monitored), to: row.seriesId) }
-		}
+		}.disabled(library.isMonitoring(row.seriesId, .episodes([row.id], !row.episode.monitored)))
 	}
 }
 
@@ -164,6 +170,8 @@ private struct WantedLabel: View {
 				HStack {
 					Image(systemName: row.episode.monitored ? "bookmark.fill" : "bookmark")
 						.accessibilityLabel(row.episode.monitored ? "Monitored" : "Unmonitored")
+						.actionProgress(
+							library.isMonitoring(row.seriesId, .episodes([row.id], !row.episode.monitored)), "Updating monitoring")
 					if let date = row.episode.airtime {
 						Text(date, style: .date)
 					} else if let day = row.episode.airDate {

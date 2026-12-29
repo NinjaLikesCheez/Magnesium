@@ -104,7 +104,90 @@ private func fields(_ request: URLRequest) throws -> [String: Any] {
 	let details = Details()
 	let result = await library.apply(.episodes([17], false), to: 7, details: details)
 	#expect(result)
+	#expect(library.monitoring.isEmpty)
 	#expect(library.monitoringRevision != before)
 	#expect(library.shows?.first?.id == 7)
 	#expect(details.episodes?.last?.monitored == false)
+}
+
+@MainActor @Test func monitoringProgressIsScopedAndSerializesWritesWithinASeries() async throws {
+	let gate = AsyncStream<Void>.makeStream()
+	let requests = Mutex<[Int]>([])
+	let client = try Client(
+		address: "https://example.invalid", key: { "test" },
+		transport: { request in
+			let url = try #require(request.url)
+			let ids = try #require(try fields(request)["episodeIds"] as? [Int])
+			let first = try #require(ids.first)
+			requests.withLock { $0.append(first) }
+			if first == 12 {
+				for await _ in gate.stream { break }
+			}
+			let response = try #require(HTTPURLResponse(url: url, statusCode: 400, httpVersion: nil, headerFields: nil))
+			return (Data("[]".utf8), response)
+		})
+	let library = Library(id: UUID(), client: client)
+	let first = Task.immediate { await library.apply(.episodes([12, 17], true), to: 7) }
+	#expect(library.isMonitoring(7, .episodes([17], false)))
+	#expect(!library.isMonitoring(7, .episodes([18], true)))
+	#expect(!library.isMonitoring(7, .series(true)))
+	#expect(!library.isMonitoring(8, .episodes([12], true)))
+	#expect(await library.apply(.episodes([17], false), to: 7) == false)
+
+	let next = Task.immediate { await library.apply(.episodes([18], true), to: 7) }
+	#expect(library.isMonitoring(7, .episodes([18], true)))
+	await library.apply(.episodes([20], true), to: 8)
+	#expect(!library.isMonitoring(8, .episodes([20], true)))
+	#expect(!requests.withLock { $0.contains(18) })
+	gate.continuation.finish()
+	_ = await (first.value, next.value)
+	#expect(requests.withLock { $0.sorted() } == [12, 18, 20])
+	#expect(library.monitoring.isEmpty)
+}
+
+@MainActor @Test func seasonAndBookmarkWaitForTheSameRefresh() async throws {
+	let gate = AsyncStream<Void>.makeStream()
+	let ready = AsyncStream<Void>.makeStream()
+	let written = Mutex(false)
+	let updated = seriesFixture.replacingOccurrences(
+		of: #""seasonNumber":0,"monitored":false"#, with: #""seasonNumber":0,"monitored":true"#)
+	let client = try Client(
+		address: "https://example.invalid", key: { "test" },
+		transport: { request in
+			let url = try #require(request.url)
+			let body: String
+			if request.httpMethod == "PUT" {
+				written.withLock { $0 = true }
+				body = "{}"
+			} else if url.lastPathComponent == "episode" {
+				ready.continuation.finish()
+				for await _ in gate.stream { break }
+				body = episodeFixture
+			} else {
+				body = written.withLock { $0 } ? updated : seriesFixture
+			}
+			let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+			return (Data(body.utf8), response)
+		})
+	let library = Library(id: UUID(), client: client)
+	let details = Details()
+	details.metadata = try JSONDecoder().decode(Series.self, from: Data(seriesFixture.utf8))
+	let revision = library.monitoringRevision
+	let change = MonitorChange.season(0, true)
+	let task = Task {
+		defer { ready.continuation.finish() }
+		return await library.apply(change, to: 7, details: details)
+	}
+	for await _ in ready.stream { break }
+	await details.loadMetadata(7, client: client)
+	#expect(library.isMonitoring(7, change))
+	#expect(library.monitoringRevision == revision)
+	#expect(details.metadata?.seasons?.first?.monitored == false)
+	#expect(library.shows == nil)
+	gate.continuation.finish()
+	#expect(await task.value)
+	#expect(!library.isMonitoring(7, change))
+	#expect(details.metadata?.seasons?.first?.monitored == true)
+	#expect(details.episodes?.count == 2)
+	#expect(library.monitoringRevision != revision)
 }

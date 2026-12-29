@@ -167,12 +167,15 @@ struct ScheduleView: View {
 						Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
 					}.accessibilityLabel("Options for \(row.airing.series.title)").buttonStyle(.borderless)
 				}.contextMenu { actions(row.airing) }
-					.monitorSwipe(row.airing.episode.monitored) { toggle(row.airing) }
+					.monitorSwipe(row.airing.episode.monitored, enabled: !busy(row.airing)) { toggle(row.airing) }
 			}
 		} header: {
 			Text(calendar.isDateInToday(day) ? "Today" : day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
 				.font(.headline).textCase(nil).foregroundStyle(calendar.isDateInToday(day) ? Color.red : Color.primary)
 		}
+	}
+	private func busy(_ airing: Airing) -> Bool {
+		library.isMonitoring(airing.series.id, .episodes([airing.id], !airing.episode.monitored))
 	}
 	private func toggle(_ airing: Airing) {
 		Task { await library.apply(.episodes([airing.id], !airing.episode.monitored), to: airing.series.id) }
@@ -180,7 +183,8 @@ struct ScheduleView: View {
 	@ViewBuilder private func actions(_ airing: Airing) -> some View {
 		InteractiveButton(library: library, scope: .episode(airing.series.id, airing.episode.id))
 		EpisodeSearchButton(jobs: library.jobs, id: airing.episode.id)
-		Button(airing.episode.monitored ? "Unmonitor" : "Monitor", systemImage: "bookmark") { toggle(airing) }
+		Button(airing.episode.monitored ? "Unmonitor" : "Monitor", systemImage: "bookmark") { toggle(airing) }.disabled(
+			busy(airing))
 		Button("Episode Details", systemImage: "play.rectangle") { target = Destination(airing: airing, series: false) }
 		Button("View Series", systemImage: "tv") { target = Destination(airing: airing, series: true) }
 	}
@@ -230,7 +234,9 @@ private struct AiringRow: View {
 						.caption.bold())
 				}
 				TimelineView(.periodic(from: .now, by: 60)) { context in
-					if !item.airing.monitored && !episode.hasFile {
+					if library.isMonitoring(show.id, .episodes([episode.id], !episode.monitored)) {
+						ProgressView().controlSize(.small).accessibilityLabel("Updating monitoring")
+					} else if !item.airing.monitored && !episode.hasFile {
 						Label("Unmonitored", systemImage: "bookmark.slash").foregroundStyle(.secondary)
 					} else if item.airing.onAir(at: context.date) {
 						Label("On Air", systemImage: "antenna.radiowaves.left.and.right")

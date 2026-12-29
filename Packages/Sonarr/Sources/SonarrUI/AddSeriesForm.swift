@@ -75,19 +75,19 @@ struct AddSeriesForm: View {
 			#endif
 			if let errorText {
 				Section {
-					Text(errorText); Button("Reload Server Options") { reload = UUID() }
+					Text(errorText); Button("Reload Server Options") { reload = UUID() }.disabled(saving)
 				}
 			}
 			if loaded {
 				NavigationLink("Manage Root Folders") {
 					RootFoldersView(client: library.client).onDisappear { reload = UUID() }
-				}
+				}.disabled(saving)
 				if roots.isEmpty || profiles.isEmpty {
 					Text("Configure a root folder and a quality profile in Sonarr before adding a series.")
-					Button("Reload Server Options") { reload = UUID() }
+					Button("Reload Server Options") { reload = UUID() }.disabled(saving)
 				} else {
-					location
-					monitoring
+					location.disabled(saving)
+					monitoring.disabled(saving)
 					Section {
 						Toggle("Search for Missing Episodes", isOn: $options.missing)
 						Toggle("Search for Upgrades Below Cutoff", isOn: $options.upgrades)
@@ -95,10 +95,10 @@ struct AddSeriesForm: View {
 						Text("Search on Add")
 					} footer: {
 						Text("Enabled searches can start downloads immediately.")
-					}
+					}.disabled(saving)
 					Section {
 						Button(action: add) { Text("Add").frame(maxWidth: .infinity, minHeight: 44) }
-							.buttonStyle(.borderedProminent).disabled(!canAdd)
+							.buttonStyle(.borderedProminent).disabled(!canAdd).actionProgress(saving, "Adding series")
 							.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
 					}
 				}
@@ -113,18 +113,13 @@ struct AddSeriesForm: View {
 			.ignoresSafeArea(.container, edges: .top)
 			.toolbar {
 				ToolbarItem(placement: .topBarTrailing) {
-					Button("Add", action: add).buttonStyle(.borderedProminent).disabled(!canAdd)
+					Button("Add", action: add).buttonStyle(.borderedProminent).disabled(!canAdd).actionProgress(
+						saving, "Adding series")
 				}
 			}
 		#endif
-		.disabled(saving)
 		.interactiveDismissDisabled(saving)
 		.navigationBarBackButtonHidden(saving)
-		.overlay {
-			if saving {
-				ProgressView("Adding series").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-			}
-		}
 		.task(id: reload) { await load() }
 	}
 	private var canAdd: Bool { loaded && !saving && request != nil }

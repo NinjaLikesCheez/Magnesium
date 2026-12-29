@@ -76,6 +76,7 @@ struct ListSync: View {
 		NavigationLink("Exclusions") { ExclusionList(client: client, server: server) }
 		NavigationLink("Sync Policy") { ServerPreferences(client: client, server: server, section: .importlist) }
 		Button("Sync Lists Now") { confirm = true }.disabled(jobs.busy(.maintenance(.lists)))
+			.actionProgress(jobs.busy(.maintenance(.lists)), "Syncing lists")
 			.confirmationDialog("Sync lists on \(server)?", isPresented: $confirm, titleVisibility: .visible) {
 				Button("Sync Lists", role: .destructive) { Task { await jobs.submit(.maintenance(.lists)) } }
 			} message: {
