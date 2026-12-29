@@ -27,7 +27,7 @@ struct InteractiveButton: View {
 	var body: some View {
 		Button(
 			scope == .rss ? "Recent RSS Releases" : "Interactive Search",
-			systemImage: scope == .rss ? "dot.radiowaves.left.and.right" : "list.magnifyingglass"
+			systemImage: scope == .rss ? "dot.radiowaves.left.and.right" : "text.magnifyingglass"
 		) {
 			library.releaseScope = scope
 		}
