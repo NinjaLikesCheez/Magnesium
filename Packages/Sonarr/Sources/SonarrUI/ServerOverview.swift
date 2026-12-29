@@ -59,6 +59,7 @@ struct ServerSection<Value: Sendable, Content: View>: View {
 struct ServerOverview: View {
 	let client: Client
 	let jobs: Jobs
+	@State var support: Client.Compatibility?
 	@State private var status = ServerSnapshot<HostStatus>()
 	@State private var health = ServerSnapshot<[HealthNotice]>()
 	@State private var disks = ServerSnapshot<[Mount]>()
@@ -69,6 +70,11 @@ struct ServerOverview: View {
 			ServerSection(title: "Authenticated status", snapshot: status, refresh: readStatus) { host in
 				LabeledContent(host.instanceName ?? "Sonarr", value: host.version)
 				field("Branch", host.branch)
+				if host.version.hasPrefix("5.") {
+					Text(
+						support == .previewReads
+							? "Preview reads available. Writes use v3." : "Preview reads unavailable. Using v3.")
+				}
 				field("Build", host.buildTime)
 				if let started = host.started { LabeledContent("Running since") { Text(started, style: .relative) } }
 				field("System", host.osName, host.osVersion)
@@ -131,7 +137,10 @@ struct ServerOverview: View {
 			try await client.ping(); return true
 		}
 	}
-	private func readStatus() async { await status.refresh { try await client.hostStatus() } }
+	private func readStatus() async {
+		await status.refresh { try await client.hostStatus() }
+		if status.value?.version.hasPrefix("5.") == true { support = try? await client.compatibility() }
+	}
 	private func readHealth() async { await health.refresh { try await client.health() } }
 	private func readDisks() async { await disks.refresh { try await client.storage() } }
 	private func refresh() async {

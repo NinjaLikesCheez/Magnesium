@@ -19,7 +19,8 @@ public struct Page<Record: Decodable & Sendable>: Decodable, Sendable {
 public struct Status: Decodable, Sendable {
 	public let appName, version: String
 	public let instanceName: String?
-	public var supportsLibrary: Bool { version.hasPrefix("4.") }
+	public var preview: Bool { version.hasPrefix("5.") }
+	public var supportsLibrary: Bool { version.hasPrefix("4.") || preview }
 }
 
 final class RedirectBlocker: NSObject, URLSessionTaskDelegate {
@@ -77,7 +78,33 @@ public struct Client: Sendable {
 	public func probe() async throws -> Status {
 		let status: Status = try await get("system/status")
 		guard status.appName.lowercased() == "sonarr", status.supportsLibrary else { throw Failure.unsupported }
+		if status.preview {
+			do {
+				let _: [Series] = try await get("series", query: [.init(name: "tvdbId", value: "2147483647")])
+			} catch Failure.path { throw Failure.unsupported }
+		}
 		return status
+	}
+	public enum Compatibility: Sendable, Equatable { case stable, compatibilityOnly, previewReads }
+	public func compatibility() async throws -> Compatibility {
+		let current = try await probe()
+		guard current.preview else { return .stable }
+		do {
+			let data = try await previewRead(.status, query: [])
+			let other = try JSONDecoder().decode(Status.self, from: data)
+			guard other.appName.lowercased() == "sonarr", other.version == current.version,
+				other.instanceName == current.instanceName
+			else { return .compatibilityOnly }
+			return .previewReads
+		} catch is CancellationError { throw CancellationError() } catch { return .compatibilityOnly }
+	}
+	enum PreviewRead: String { case status = "system/status" }
+	func previewRead(_ route: PreviewRead, query: Query) async throws -> Data {
+		let target = base.appending(path: "api/v5").appending(path: route.rawValue).appending(queryItems: query)
+		guard var parts = URLComponents(url: target, resolvingAgainstBaseURL: false) else { throw Failure.path }
+		parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+		guard let url = parts.url else { throw Failure.path }
+		return try await send(url, method: "GET", body: nil, calendarFeed: false)
 	}
 
 	public func get<Value: Decodable & Sendable>(_ path: String, query: [URLQueryItem] = []) async throws -> Value {
