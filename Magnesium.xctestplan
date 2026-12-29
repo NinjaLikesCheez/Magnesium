@@ -41,6 +41,13 @@
     },
     {
       "target" : {
+        "containerPath" : "container:Packages\/NeuRelease",
+        "identifier" : "NeuReleaseTests",
+        "name" : "NeuReleaseTests"
+      }
+    },
+    {
+      "target" : {
         "containerPath" : "container:Packages\/Torrent",
         "identifier" : "TorrentCoreTests",
         "name" : "TorrentCoreTests"
