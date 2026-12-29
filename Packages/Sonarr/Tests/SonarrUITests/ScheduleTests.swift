@@ -46,7 +46,9 @@ private func sample(_ id: Int, _ date: String, timed: Bool = true, season: Int =
 	#expect(index.items.count == 2)
 	let result = try #require(index.items[1])
 	#expect(calendar.component(.day, from: result.date) == 16)
-	#expect(index.days(in: calendar).values.flatMap { $0 }.filter { $0.id == 1 }.count == 1)
+	let episodes = index.days(in: calendar).values.joined()
+	let occurrences = episodes.count { $0.id == moved.id }
+	#expect(occurrences == 1)
 }
 @MainActor @Test func calendarSettingsArePerInstallation() throws {
 	let suite = UUID().uuidString

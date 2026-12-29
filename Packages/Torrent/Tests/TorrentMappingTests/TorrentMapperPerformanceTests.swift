@@ -6,7 +6,7 @@ import Testing
 @testable import TorrentTestSupport
 
 // TODO: I don't know that these are great tests but... yeah
-@Suite("TorrentMapper Performance Tests")
+@Suite("TorrentMapper Performance Tests", .serialized)
 @MainActor
 struct TorrentMapperPerformanceTests {
 

@@ -70,7 +70,9 @@ jobs:
       - name: Build the Sonarr package
         working-directory: Packages/Sonarr
         run: |
-          xcodebuild build -scheme SonarrUI -destination "generic/platform=${{ matrix.platform }}" CODE_SIGNING_ALLOWED=NO
+          xcodebuild build -scheme SonarrUI \
+            -onlyUsePackageVersionsFromResolvedFile -skipMacroValidation \
+            -destination "generic/platform=${{ matrix.platform }}" CODE_SIGNING_ALLOWED=NO
 
   package-tests:
     name: Test package (${{ matrix.package }})
