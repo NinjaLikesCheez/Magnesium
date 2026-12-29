@@ -21,12 +21,14 @@ public struct ModuleDefinition: Identifiable {
 	public let isPreview: Bool
 	public let allowsMultiple: Bool
 	let migrate: @MainActor () -> Bool
+	let cleanup: @MainActor (UUID) throws -> Void
 	let make: @MainActor (UUID) -> any MagnesiumFeatureModule
 
 	public init(
 		id: String, title: String, icon: Image, summary: String,
 		isPreview: Bool = false, allowsMultiple: Bool = false,
 		migrate: @escaping @MainActor () -> Bool = { false },
+		cleanup: @escaping @MainActor (UUID) throws -> Void = { _ in },
 		make: @escaping @MainActor (UUID) -> any MagnesiumFeatureModule
 	) {
 		self.id = id
@@ -36,6 +38,7 @@ public struct ModuleDefinition: Identifiable {
 		self.isPreview = isPreview
 		self.allowsMultiple = allowsMultiple
 		self.migrate = migrate
+		self.cleanup = cleanup
 		self.make = make
 	}
 }

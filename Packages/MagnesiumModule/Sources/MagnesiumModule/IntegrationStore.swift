@@ -75,13 +75,16 @@ public final class IntegrationStore {
 		save()
 	}
 
-	public func remove(_ id: UUID) {
-		guard let index = installed.firstIndex(where: { $0.id == id }) else { return }
+	@discardableResult
+	public func remove(_ id: UUID) -> Bool {
+		guard let index = installed.firstIndex(where: { $0.id == id }) else { return false }
+		do { try installed[index].definition.cleanup(id) } catch { return false }
 		installed.remove(at: index)
 		if selected?.id == id {
 			selected = installed.first
 		}
 		save()
+		return true
 	}
 
 	public func move(from offsets: IndexSet, to destination: Int) {

@@ -6,6 +6,7 @@ struct SettingsListView: View {
 	@Environment(IntegrationStore.self) private var integrations
 	@Environment(\.dismiss) private var dismiss
 	@Environment(\.editMode) private var editMode
+	@State private var removalFailed = false
 	@State private var model = Model()
 
 	var body: some View {
@@ -18,6 +19,7 @@ struct SettingsListView: View {
 			}
 		}
 		.navigationTitle("Integrations")
+		.alert("Could not remove local credentials. Unlock your device and retry.", isPresented: $removalFailed) {}
 		.navigationDestination(item: $model.destination.settings) { id in
 			if let item = integrations.installed.first(where: { $0.id == id }) {
 				item.settings
@@ -88,13 +90,13 @@ struct SettingsListView: View {
 			.onMove(perform: integrations.move)
 			.onDelete { offsets in
 				let items = integrations.installed
-				for offset in offsets { integrations.remove(items[offset].id) }
+				for offset in offsets where !integrations.remove(items[offset].id) { removalFailed = true }
 				if integrations.installed.isEmpty { editMode?.wrappedValue = .inactive }
 			}
 		} header: {
 			Text("My Integrations")
 		} footer: {
-			Text("Tap an integration for settings. Edit to reorder or remove. Removing an integration keeps saved servers.")
+			Text("Removal clears local Sonarr credentials but keeps torrent servers. Remote data is never deleted.")
 		}
 	}
 
