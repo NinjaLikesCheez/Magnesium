@@ -62,6 +62,10 @@ public struct Client: Sendable {
 			}
 	}
 
+	public func providerSettingsURL(_ kind: ProviderType) -> URL {
+		let route = kind == .notification ? "connect" : kind == .metadata ? "metadata" : kind.rawValue + "s"
+		return base.appending(path: "settings").appending(path: route)
+	}
 	public func ping() async throws {
 		struct Ping: Decodable { let status: String }
 		let url = base.appending(path: "ping")
@@ -114,6 +118,10 @@ public struct Client: Sendable {
 			try Task.checkCancellation()
 			let (data, response) = try await transport(request)
 			try Task.checkCancellation()
+			if method == "POST", url.lastPathComponent == "testall", response.statusCode == 400 {
+				let tests = try? JSONDecoder().decode([ProviderTest].self, from: data)
+				if tests?.isEmpty == false { return data }
+			}
 			let payload = try Self.validate(data, response)
 			if calendarFeed { try FeedOptions.validate(payload, excluding: secret) }
 			return payload
