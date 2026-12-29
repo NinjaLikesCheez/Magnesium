@@ -1,0 +1,12 @@
+{
+  "answers": {
+    "upkeep": {
+      "yes": "The local Codex automation Magnesium weekly upkeep runs Mondays at 09:00 Europe/Amsterdam to investigate CI failures, unreliable tests and outdated documentation.",
+      "on": "2026-12-28"
+    },
+    "tools": {
+      "yes": "The maintainer's GitHub connection in Codex provides access to NinjaLikesCheez/Magnesium issues, pull requests and GitHub Actions results.",
+      "on": "2026-12-28"
+    }
+  }
+}
