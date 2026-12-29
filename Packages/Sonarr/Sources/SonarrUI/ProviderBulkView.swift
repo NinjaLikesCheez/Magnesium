@@ -7,6 +7,9 @@ extension ProviderType {
 		case "enableRss": "RSS"
 		case "enableAutomaticSearch": "Automatic search"
 		case "enableInteractiveSearch": "Interactive search"
+		case "enable": "Enabled"
+		case "removeCompletedDownloads": "Remove completed downloads"
+		case "removeFailedDownloads": "Remove failed downloads"
 		default: key
 		}
 	}
