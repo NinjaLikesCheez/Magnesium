@@ -100,8 +100,9 @@ struct SeasonDetails: View {
 	}
 
 	private func update(_ change: MonitorChange) {
+		let selected = selection
 		Task {
-			if await library.apply(change, to: show.id, details: details) {
+			if await library.apply(change, to: show.id, details: details), !selected.isEmpty, selection == selected {
 				selection.removeAll()
 				selecting = false
 			}
@@ -109,18 +110,32 @@ struct SeasonDetails: View {
 	}
 
 	private var bulkBar: some View {
-		HStack(spacing: 16) {
+		let searching = library.jobs.busy(.episodes(selection))
+		let busy = library.isMonitoring(show.id, .episodes(selection, true))
+		return HStack(spacing: 16) {
 			Text("\(selection.count) selected").font(.subheadline)
 			Spacer()
 			Button("Search", systemImage: "magnifyingglass") {
 				search = SearchTarget(command: .episodes(selection), label: "\(selection.count) episodes of \(current.title)")
 			}
+			.disabled(searching).actionProgress(searching, "Searching")
 			.confirmSearch($search, library: library)
-			Button("Monitor", systemImage: "bookmark.fill") { update(.episodes(selection, true)) }
-			Button("Unmonitor", systemImage: "bookmark.slash") { update(.episodes(selection, false)) }
+			bulkMonitor(true).disabled(busy)
+			bulkMonitor(false).disabled(busy)
 		}
 		.labelStyle(.iconOnly).buttonStyle(.bordered).controlSize(.large)
-		.disabled(selection.isEmpty || library.monitorBusy).padding().sonarrBar()
+		.disabled(selection.isEmpty).padding().sonarrBar()
+	}
+
+	private func bulkMonitor(_ value: Bool) -> some View {
+		let pending =
+			library.monitoring[show.id]?.contains {
+				guard case .episodes(let ids, let target) = $0.change else { return false }
+				return ids == selection && target == value
+			} == true
+		return Button(value ? "Monitor" : "Unmonitor", systemImage: value ? "bookmark.fill" : "bookmark.slash") {
+			update(.episodes(selection, value))
+		}.actionProgress(pending, "Updating monitoring")
 	}
 
 	@ViewBuilder private func episodeRow(_ episode: Episode) -> some View {
@@ -138,6 +153,7 @@ struct SeasonDetails: View {
 				}
 			}.buttonStyle(.plain).accessibilityAddTraits(checked ? .isSelected : [])
 		} else {
+			let busy = library.isMonitoring(show.id, .episodes([episode.id], !episode.monitored))
 			let toggle = { update(.episodes([episode.id], !episode.monitored)) }
 			HStack(spacing: 0) {
 				NavigationLink {
@@ -148,14 +164,13 @@ struct SeasonDetails: View {
 					row
 				}
 				.navigationLinkIndicatorVisibility(.hidden)
-				Bookmark(monitored: episode.monitored, subject: episode.title ?? "episode", action: toggle)
+				Bookmark(busy: busy, monitored: episode.monitored, subject: episode.title ?? "episode", action: toggle)
 					.tint(episode.monitored ? Color.primary : .secondary)
-					.disabled(library.monitorBusy)
 			}
 			#if os(iOS)
 				.alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
 			#endif
-			.monitorSwipe(episode.monitored, action: toggle)
+			.monitorSwipe(episode.monitored, enabled: !busy, action: toggle)
 			.contextMenu {
 				InteractiveButton(library: library, scope: .episode(show.id, episode.id))
 				EpisodeSearchButton(jobs: library.jobs, id: episode.id)
@@ -179,11 +194,11 @@ private struct SeasonSearchBar: View {
 			Button {
 				search = scope.search(show)
 			} label: {
-				Label(busy ? "Searching" : "Automatic", systemImage: "magnifyingglass")
+				Label("Automatic", systemImage: "magnifyingglass")
 					.frame(maxWidth: .infinity)
 			}
 			.accessibilityLabel(busy ? "Searching" : "Automatic Search")
-			.disabled(busy)
+			.disabled(busy).actionProgress(busy, "Searching")
 			.confirmSearch($search, library: library)
 
 			if let number = scope.number {

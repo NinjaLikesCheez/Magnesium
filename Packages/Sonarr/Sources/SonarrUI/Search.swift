@@ -14,7 +14,7 @@ struct EpisodeSearchButton: View {
 		let command = SearchCommand.episodes([id])
 		Button("Automatic Search", systemImage: "magnifyingglass") {
 			Task { await jobs.submit(command) }
-		}.disabled(jobs.busy(command))
+		}.disabled(jobs.busy(command)).actionProgress(jobs.busy(command), "Searching")
 	}
 }
 

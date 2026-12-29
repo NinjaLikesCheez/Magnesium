@@ -65,7 +65,7 @@ struct Choices: Codable, Equatable, Sendable {
 	var activeFilter: SavedFilter? { saved.first { $0.id == choices.custom && $0.valid } }
 	var search = ""
 	var selected: Int?
-	var monitorBusy = false
+	var monitoring: [Int: [PendingMonitor]] = [:]
 	var monitorMessage: String?
 	var monitoringRevision = UUID()
 	var choices: Choices { didSet { defaults.set(try? JSONEncoder().encode(choices), forKey: key) } }

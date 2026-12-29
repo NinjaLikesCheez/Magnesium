@@ -1,13 +1,53 @@
 import SonarrAPI
 import SwiftUI
 
+struct PendingMonitor {
+	let change: MonitorChange
+	let task: Task<Bool, Never>
+
+	func overlaps(_ other: MonitorChange) -> Bool {
+		switch (change, other) {
+		case (.series, .series), (.newSeasons, .newSeasons), (.preset, .preset): true
+		case (.season(let pending, _), .season(let requested, _)): pending == requested
+		case (.episodes(let pending, _), .episodes(let requested, _)): !pending.isDisjoint(with: requested)
+		default: false
+		}
+	}
+}
+
 extension Library {
-	// Publish only server-confirmed state. Never replay a write or trigger a search.
+	func isMonitoring(_ id: Int, _ change: MonitorChange) -> Bool {
+		monitoring[id]?.contains { $0.overlaps(change) } == true
+	}
+
+	func monitoringOptionsBusy(_ id: Int) -> Bool {
+		monitoring[id]?.contains {
+			switch $0.change {
+			case .newSeasons, .preset: true
+			default: false
+			}
+		} == true
+	}
+
+	// Season updates replace the entire series. Read fresh state after the preceding write finishes.
 	@discardableResult
 	func apply(_ change: MonitorChange, to id: Int, details: Details? = nil) async -> Bool {
-		guard !monitorBusy else { return false }
-		monitorBusy = true
-		defer { monitorBusy = false }
+		guard !isMonitoring(id, change), !Task.isCancelled else { return false }
+		let previous = monitoring[id]?.last?.task
+		let task = Task {
+			_ = await previous?.value
+			defer {
+				monitoring[id]?.removeFirst()
+				if monitoring[id]?.isEmpty == true { monitoring[id] = nil }
+			}
+			return await commit(change, to: id, details: details)
+		}
+		monitoring[id, default: []].append(PendingMonitor(change: change, task: task))
+		return await task.value
+	}
+
+	// Publish only server-confirmed state. Never replay a write or trigger a search.
+	private func commit(_ change: MonitorChange, to id: Int, details: Details?) async -> Bool {
 		do {
 			try await client.monitor(seriesID: id, change: change)
 		} catch {
@@ -34,7 +74,21 @@ extension Library {
 	}
 }
 
+extension View {
+	// Keep the label's size so nearby controls stay put while the request runs.
+	@ViewBuilder func actionProgress(_ busy: Bool, _ status: LocalizedStringKey) -> some View {
+		if busy {
+			hidden().overlay {
+				ProgressView().controlSize(.small).accessibilityLabel(Text(status))
+			}
+		} else {
+			self
+		}
+	}
+}
+
 struct Bookmark: View {
+	let busy: Bool
 	let monitored: Bool
 	let subject: String
 	var mixed = false
@@ -43,9 +97,10 @@ struct Bookmark: View {
 		Button(action: action) {
 			Image(systemName: mixed ? "minus.circle.fill" : monitored ? "bookmark.fill" : "bookmark")
 				.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-		}.buttonStyle(.borderless)
+		}.buttonStyle(.borderless).disabled(busy)
 			.accessibilityLabel((monitored ? "Unmonitor " : "Monitor ") + subject)
 			.accessibilityValue(mixed ? "Partially monitored" : monitored ? "Monitored" : "Unmonitored")
+			.actionProgress(busy, "Updating monitoring")
 	}
 }
 
@@ -71,6 +126,7 @@ struct SeriesTile: View {
 	let show: Series
 	let library: Library
 	let grid: Bool
+	private var busy: Bool { library.isMonitoring(show.id, .series(!show.monitored)) }
 	private func toggle() {
 		Task { await library.apply(.series(!show.monitored), to: show.id) }
 	}
@@ -82,14 +138,14 @@ struct SeriesTile: View {
 		}
 		.buttonStyle(.plain)
 		.overlay(alignment: .topTrailing) {
-			Bookmark(monitored: show.monitored, subject: show.title, action: toggle)
-				.background(.regularMaterial, in: Circle()).padding(4).disabled(library.monitorBusy)
+			Bookmark(busy: busy, monitored: show.monitored, subject: show.title, action: toggle)
+				.background(.regularMaterial, in: Circle()).padding(4)
 		}
 		#if !os(tvOS)
 			.simultaneousGesture(
 				DragGesture(minimumDistance: 30).onEnded { value in
 					let offset = value.translation
-					guard offset.width > 84, abs(offset.height) < offset.width / 3, !library.monitorBusy else { return }
+					guard offset.width > 84, abs(offset.height) < offset.width / 3, !busy else { return }
 					toggle()
 				})
 		#endif
@@ -98,12 +154,13 @@ struct SeriesTile: View {
 
 struct MonitoringMenu: View {
 	let show: Series
-	let busy: Bool
+	let library: Library
 	let apply: (MonitorChange) -> Void
 	@State private var preset: MonitorPreset?
 	var body: some View {
 		Menu {
 			Button(show.monitored ? "Unmonitor Series" : "Monitor Series") { apply(.series(!show.monitored)) }
+				.disabled(library.isMonitoring(show.id, .series(!show.monitored)))
 			Toggle(
 				"Monitor New Seasons", isOn: Binding(get: { show.monitorNewItems != "none" }, set: { apply(.newSeasons($0)) }))
 			Menu("Episode Presets") {
@@ -112,7 +169,8 @@ struct MonitoringMenu: View {
 		} label: {
 			Label("Monitoring", systemImage: "bookmark")
 		}
-		.disabled(busy)
+		.disabled(library.monitoringOptionsBusy(show.id))
+		.actionProgress(library.monitoringOptionsBusy(show.id), "Updating monitoring")
 		.confirmationDialog(
 			"Change monitoring for \(show.title)?",
 			isPresented: Binding(get: { preset != nil }, set: { if !$0 { preset = nil } }), titleVisibility: .visible,

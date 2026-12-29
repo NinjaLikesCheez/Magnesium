@@ -72,9 +72,6 @@ private struct SonarrModule: MagnesiumFeatureModule {
 					} message: {
 						Text(library.monitorMessage ?? "")
 					}
-					.overlay(alignment: .top) {
-						if library.monitorBusy { ProgressView().padding().background(.regularMaterial, in: Circle()) }
-					}
 			} else {
 				ModuleStack(menu: menu) {
 					Group {

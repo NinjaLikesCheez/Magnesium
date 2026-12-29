@@ -35,10 +35,11 @@ struct SeriesHeader: View {
 
 extension SeriesHeader {
 	@ViewBuilder private var controls: some View {
+		let busy = library.isMonitoring(show.id, .series(!show.monitored))
 		Button(action: toggle) {
 			Label(show.monitored ? "Monitored" : "Unmonitored", systemImage: show.monitored ? "bookmark.fill" : "bookmark")
 				.font(.subheadline).frame(minHeight: 44)
-		}.buttonStyle(.borderless).disabled(library.monitorBusy)
+		}.buttonStyle(.borderless).disabled(busy).actionProgress(busy, "Updating monitoring")
 		Spacer(minLength: 8)
 		Button(action: information) {
 			Label("More Info", systemImage: "info.circle").font(.subheadline).frame(minHeight: 44)

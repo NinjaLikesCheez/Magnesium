@@ -41,9 +41,11 @@ struct EpisodeDetails: View {
 				EpisodeStatus(episode: episode)
 				InteractiveButton(library: library, scope: .episode(seriesID, episode.id))
 				if activitySeries == nil { EpisodeSearchButton(jobs: library.jobs, id: episode.id) }
+				let busy = library.isMonitoring(seriesID, .episodes([episode.id], !monitored))
 				Button(action: toggle) {
 					Label(monitored ? "Monitored" : "Unmonitored", systemImage: monitored ? "bookmark.fill" : "bookmark")
-				}.disabled(library.monitorBusy).monitorSwipe(monitored, action: toggle)
+				}.disabled(busy).actionProgress(busy, "Updating monitoring")
+					.monitorSwipe(monitored, enabled: !busy, action: toggle)
 				if activitySeries == nil, let overview = episode.overview, !overview.isEmpty { Text(overview) }
 			}
 			NavigationLink("Episode History") { HistoryView(library: library, scope: .episode(episode.id)) }

@@ -106,6 +106,7 @@ struct ServerOverview: View {
 			}
 			Button("Run Health Check") { Task { await jobs.submit(.checkHealth) } }
 				.disabled(jobs.busy(.checkHealth))
+				.actionProgress(jobs.busy(.checkHealth), "Checking server health")
 			ServerSection(title: "Storage by mount", snapshot: disks, refresh: readDisks) { mounts in
 				ForEach(mounts.indices, id: \.self) { index in
 					let disk = mounts[index]

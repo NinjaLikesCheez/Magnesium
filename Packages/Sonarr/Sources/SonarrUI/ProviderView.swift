@@ -48,6 +48,7 @@ struct ProviderList: View {
 			if type == .indexer {
 				NavigationLink("Indexer Options") { ServerPreferences(client: client, server: server, section: .indexer) }
 				Button("Sync RSS Now") { sync = true }.disabled(jobs.busy(.maintenance(.feeds)))
+					.actionProgress(jobs.busy(.maintenance(.feeds)), "Syncing RSS")
 			}
 			if !type.switches.isEmpty, let items = providers.value, !items.isEmpty {
 				NavigationLink("Bulk Edit") { ProviderBulkView(client: client, server: server, type: type, items: items) }

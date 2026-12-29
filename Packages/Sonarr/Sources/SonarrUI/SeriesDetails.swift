@@ -77,7 +77,9 @@ struct SeriesDetails: View {
 					show: current, library: library, toggle: { update(.series(!current.monitored)) },
 					information: { navigation.destination = .information }
 				)
-				.monitorSwipe(current.monitored) { update(.series(!current.monitored)) }
+				.monitorSwipe(current.monitored, enabled: !library.isMonitoring(show.id, .series(!current.monitored))) {
+					update(.series(!current.monitored))
+				}
 				.listRowInsets(EdgeInsets())
 				.listRowBackground(Color.clear)
 
@@ -134,7 +136,7 @@ struct SeriesDetails: View {
 			}
 		}
 		.toolbar {
-			MonitoringMenu(show: current, busy: library.monitorBusy, apply: update)
+			MonitoringMenu(show: current, library: library, apply: update)
 			NavigationLink {
 				SeriesEditor(library: library, show: current)
 			} label: {
@@ -220,6 +222,7 @@ struct SeriesDetails: View {
 	}
 
 	private func season(_ group: SeasonGroup) -> some View {
+		let busy = library.isMonitoring(show.id, .season(group.id, !group.monitored))
 		let toggle = { update(.season(group.id, !group.monitored)) }
 		return HStack(spacing: 0) {
 			Button {
@@ -228,13 +231,12 @@ struct SeriesDetails: View {
 				SeasonRow(show: current, library: library, group: group, episodes: model.episodes)
 			}.buttonStyle(.plain)
 			if group.season != nil {
-				Bookmark(monitored: group.monitored, subject: group.scope.title, mixed: group.mixed, action: toggle)
+				Bookmark(busy: busy, monitored: group.monitored, subject: group.scope.title, mixed: group.mixed, action: toggle)
 					.tint(group.monitored ? Color.primary : .secondary)
-					.disabled(library.monitorBusy)
 			}
 		}
 		.listRowInsets(EdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 6))
-		.monitorSwipe(group.monitored, enabled: group.season != nil, action: toggle)
+		.monitorSwipe(group.monitored, enabled: group.season != nil && !busy, action: toggle)
 		.contextMenu {
 			InteractiveButton(library: library, scope: .season(show.id, group.id))
 			Button("Automatic Search", systemImage: "magnifyingglass") { search = group.scope.search(current) }
