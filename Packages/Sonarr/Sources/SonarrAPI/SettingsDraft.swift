@@ -2,7 +2,7 @@ import CoreFoundation
 import Foundation
 
 public enum ServerConfig: String, Sendable {
-	case ui, naming
+	case ui, naming, media = "mediamanagement"
 }
 
 public enum ConfigError: Error { case outdated, unconfirmed }
@@ -31,6 +31,15 @@ public struct SettingsDraft: Sendable {
 		guard section == fresh.section,
 			var current = try JSONSerialization.jsonObject(with: fresh.original) as? [String: Any]
 		else { throw Failure.invalidResponse }
+		if section == .media {
+			let minimum = "minimumFreeSpaceWhenImporting"
+			if changed.contains(minimum), (Int(values[minimum] ?? "") ?? 0) < 100 {
+				throw Failure.invalidResponse
+			}
+			if values["useScriptImport"] == "true", values["scriptImportPath"]?.isEmpty != false {
+				throw Failure.invalidResponse
+			}
+		}
 		for key in changed {
 			guard start[key] == fresh.start[key] else { throw ConfigError.outdated }
 			guard let value = values[key] else { throw Failure.invalidResponse }

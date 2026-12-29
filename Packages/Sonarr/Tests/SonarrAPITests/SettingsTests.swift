@@ -34,3 +34,19 @@ import Testing
 	let examples = try await client.namingExamples(draft)
 	#expect(examples == ["dailyEpisodeExample": "A"])
 }
+@Test func mediaPolicyPreservesDisabledFields() throws {
+	let json = """
+		{"id":1,"importExtraFiles":false,"extraFileExtensions":"srt","minimumFreeSpaceWhenImporting":200,
+		"chmodFolder":"755","skipFreeSpaceCheckWhenImporting":false}
+		"""
+	let start = try SettingsDraft(section: .media, resource: Data(json.utf8))
+	var draft = start
+	draft.values["skipFreeSpaceCheckWhenImporting"] = "true"
+	let body = try draft.merged(with: start)
+	let result = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+	#expect(result["extraFileExtensions"] as? String == "srt")
+	#expect(result["chmodFolder"] as? String == "755")
+	#expect(result["skipFreeSpaceCheckWhenImporting"] as? Bool == true)
+	draft.values["minimumFreeSpaceWhenImporting"] = "1"
+	#expect(throws: Failure.invalidResponse) { try draft.merged(with: start) }
+}
