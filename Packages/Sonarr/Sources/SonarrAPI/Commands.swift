@@ -13,6 +13,7 @@ public struct SearchCommand: Codable, Hashable, Sendable {
 		self.monitored = monitored
 	}
 	// Local marker only: command tracking must not persist source paths or file lists.
+	public static func maintenance(_ item: Maintenance) -> Self { Self(item.rawValue) }
 	public static let checkHealth = Self("CheckHealth")
 	public static let clearBlocklist = Self("ClearBlocklist")
 	public static let importTracking = Self("ImportTracking")
