@@ -144,3 +144,50 @@ private func fields(_ request: URLRequest) throws -> [String: Any] {
 	#expect(requests.withLock { $0.sorted() } == [12, 18, 20])
 	#expect(library.monitoring.isEmpty)
 }
+
+@MainActor @Test func seasonAndBookmarkWaitForTheSameRefresh() async throws {
+	let gate = AsyncStream<Void>.makeStream()
+	let ready = AsyncStream<Void>.makeStream()
+	let written = Mutex(false)
+	let updated = seriesFixture.replacingOccurrences(
+		of: #""seasonNumber":0,"monitored":false"#, with: #""seasonNumber":0,"monitored":true"#)
+	let client = try Client(
+		address: "https://example.invalid", key: { "test" },
+		transport: { request in
+			let url = try #require(request.url)
+			let body: String
+			if request.httpMethod == "PUT" {
+				written.withLock { $0 = true }
+				body = "{}"
+			} else if url.lastPathComponent == "episode" {
+				ready.continuation.finish()
+				for await _ in gate.stream { break }
+				body = episodeFixture
+			} else {
+				body = written.withLock { $0 } ? updated : seriesFixture
+			}
+			let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+			return (Data(body.utf8), response)
+		})
+	let library = Library(id: UUID(), client: client)
+	let details = Details()
+	details.metadata = try JSONDecoder().decode(Series.self, from: Data(seriesFixture.utf8))
+	let revision = library.monitoringRevision
+	let change = MonitorChange.season(0, true)
+	let task = Task {
+		defer { ready.continuation.finish() }
+		return await library.apply(change, to: 7, details: details)
+	}
+	for await _ in ready.stream { break }
+	await details.loadMetadata(7, client: client)
+	#expect(library.isMonitoring(7, change))
+	#expect(library.monitoringRevision == revision)
+	#expect(details.metadata?.seasons?.first?.monitored == false)
+	#expect(library.shows == nil)
+	gate.continuation.finish()
+	#expect(await task.value)
+	#expect(!library.isMonitoring(7, change))
+	#expect(details.metadata?.seasons?.first?.monitored == true)
+	#expect(details.episodes?.count == 2)
+	#expect(library.monitoringRevision != revision)
+}

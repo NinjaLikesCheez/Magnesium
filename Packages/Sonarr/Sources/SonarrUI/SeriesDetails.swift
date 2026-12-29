@@ -4,6 +4,7 @@ import SwiftUINavigation
 
 @Observable @MainActor final class Details {
 	var loadRevision = UUID()
+	var updatingMonitoring = false
 	var metadata: Series?
 	var episodes: [Episode]?
 	var files: FileIndex?
@@ -14,11 +15,12 @@ import SwiftUINavigation
 	var metadataProblem: Problem?
 
 	func loadEpisodes(_ id: Int, client: Client) async {
+		guard !updatingMonitoring else { return }
 		let revision = loadRevision
 		do {
 			let rows = try await client.episodes(id)
 			try Task.checkCancellation()
-			guard revision == loadRevision else { return }
+			guard !updatingMonitoring, revision == loadRevision else { return }
 			episodes = rows.sorted { ($0.seasonNumber, $0.episodeNumber) < ($1.seasonNumber, $1.episodeNumber) }
 			episodeProblem = nil
 		} catch {
@@ -38,13 +40,14 @@ import SwiftUINavigation
 		}
 	}
 	func loadMetadata(_ id: Int, client: Client) async {
+		guard !updatingMonitoring else { return }
 		let revision = loadRevision
 		async let labels = try? client.tags()
 		async let names = try? client.profiles()
 		do {
 			let fresh = try await client.details(id)
 			try Task.checkCancellation()
-			guard revision == loadRevision else { return }
+			guard !updatingMonitoring, revision == loadRevision else { return }
 			metadata = fresh
 			metadataProblem = nil
 		} catch {
