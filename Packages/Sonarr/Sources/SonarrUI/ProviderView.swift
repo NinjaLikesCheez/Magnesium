@@ -119,7 +119,7 @@ struct ProviderList: View {
 		await providers.refresh { try await client.providers(type) }
 	}
 	private func readTemplates() async { await templates.refresh { try await client.providers(type, templates: true) } }
-	private func testAll() async {
+	func testAll() async {
 		guard !testing else { return }
 		testing = true
 		results = nil
@@ -153,7 +153,7 @@ struct ProviderEditor: View {
 							get: { Set(draft.resource["tags"].items.compactMap(\.integer)) },
 							set: {
 								draft.resource["tags"] = .list($0.sorted().map(Wire.int))
-							}))
+							}), source: client)
 					if !draft.resource["message"]["message"].string.isEmpty {
 						Text(HistoryEvent.safe(draft.resource["message"]["message"].string))
 					}

@@ -89,7 +89,9 @@ struct BatchView: View {
 			picker("New seasons", "monitorNewItems", ["all", "none"], current: selected.compactMap(\.monitorNewItems))
 			picker("Season folders", "seasonFolder", ["true", "false"])
 			picker("Tags", "applyTags", ["add", "remove", "replace"])
-			if !option("applyTags").wrappedValue.isEmpty { TagPicker(tags: tags, selection: $draft.tags) }
+			if !option("applyTags").wrappedValue.isEmpty {
+				TagPicker(tags: tags, selection: $draft.tags, source: library.client)
+			}
 			Picker("Root folder", selection: option("rootFolderPath")) {
 				Text("Keep").tag("")
 				ForEach(roots) { Text($0.path).tag($0.path) }
