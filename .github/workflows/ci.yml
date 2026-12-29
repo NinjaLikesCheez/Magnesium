@@ -50,9 +50,11 @@ jobs:
       - name: Select test targets
         id: select
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          # A stacked PR's first parent includes the lower PRs. The base branch
+          # SHA in the event can be outside this depth-two checkout.
+          BASE_REF: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
         shell: bash
-        run: python3 .github/ci/select_tests.py "$BASE_SHA" | tee -a "$GITHUB_OUTPUT"
+        run: python3 .github/ci/select_tests.py "$BASE_REF" | tee -a "$GITHUB_OUTPUT"
 
   lint:
     name: Lint (swift-format, SwiftLint)
