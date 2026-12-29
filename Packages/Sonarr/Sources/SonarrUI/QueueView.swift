@@ -4,6 +4,9 @@ import SwiftUI
 struct QueueView: View {
 	let library: Library
 	@State private var pages = ServerPages<QueueEntry>()
+	@State private var selecting = false
+	@State private var selected = Set<Int>()
+	@State private var review: QueueReview?
 	@State private var summary: QueueSummary?
 	@State private var filter = QueueFilter()
 	@State private var qualities: [Int: String] = [:]
@@ -22,11 +25,28 @@ struct QueueView: View {
 				Label("Downloads need attention", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
 			}
 			ForEach(pages.rows) { row in
-				NavigationLink {
-					QueueInformation(row: row, library: library)
-				} label: {
-					ActivityRow(id: row.artworkID, library: library, title: row.heading, subtitle: row.context) {
-						QueueProgress(row: row)
+				if selecting {
+					Button {
+						if !selected.insert(row.id).inserted { selected.remove(row.id) }
+					} label: {
+						HStack {
+							Image(systemName: selected.contains(row.id) ? "checkmark.circle.fill" : "circle")
+							line(row)
+						}
+					}.buttonStyle(.plain)
+				} else {
+					NavigationLink {
+						QueueInformation(row: row, library: library)
+					} label: {
+						line(row)
+					}
+					.swipeActions(edge: .trailing, allowsFullSwipe: false) {
+						Button("Remove", systemImage: "trash") { review = QueueReview(selected: [row], removing: true) }.tint(.red)
+						if row.pending {
+							Button("Grab Now", systemImage: "arrow.down.circle") {
+								review = QueueReview(selected: [row], removing: false)
+							}.tint(.blue)
+						}
 					}
 				}
 			}
@@ -40,7 +60,18 @@ struct QueueView: View {
 				Button("Load More") { Task { await load(false) } }
 			}
 		}
+		.sheet(
+			item: $review,
+			onDismiss: {
+				selected = []; selecting = false
+			}, content: { action in QueueReviewSheet(library: library, review: action) }
+		)
+		.onChange(of: filter) { selected = [] }
+		.safeAreaInset(edge: .bottom) { if selecting { bulk } }
 		.toolbar {
+			Button(selecting ? "Done" : "Select") {
+				selected = []; selecting.toggle()
+			}
 			InteractiveButton(library: library, scope: .rss)
 			ActivityFilters(value: $filter, baseline: QueueFilter()) { draft in filters(draft) }
 		}
@@ -68,6 +99,20 @@ struct QueueView: View {
 				}
 			}
 		}
+	}
+	private func line(_ row: QueueEntry) -> some View {
+		ActivityRow(id: row.artworkID, library: library, title: row.heading, subtitle: row.context) {
+			QueueProgress(row: row)
+		}
+	}
+	private var bulk: some View {
+		let chosen = pages.rows.filter { selected.contains($0.id) }
+		return HStack {
+			Button("Grab Now") { review = QueueReview(selected: chosen, removing: false) }
+				.disabled(!chosen.contains(where: { $0.pending }))
+			Button("Remove", role: .destructive) { review = QueueReview(selected: chosen, removing: true) }
+		}.buttonStyle(.borderedProminent).controlSize(.large).disabled(chosen.isEmpty || pages.loading).padding()
+			.background(.bar)
 	}
 	private func load(_ reset: Bool) async {
 		let query = filter
