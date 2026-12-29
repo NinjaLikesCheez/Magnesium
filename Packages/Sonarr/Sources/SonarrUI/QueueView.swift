@@ -79,6 +79,11 @@ struct QueueView: View {
 				selected = []; selecting.toggle()
 			}
 			Menu("Import and Releases", systemImage: "tray.and.arrow.down") {
+				NavigationLink {
+					ExternalReleaseView(library: library)
+				} label: {
+					Label("External Release", systemImage: "link")
+				}
 				Button("Import Files", systemImage: "folder") { importing = true }
 				InteractiveButton(library: library, scope: .rss)
 			}
