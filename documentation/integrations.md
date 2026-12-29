@@ -42,3 +42,16 @@ Each installation stores its URL (including proxy prefix) and API key as one Key
 Test the draft and check the returned instance before saving. Forget clears that record but
 keeps the integration. Removal clears it before dropping the UUID. If Keychain is locked,
 the installation stays available for retry. Neither action modifies Sonarr.
+
+### Sonarr search interaction notes (#113 and #114)
+
+Keep a tap on a season for expanding its episodes and a tap on an episode for navigation.
+When search lands, give each eligible row a visible More menu with named actions and
+VoiceOver labels. Show the same actions on long press. On compact screens, a trailing
+swipe can offer Interactive Search, with full swipe disabled. Never start a download
+from a gesture alone. Keep the actions out of menus until they work.
+
+- #114: Interactive Search opens ranked releases for that episode or season without grabbing anything.
+- #113: Automatic Search asks Sonarr to choose. Show the server and scope before running a broad
+  search, prevent repeat submissions, and distinguish command completion from a grab.
+- #105 owns editing the monitoring indicators. Keep them read-only until then.

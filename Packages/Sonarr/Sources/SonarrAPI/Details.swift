@@ -15,6 +15,7 @@ public struct Artwork: Decodable, Sendable {
 }
 public struct Season: Decodable, Sendable {
 	public let seasonNumber: Int
+	public let monitored: Bool?
 	public let statistics: ProgressStats?
 	public let images: [Artwork]?
 }

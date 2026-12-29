@@ -8,7 +8,7 @@ struct Choices: Codable, Equatable, Sendable {
 	enum Filter: String, CaseIterable, Codable { case all, monitored, unmonitored, continuing, ended, missing }
 	var order = Order.title
 	var filter = Filter.all
-	var posters = false
+	var posters = true
 
 	func visible(_ shows: [Series], search: String) -> [Series] {
 		let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -89,25 +89,27 @@ struct LibraryView: View {
 	var body: some View {
 		ScrollView {
 			if let problem = model.problem {
-				ProblemView(problem: problem) { retry = UUID() }
+				ProblemView(problem: problem) { retry = UUID() }.padding(.horizontal)
 			}
 			if let shows = model.shows {
 				if shows.isEmpty {
 					ContentUnavailableView("No series in this library", systemImage: "tv")
-				} else if results.isEmpty && filtered {
-					ContentUnavailableView.search(text: model.search)
 				} else {
-					let columns =
-						model.choices.posters ? [GridItem(.adaptive(minimum: 145), alignment: .top)] : [GridItem(.flexible())]
-					LazyVGrid(columns: columns, spacing: 16) {
-						ForEach(results) { show in
-							Button {
-								model.selected = show.id
-							} label: {
-								SeriesRow(show: show, model: model)
-							}.buttonStyle(.plain)
+					controls
+					if results.isEmpty && filtered {
+						ContentUnavailableView {
+							Label("No matching series", systemImage: "magnifyingglass")
+						} description: {
+							Text("Try a different title or filter.")
+						} actions: {
+							Button("Clear Search and Filters") {
+								model.search = ""
+								model.choices.filter = .all
+							}
 						}
-					}.padding()
+					} else {
+						collection
+					}
 				}
 			} else if model.problem == nil {
 				ProgressView("Loading series")
@@ -115,15 +117,15 @@ struct LibraryView: View {
 		}
 		.searchable(text: $model.search, prompt: "Titles and aliases")
 		.toolbar {
-			Menu("Library options", systemImage: "line.3.horizontal.decrease") {
-				Toggle("Posters", isOn: $model.choices.posters)
-				Picker("Sort", selection: $model.choices.order) {
-					ForEach(Choices.Order.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+			Menu("Sort series", systemImage: "arrow.up.arrow.down") {
+				Picker("Sort by", selection: $model.choices.order) {
+					Text("Title").tag(Choices.Order.title)
+					Text("Recently Added").tag(Choices.Order.added)
+					Text("Next Airing").tag(Choices.Order.airing)
+					Text("Largest First").tag(Choices.Order.size)
+					Text("Progress").tag(Choices.Order.progress)
 				}
-				Picker("Filter", selection: $model.choices.filter) {
-					ForEach(Choices.Filter.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-				}
-				Button("Refresh") { retry = UUID() }
+				Button("Refresh", systemImage: "arrow.clockwise") { retry = UUID() }
 			}
 		}
 		.refreshable { await model.refresh() }
@@ -137,9 +139,52 @@ struct LibraryView: View {
 			filtered = true
 		}
 		.navigationDestination(item: $model.selected) { id in
-			if let show = model.shows?.first(where: { $0.id == id }) { SeriesDetails(show: show, client: model.client) }
+			if let show = model.shows?.first(where: { $0.id == id }) { SeriesDetails(show: show, library: model) }
 		}
 	}
+	@Environment(\.dynamicTypeSize) private var size
+	private var grid: Bool { model.choices.posters && !size.isAccessibilitySize }
+	private var controls: some View {
+		let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+		return layout {
+			Menu {
+				Picker("Filter", selection: $model.choices.filter) {
+					ForEach(Choices.Filter.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+				}
+			} label: {
+				HStack(spacing: 6) {
+					Text(model.choices.filter == .all ? "All Series" : model.choices.filter.rawValue.capitalized)
+						.font(.headline)
+					Text(results.count, format: .number).foregroundStyle(.secondary).monospacedDigit()
+					Image(systemName: "chevron.down").font(.caption.bold())
+				}.frame(minHeight: 44)
+			}.tint(.primary).accessibilityHint("Filter series")
+			if !size.isAccessibilitySize {
+				Spacer()
+				Picker("Layout", selection: $model.choices.posters) {
+					Image(systemName: "square.grid.2x2").accessibilityLabel("Posters").tag(true)
+					Image(systemName: "list.bullet").accessibilityLabel("List").tag(false)
+				}.pickerStyle(.segmented).frame(width: 104)
+			}
+		}.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
+	}
+
+	private var collection: some View {
+		let columns =
+			grid
+			? [GridItem(.adaptive(minimum: 145, maximum: 240), spacing: 16, alignment: .top)]
+			: [GridItem(.flexible())]
+		return LazyVGrid(columns: columns, spacing: grid ? 22 : 12) {
+			ForEach(results) { show in
+				Button {
+					model.selected = show.id
+				} label: {
+					SeriesRow(show: show, model: model, grid: grid)
+				}.buttonStyle(.plain)
+			}
+		}.padding(.horizontal).padding(.bottom)
+	}
+
 	private struct FilterKey: Equatable {
 		let search: String
 		let choices: Choices
@@ -147,28 +192,5 @@ struct LibraryView: View {
 	}
 	@concurrent private static func filter(_ shows: [Series], _ search: String, _ choices: Choices) async -> [Series] {
 		choices.visible(shows, search: search)
-	}
-}
-
-private struct SeriesRow: View {
-	let show: Series
-	let model: Library
-	var body: some View {
-		let layout = model.choices.posters ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
-		layout {
-			Poster(id: show.id, library: model).frame(width: model.choices.posters ? nil : 64)
-			VStack(alignment: .leading) {
-				Text(show.title).font(.headline)
-				Text(
-					[show.year.map(String.init), show.status, show.monitored ? "Monitored" : "Unmonitored"]
-						.compactMap { $0 }.joined(separator: " · "))
-				if let date = show.nextAiring { Text("Next: \(String(date.prefix(10)))") }
-				if let stats = show.statistics {
-					if let fraction = stats.fraction { ProgressView(value: fraction).accessibilityLabel("Progress") }
-					Text("\(stats.missing) missing")
-					if let size = stats.sizeOnDisk { Text(size, format: .byteCount(style: .file)) }
-				}
-			}.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
-		}.contentShape(Rectangle()).accessibilityElement(children: .combine)
 	}
 }

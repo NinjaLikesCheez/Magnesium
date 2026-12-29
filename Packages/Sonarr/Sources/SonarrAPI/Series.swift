@@ -26,5 +26,6 @@ public struct ProgressStats: Decodable, Sendable {
 
 extension Client {
 	public func series() async throws -> [Series] { try await get("series") }
-	public func poster(_ id: Int) async throws -> Data { try await fetch("mediacover/\(id)/poster-250.jpg") }
+	public func poster(_ id: Int) async throws -> Data { try await fetch("mediacover/\(id)/poster.jpg") }
+	public func fanart(_ id: Int) async throws -> Data { try await fetch("mediacover/\(id)/fanart.jpg") }
 }
