@@ -47,6 +47,7 @@ struct Choices: Codable, Equatable, Sendable {
 	let client: Client
 	let covers = Covers()
 	private let key: String
+	let installation: UUID
 	private let defaults: UserDefaults
 	private var request: UUID?
 	private(set) var revision = UUID()
@@ -58,9 +59,21 @@ struct Choices: Codable, Equatable, Sendable {
 	static func preferenceKey(_ id: UUID) -> String { "Sonarr.library.\(id)" }
 	init(id: UUID, client: Client, defaults: UserDefaults = .standard) {
 		self.client = client
+		installation = id
 		self.defaults = defaults
 		key = Self.preferenceKey(id)
 		choices = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Choices.self, from: $0) } ?? Choices()
+	}
+	func reconcile(_ show: Series) {
+		request = nil
+		var current = shows ?? []
+		if let index = current.firstIndex(where: { $0.id == show.id }) {
+			current[index] = show
+		} else {
+			current.append(show)
+		}
+		shows = current
+		revision = UUID()
 	}
 	func stop() { request = nil }
 	func refresh() async {

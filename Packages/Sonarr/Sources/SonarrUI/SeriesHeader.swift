@@ -4,44 +4,101 @@ import SwiftUI
 struct SeriesHeader: View {
 	let show: Series
 	let library: Library
-	@Environment(\.dynamicTypeSize) private var size
+
 	@Environment(\.scenePhase) private var phase
 	@State private var backdrop: CGImage?
+	var body: some View {
+		VStack(alignment: .leading, spacing: 12) {
+			SeriesHero(
+				title: show.title,
+				facts: [show.subtitle, show.network, show.runtime.flatMap { $0 > 0 ? "\($0) min" : nil }, show.certification],
+				overview: show.overview
+			) {
+				if let backdrop { Image(decorative: backdrop, scale: 1).resizable().scaledToFill() }
+			} poster: {
+				Poster(id: show.id, library: library)
+			}
+			HStack {
+				Label(
+					show.monitored ? "Monitored" : "Unmonitored",
+					systemImage: show.monitored ? "bookmark.fill" : "bookmark.slash"
+				)
+				.font(.caption)
+				EpisodeProgress(stats: show.statistics)
+
+			}.padding(.horizontal, 20)
+		}.labelStyle(.titleAndIcon)
+			.task(id: phase == .active ? show.id : nil) {
+				guard phase == .active else { return }
+				let image = try? await library.covers.image(show.id, client: library.client, kind: .fanart)
+				if !Task.isCancelled { backdrop = image }
+			}
+	}
+}
+
+struct AddSeriesHeader: View {
+	let show: LookupHit.Record
+	var body: some View {
+		let count = show.seasons?.filter { $0.seasonNumber > 0 }.count
+		SeriesHero(
+			title: show.title,
+			facts: [
+				show.year.map(String.init), show.status?.capitalized, show.network, show.originalLanguage?.name,
+				count.map { $0 == 1 ? "1 season" : "\($0) seasons" },
+			], overview: show.overview
+		) {
+			AsyncImage(url: show.fanart) { phase in
+				if let image = phase.image { image.resizable().scaledToFill() }
+			}
+		} poster: {
+			AsyncImage(url: show.poster) { image in
+				image.resizable().scaledToFill()
+			} placeholder: {
+				Color.white.opacity(0.1).overlay { Image(systemName: "tv") }
+			}
+		}
+	}
+}
+
+private struct SeriesHero<Backdrop: View, Cover: View>: View {
+	let title: String
+	let facts: [String?]
+	let overview: String?
+	@ViewBuilder let backdrop: () -> Backdrop
+	@ViewBuilder let poster: () -> Cover
+	@Environment(\.dynamicTypeSize) private var size
 	@State private var expanded = false
 	@State private var fullHeight: CGFloat = 0
 	@State private var limitedHeight: CGFloat = 0
 
 	var body: some View {
-		VStack(alignment: .leading, spacing: 14) {
-			if let backdrop {
-				Color.clear.frame(height: 156).overlay {
-					Image(decorative: backdrop, scale: 1).resizable().scaledToFill()
-				}.clipped().mask(LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom))
-					.padding(.horizontal, -20).padding(.bottom, -56).accessibilityHidden(true)
-			}
+		VStack(alignment: .leading, spacing: 16) {
 			let layout =
 				size.isAccessibilitySize
 				? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-				: AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+				: AnyLayout(HStackLayout(alignment: .bottom, spacing: 16))
 			layout {
-				Poster(id: show.id, library: library).frame(width: 116, height: 174)
+				poster().frame(width: 96, height: 144).clipShape(RoundedRectangle(cornerRadius: 10)).accessibilityHidden(true)
 				VStack(alignment: .leading, spacing: 6) {
-					Text(show.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-					Text(show.subtitle).font(.subheadline).foregroundStyle(.secondary)
-					if let network = show.network { Text(network).font(.subheadline.weight(.medium)) }
-					if let runtime = show.runtime, runtime > 0 {
-						Text(["\(runtime) min", show.certification].compactMap { $0 }.joined(separator: " · ")).font(.caption)
-							.foregroundStyle(.secondary)
-					}
-					Label(
-						show.monitored ? "Monitored" : "Unmonitored",
-						systemImage: show.monitored ? "bookmark.fill" : "bookmark.slash"
-					)
-					.font(.caption)
-					EpisodeProgress(stats: show.statistics)
-				}.padding(.top, backdrop == nil || size.isAccessibilitySize ? 0 : 40)
+					Text(title).font(.title.bold()).accessibilityAddTraits(.isHeader)
+					Text(facts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")).font(
+						.subheadline.weight(.medium)
+					).foregroundStyle(.white.opacity(0.9))
+				}.fixedSize(horizontal: false, vertical: true)
 			}
-			if let overview = show.overview, !overview.isEmpty {
+			.foregroundStyle(.white)
+			.padding(20)
+			.frame(maxWidth: .infinity, minHeight: 296, alignment: .bottomLeading)
+			.background {
+				Color(white: 0.18).overlay { backdrop() }.clipped()
+					.overlay {
+						LinearGradient(
+							colors: [.black.opacity(0.08), .black.opacity(0.35), .black.opacity(0.95)], startPoint: .top,
+							endPoint: .bottom)
+					}
+					.accessibilityHidden(true)
+			}
+			if let overview, !overview.isEmpty {
 				VStack(alignment: .leading, spacing: 0) {
 					Text(overview).font(.subheadline).lineLimit(expanded || size.isAccessibilitySize ? nil : 3)
 						.frame(maxWidth: .infinity, alignment: .leading)
@@ -62,17 +119,14 @@ struct SeriesHeader: View {
 								.hidden()
 						}
 					if !size.isAccessibilitySize, fullHeight > limitedHeight + 1 {
-						Button(expanded ? "Show Less" : "Read More") { expanded.toggle() }
+						Button(expanded ? "Show Less" : "Show More") { expanded.toggle() }
 							.font(.subheadline.weight(.medium)).frame(minHeight: 44).buttonStyle(.borderless)
 					}
 				}
+
+				.padding(.horizontal, 20)
 			}
-		}.labelStyle(.titleAndIcon).padding(.horizontal, 20)
-			.task(id: phase == .active ? show.id : nil) {
-				guard phase == .active else { return }
-				let image = try? await library.covers.image(show.id, client: library.client, kind: .fanart)
-				if !Task.isCancelled { backdrop = image }
-			}
+		}
 	}
 }
 

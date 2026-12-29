@@ -14,6 +14,7 @@ extension ModuleDefinition {
 			cleanup: { id in
 				try Vault(id: id, store: store).forget()
 				UserDefaults.standard.removeObject(forKey: Library.preferenceKey(id))
+				UserDefaults.standard.removeObject(forKey: AddSeriesForm.preferenceKey(id))
 				UserDefaults.standard.removeObject(forKey: ScheduleSettings.key(id))
 			},
 			make: { id in

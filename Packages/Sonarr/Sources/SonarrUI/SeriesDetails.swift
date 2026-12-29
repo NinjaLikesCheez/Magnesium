@@ -64,6 +64,9 @@ struct SeriesDetails: View {
 					.listRowBackground(Color.clear)
 					.listRowSeparator(.hidden)
 			}
+			#if os(iOS)
+				.listSectionMargins(.horizontal, 0)
+			#endif
 			if let issue = model.metadataProblem { ProblemView(problem: issue) { retry = UUID() } }
 			if let issue = model.fileProblem { Section("Files") { ProblemView(problem: issue) { retry = UUID() } } }
 			if let issue = model.episodeProblem { Section("Episodes") { ProblemView(problem: issue) { retry = UUID() } } }
@@ -90,6 +93,7 @@ struct SeriesDetails: View {
 		.navigationTitle("Series")
 		#if os(iOS)
 			.navigationBarTitleDisplayMode(.inline)
+			.contentMargins(.top, 0, for: .scrollContent)
 		#endif
 		.toolbar {
 			NavigationLink {

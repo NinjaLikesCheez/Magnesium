@@ -80,7 +80,7 @@ struct LookupSheet: View {
 							}.buttonStyle(.plain)
 						} else {
 							NavigationLink {
-								LookupCard(hit: hit, installed: false).padding()
+								AddSeriesForm(hit: hit, library: library, open: open)
 							} label: {
 								LookupCard(hit: hit, installed: false)
 							}
