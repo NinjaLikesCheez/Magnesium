@@ -57,3 +57,18 @@ import Testing
 	#expect(compact > 0 && compact <= 0.55)
 	#expect(HeroFade.fadeStart(height: 0, caption: 500) == 0)
 }
+
+@MainActor @Test func seriesArtworkCollapsesAtTheCurrentBarHeightAndReopensOnPull() {
+	let artwork = SeriesArtwork()
+	artwork.barHeight = 110
+	artwork.bottom = 111
+	#expect(!artwork.collapsed)
+	artwork.bottom = 110
+	#expect(artwork.collapsed)
+	artwork.barHeight = 64
+	#expect(!artwork.collapsed)
+	artwork.bottom = 0
+	#expect(artwork.collapsed)
+	artwork.bottom = 460
+	#expect(!artwork.collapsed)
+}

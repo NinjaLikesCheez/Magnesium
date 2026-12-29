@@ -8,17 +8,25 @@ struct SeriesHeader: View {
 	let information: () -> Void
 
 	@Environment(\.scenePhase) private var phase
-	@State private var backdrop: CGImage?
+	let artwork: SeriesArtwork
 	var body: some View {
 		VStack(alignment: .leading, spacing: 12) {
 			SeriesHero(
 				title: show.title,
 				facts: [show.subtitle, show.network, show.runtime.flatMap { $0 > 0 ? "\($0) min" : nil }, show.certification],
-				overview: show.overview
+				overview: show.overview, artwork: artwork
 			) {
-				if let backdrop { Image(decorative: backdrop, scale: 1).resizable().scaledToFill() }
+				if let backdrop = artwork.backdrop { Image(decorative: backdrop, scale: 1).resizable().scaledToFill() }
 			} poster: {
-				Poster(id: show.id, library: library)
+				if let poster = artwork.poster {
+					Button {
+						artwork.selection = .init(image: poster, label: "Series poster")
+					} label: {
+						Image(decorative: poster, scale: 1).resizable().scaledToFit()
+					}.buttonStyle(.plain).accessibilityLabel("View poster full screen")
+				} else {
+					Color.white.opacity(0.1).overlay { Image(systemName: "tv") }.accessibilityHidden(true)
+				}
 			}
 			ViewThatFits(in: .horizontal) {
 				HStack { controls }
@@ -28,7 +36,12 @@ struct SeriesHeader: View {
 			.task(id: phase == .active ? show.id : nil) {
 				guard phase == .active else { return }
 				let image = try? await library.covers.image(show.id, client: library.client, kind: .fanart)
-				if !Task.isCancelled { backdrop = image }
+				if !Task.isCancelled { artwork.backdrop = image }
+			}
+			.task(id: phase == .active ? show.id : nil) {
+				guard phase == .active else { return }
+				let image = try? await library.covers.image(show.id, client: library.client)
+				if !Task.isCancelled { artwork.poster = image }
 			}
 	}
 }
@@ -75,6 +88,7 @@ struct SeriesHero<Backdrop: View, Cover: View>: View {
 	let title: String
 	let facts: [String?]
 	let overview: String?
+	var artwork: SeriesArtwork?
 	@ViewBuilder let backdrop: () -> Backdrop
 	@ViewBuilder let poster: () -> Cover
 	@Environment(\.dynamicTypeSize) private var size
@@ -84,19 +98,22 @@ struct SeriesHero<Backdrop: View, Cover: View>: View {
 	@State private var limitedHeight: CGFloat = 0
 
 	var body: some View {
+		let pinned = artwork?.pinned == true
 		VStack(alignment: .leading, spacing: 16) {
 			let layout =
 				size.isAccessibilitySize
 				? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
 				: AnyLayout(HStackLayout(alignment: .bottom, spacing: 16))
 			layout {
-				poster().frame(width: 96, height: 144).clipShape(RoundedRectangle(cornerRadius: 10)).accessibilityHidden(true)
+				poster().frame(width: 96, height: 144).clipShape(RoundedRectangle(cornerRadius: 10)).accessibilityHidden(
+					artwork == nil)
 				VStack(alignment: .leading, spacing: 6) {
 					Text(title).font(.title.bold()).accessibilityAddTraits(.isHeader)
 					Text(facts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")).font(
 						.subheadline.weight(.medium)
 					).foregroundStyle(.white.opacity(0.9))
 				}.fixedSize(horizontal: false, vertical: true)
+					.allowsHitTesting(false)
 					.onGeometryChange(for: CGFloat.self) {
 						$0.size.height
 					} action: {
@@ -107,9 +124,23 @@ struct SeriesHero<Backdrop: View, Cover: View>: View {
 			.padding(20)
 			.frame(maxWidth: .infinity, minHeight: 350, alignment: .bottomLeading)
 			.background {
-				Color(white: 0.18).overlay { backdrop() }.clipped()
-					.overlay { HeroFade(captionHeight: captionHeight) }
-					.accessibilityHidden(true)
+				if !pinned {
+					Color(white: 0.18).overlay { backdrop() }.clipped().accessibilityHidden(true)
+				}
+				HeroFade(captionHeight: captionHeight)
+				if let artwork, let image = artwork.backdrop {
+					Button {
+						artwork.selection = .init(image: image, label: "Series artwork")
+					} label: {
+						Color.clear.contentShape(Rectangle())
+					}.buttonStyle(.plain).accessibilityLabel("View header artwork full screen")
+				}
+			}
+			.onGeometryChange(for: CGFloat.self) { proxy in
+				guard pinned else { return 0 }
+				return max(0, proxy.frame(in: .named(SeriesArtwork.space)).maxY)
+			} action: { bottom in
+				if pinned { artwork?.bottom = bottom }
 			}
 			if let overview, !overview.isEmpty {
 				VStack(alignment: .leading, spacing: 0) {
@@ -167,18 +198,6 @@ struct HeroFade: View {
 		GeometryReader { proxy in
 			let start = Self.fadeStart(height: proxy.size.height, caption: captionHeight)
 			let emphasized = reduceTransparency || contrast == .increased
-			if !reduceTransparency {
-				Rectangle().fill(.ultraThinMaterial)
-					.mask(
-						LinearGradient(
-							stops: [
-								.init(color: .black, location: 0),
-								.init(color: .black.opacity(0.85), location: min(start, 0.22)),
-								.init(color: .clear, location: min(start, 0.40)),
-								.init(color: .clear, location: start),
-								.init(color: .black, location: min(start + 0.36, 1)),
-							], startPoint: .top, endPoint: .bottom))
-			}
 			LinearGradient(
 				stops: [
 					.init(color: .clear, location: start),
@@ -189,5 +208,101 @@ struct HeroFade: View {
 	}
 	nonisolated static func fadeStart(height: CGFloat, caption: CGFloat) -> CGFloat {
 		max(0, min(0.55, 1 - (caption + 120) / max(1, height)))
+	}
+}
+
+@Observable @MainActor final class SeriesArtwork {
+	struct Selection: Identifiable {
+		let id = UUID()
+		let image: CGImage
+		let label: LocalizedStringKey
+	}
+
+	nonisolated static let space = "SeriesDetailsViewport"
+	#if os(iOS)
+		let pinned = true
+	#else
+		let pinned = false
+	#endif
+	var bottom: CGFloat = 350 {
+		didSet { updateCollapse() }
+	}
+	var barHeight: CGFloat = 0 {
+		didSet { updateCollapse() }
+	}
+	private(set) var collapsed = false
+
+	// Only invalidate the season list when the title crosses the navigation bar.
+	private func updateCollapse() {
+		collapsed = bottom <= barHeight
+	}
+
+	var backdrop: CGImage?
+	var poster: CGImage?
+	var selection: Selection?
+}
+
+#if os(iOS)
+	struct SeriesBarFade: View {
+		let artwork: SeriesArtwork
+
+		var body: some View {
+			Rectangle().fill(.thickMaterial)
+				.frame(height: artwork.barHeight + 24)
+				.mask {
+					VStack(spacing: 0) {
+						Color.black
+						LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+							.frame(height: 24)
+					}
+				}
+				.opacity(min(1, max(0, 1 - (artwork.bottom - artwork.barHeight) / 64)))
+				.allowsHitTesting(false)
+				.accessibilityHidden(true)
+		}
+	}
+
+	struct SeriesBackdrop: View {
+		let artwork: SeriesArtwork
+
+		var body: some View {
+			// Keep the upper edge fixed even when the refresh control moves the first row.
+			Color(white: 0.18)
+				.frame(height: artwork.bottom)
+				.overlay {
+					if let image = artwork.backdrop {
+						Image(decorative: image, scale: 1).resizable().scaledToFill()
+					}
+				}
+				.overlay(alignment: .top) {
+					LinearGradient(colors: [.black.opacity(0.65), .clear], startPoint: .top, endPoint: .bottom)
+						.frame(height: 180)
+				}
+				.clipped()
+				.allowsHitTesting(false)
+				.accessibilityHidden(true)
+		}
+	}
+#endif
+
+struct SeriesArtworkViewer: View {
+	let selection: SeriesArtwork.Selection
+	@Environment(\.dismiss) private var dismiss
+
+	var body: some View {
+		ZStack {
+			Color.black.ignoresSafeArea()
+			Image(decorative: selection.image, scale: 1).resizable().scaledToFit()
+				.accessibilityLabel(selection.label)
+		}
+		.overlay(alignment: .topTrailing) {
+			Button("Close", systemImage: "xmark") { dismiss() }
+				.labelStyle(.iconOnly)
+				#if !os(visionOS)
+					.buttonStyle(.glass)
+				#endif
+				.controlSize(.large).padding()
+		}
+		.preferredColorScheme(.dark)
 	}
 }
