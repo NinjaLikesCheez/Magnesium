@@ -209,6 +209,9 @@ private struct QueueInformation: View {
 				facts: [row.context, row.quality?.quality?.name, row.downloadClient])
 			Section { QueueProgress(row: row) }
 			if let issue = row.errorMessage { Text(issue).foregroundStyle(.red) }
+			if row.errorMessage != nil || row.trackedDownloadStatus == "warning" || row.statusMessages?.isEmpty == false {
+				NavigationLink("Remote Path Mappings") { RemotePaths(client: library.client, server: library.serverName) }
+			}
 			ForEach(Array((row.statusMessages ?? []).enumerated()), id: \.offset) { _, notice in
 				Text(([notice.title].compactMap { $0 } + (notice.messages ?? [])).joined(separator: "\n"))
 			}
