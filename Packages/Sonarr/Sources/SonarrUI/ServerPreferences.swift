@@ -5,19 +5,25 @@ struct ServerPreferences: View {
 	let client: Client
 	let server: String
 	let section: ServerConfig
-	@State private var draft: SettingsDraft?
+	@State var examples: [String: String]?
+	@State var previewFailure: String?
+	@State var previewing = false
+	@State private var revision = UUID()
+	@State var draft: SettingsDraft?
 	@State private var languages: [Named] = []
 	@State private var busy = false
 	@State private var review = false
 	@State private var message: String?
 	@State private var uncertain = false
 	@State private var errors: [String: String] = [:]
+	private struct PreviewKey: Equatable { let values: [String: String]?; let revision: UUID }
 	var body: some View {
 		Form {
 			if let message { Text(message) }
 			if let draft {
 				switch section {
 				case .ui: web
+				case .naming: naming
 				}
 				Button("Review Changes") { review = true }
 					.disabled(draft.changed.isEmpty || uncertain)
@@ -27,6 +33,7 @@ struct ServerPreferences: View {
 			if draft == nil || uncertain { Button("Reload Settings") { Task { await load() } } }
 		}.disabled(busy)
 			.task { await load() }
+			.task(id: PreviewKey(values: draft?.values, revision: revision)) { await preview() }
 			.confirmationDialog("Save changes on \(server)?", isPresented: $review, titleVisibility: .visible) {
 				Button("Save") { Task { await save() } }
 			} message: {
@@ -54,6 +61,7 @@ struct ServerPreferences: View {
 		defer { busy = false }
 		do {
 			self.draft = try await client.saveSettings(draft)
+			revision = UUID()
 			message = "Saved and verified on \(server)."
 		} catch Failure.validation(let issues) {
 			message = "Check your changes. Sonarr rejected the settings."

@@ -2,7 +2,7 @@ import CoreFoundation
 import Foundation
 
 public enum ServerConfig: String, Sendable {
-	case ui
+	case ui, naming
 }
 
 public enum ConfigError: Error { case outdated, unconfirmed }
@@ -67,5 +67,14 @@ extension Client {
 			draft.changed.allSatisfy({ saved.values[$0] == draft.values[$0] })
 		else { throw ConfigError.unconfirmed }
 		return saved
+	}
+}
+
+extension Client {
+	public func namingExamples(_ draft: SettingsDraft) async throws -> [String: String] {
+		guard draft.section == .naming else { throw Failure.invalidResponse }
+		let query = draft.values.keys.sorted().map { URLQueryItem(name: $0, value: draft.values[$0]) }
+		let samples: [String: String?] = try await get("config/naming/examples", query: query)
+		return samples.compactMapValues { $0 }
 	}
 }
