@@ -4,13 +4,24 @@ import Observation
 import SwiftUI
 @_exported import TorrentManager
 
+extension ModuleDefinition {
+	public static func torrents(defaults: UserDefaults, keychain: any Keychain = SystemKeychain()) -> Self {
+		Self(
+			id: "torrents", title: "Torrents", systemImage: "arrow.down.circle", summary: "Deluge servers",
+			migrate: {
+				let preferences = TorrentPreferences(userDefaults: defaults, keychain: keychain)
+				return !preferences.servers.isEmpty
+			},
+			make: { _ in
+				TorrentModule(preferences: .init(userDefaults: defaults, keychain: keychain))
+			}
+		)
+	}
+}
+
 @MainActor
 @Observable
-public final class TorrentModule: MagnesiumFeatureModule, Equatable, Hashable {
-	public typealias EntryPoint = TorrentsListFlow
-	public typealias SettingsFlow = TorrentSettingsFlow
-	public typealias OnboardingFlow = TorrentOnboardingFlow
-
+public final class TorrentModule: MagnesiumFeatureModule {
 	let session: TorrentSession
 	let preferences: TorrentPreferences
 	private(set) var manager: TorrentManager
@@ -41,9 +52,9 @@ public final class TorrentModule: MagnesiumFeatureModule, Equatable, Hashable {
 		}
 	}
 
-	public let name: String = "Torrent"
-
-	public var icon: Image { Image(systemName: "square.and.arrow.down") }
+	public func root(name: String, menu: AnyView) -> some View {
+		TorrentRoot(module: self, menu: menu)
+	}
 
 	public var entry: TorrentsListFlow {
 		.init(session: session, preferences: preferences, manager: manager)
@@ -76,13 +87,5 @@ public final class TorrentModule: MagnesiumFeatureModule, Equatable, Hashable {
 	public func reset() throws {
 		try preferences.reset()
 		session.reset()
-	}
-
-	public nonisolated static func == (lhs: TorrentModule, rhs: TorrentModule) -> Bool {
-		ObjectIdentifier(lhs) == ObjectIdentifier(rhs)
-	}
-
-	nonisolated public func hash(into hasher: inout Hasher) {
-		hasher.combine(ObjectIdentifier(self))
 	}
 }

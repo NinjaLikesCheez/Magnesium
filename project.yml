@@ -1,6 +1,8 @@
 name: Magnesium
 options:
   minimumXcodeGenVersion: 2.42.0
+  deploymentTarget:
+    iOS: "26.0"
   postGenCommand: mkdir -p Magnesium.xcodeproj/project.xcworkspace/xcshareddata/swiftpm && cp config/Package.resolved Magnesium.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 configFiles:
   Debug: config/Debug.xcconfig
@@ -13,22 +15,18 @@ packages:
     path: Packages/Common
   MagnesiumModule:
     path: Packages/MagnesiumModule
+  SonarrUI:
+    path: Packages/Sonarr
+  RadarrUI:
+    path: Packages/Radarr
+  LidarrUI:
+    path: Packages/Lidarr
+  ProwlarrUI:
+    path: Packages/Prowlarr
   #### Remote Packages ####
-  Deluge:
-    # path: ../Deluge-Swift
-    url: https://github.com/NinjaLikesCheez/Deluge-Swift
-    from: 2.0.1
-  QBittorrent:
-    # path: ../QBittorrent-Swift
-    url: https://github.com/NinjaLikesCheez/QBittorrent-Swift
-    exactVersion: 0.0.2
   swift-navigation:
     url: https://github.com/pointfreeco/swift-navigation
     from: 2.4.1
-  ObservableDefaults:
-    # path: ../../fatbobman/ObservableDefaults
-    url: https://github.com/fatbobman/ObservableDefaults
-    from: 1.7.0
   Logging:
     url: https://github.com/apple/swift-log
     from: 1.6.2
@@ -39,8 +37,8 @@ targets:
   Magnesium:
     type: application
     supportedDestinations: [iOS]
-    deploymentTarget:
-      iOS: 26
+    settings:
+      SWIFT_VERSION: "6.0"
     sources:
       - Sources/Magnesium
     # Build settings (bundle ID, signing, display name, ...) live in the xcconfig files below —
@@ -62,10 +60,11 @@ targets:
           - CommonUI
       - package: TorrentUI
       - package: MagnesiumModule
-      - package: Deluge
-      - package: QBittorrent
+      - package: SonarrUI
+      - package: RadarrUI
+      - package: LidarrUI
+      - package: ProwlarrUI
       - package: Logging
-      - package: ObservableDefaults
       - package: swift-navigation
         products:
           - SwiftNavigation

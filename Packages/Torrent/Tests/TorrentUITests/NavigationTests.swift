@@ -1,5 +1,6 @@
 import Common
 import Foundation
+import MagnesiumModule
 import Testing
 
 @testable import TorrentTestSupport
@@ -8,6 +9,30 @@ import Testing
 @MainActor
 @Suite("Torrent navigation")
 struct NavigationTests {
+	@Test func upgradeAndReinstallPreserveServerAndCredentials() throws {
+		let suite = UUID().uuidString
+		let defaults = try #require(UserDefaults(suiteName: suite))
+		defer { defaults.removePersistentDomain(forName: suite) }
+		let keychain = InMemoryKeychain()
+		let preferences = TorrentPreferences(userDefaults: defaults, keychain: keychain)
+		let server = TestDataFactory.createServer()
+		try preferences.addOrUpdate(server: server)
+		preferences.selectedServerID = server.id
+
+		let catalog: [ModuleDefinition] = [.torrents(defaults: defaults, keychain: keychain)]
+		let upgraded = IntegrationStore(catalog: catalog, defaults: defaults)
+		let item = try #require(upgraded.selected)
+		#expect(upgraded.available.isEmpty)
+		upgraded.remove(item.id)
+
+		let relaunched = IntegrationStore(catalog: catalog, defaults: defaults)
+		#expect(relaunched.selected == nil)
+		#expect(relaunched.add("torrents") != nil)
+		let restored = TorrentPreferences(userDefaults: defaults, keychain: keychain)
+		#expect(restored.selectedServerID == server.id)
+		#expect(try restored.getSelectedServer() == server)
+	}
+
 	@Test func onlyVisibleSelectionsAreActionable() {
 		let rows = TestDataFactory.createMultipleTorrents(count: 2)
 		let model = TorrentListView.Model()

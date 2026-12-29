@@ -100,7 +100,7 @@ let package = Package(
 		),
 		.testTarget(
 			name: "TorrentUITests",
-			dependencies: ["TorrentUI", "TorrentTestSupport", "Common"]
+			dependencies: ["TorrentUI", "TorrentTestSupport", "Common", "MagnesiumModule"]
 		),
 		.testTarget(
 			name: "TorrentCoreTests",
