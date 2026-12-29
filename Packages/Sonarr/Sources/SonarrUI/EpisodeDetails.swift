@@ -39,6 +39,7 @@ struct EpisodeDetails: View {
 					Text(date)
 				}
 				EpisodeStatus(episode: episode)
+				InteractiveButton(library: library, scope: .episode(seriesID, episode.id))
 				if activitySeries == nil { EpisodeSearchButton(jobs: library.jobs, id: episode.id) }
 				Button(action: toggle) {
 					Label(monitored ? "Monitored" : "Unmonitored", systemImage: monitored ? "bookmark.fill" : "bookmark")

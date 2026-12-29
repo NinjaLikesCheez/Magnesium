@@ -40,7 +40,10 @@ struct QueueView: View {
 				Button("Load More") { Task { await load(false) } }
 			}
 		}
-		.toolbar { ActivityFilters(value: $filter, baseline: QueueFilter()) { draft in filters(draft) } }
+		.toolbar {
+			InteractiveButton(library: library, scope: .rss)
+			ActivityFilters(value: $filter, baseline: QueueFilter()) { draft in filters(draft) }
+		}
 		.refreshable { await load(true) }
 		.task(id: Request(filter: filter, active: phase == .active, revision: library.jobs.revision)) {
 			guard phase == .active else { return }
