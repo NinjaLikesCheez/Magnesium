@@ -12,6 +12,7 @@ on:
       - "Magnesium.xctestplan"
       - ".swift-format"
       - ".swiftlint.yml"
+      - ".github/ci/**"
       - ".github/workflows/ci.yml"
   pull_request:
     branches: [main]
@@ -32,6 +33,27 @@ env:
   XCODE_VERSION: latest-stable
 
 jobs:
+  changes:
+    name: Select affected tests
+    runs-on: ubuntu-latest
+    outputs:
+      packages: ${{ steps.select.outputs.packages }}
+      app: ${{ steps.select.outputs.app }}
+      build: ${{ steps.select.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Include the PR merge commit's first parent (the base being tested).
+          fetch-depth: 2
+      - name: Check test selection rules
+        run: python3 -m unittest discover -s .github/ci
+      - name: Select test targets
+        id: select
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: python3 .github/ci/select_tests.py "$BASE_SHA" | tee -a "$GITHUB_OUTPUT"
+
   lint:
     name: Lint (swift-format, SwiftLint)
     runs-on: macos-26
@@ -57,23 +79,13 @@ jobs:
 
   package-tests:
     name: Test package (${{ matrix.package }})
+    needs: changes
+    if: needs.changes.outputs.packages != '[]'
     runs-on: macos-26
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # Scheme names SwiftPM autogenerates aren't uniform: a single-product package
-          # (MagnesiumModule) gets one scheme matching the package name, already configured
-          # for the test action. A package with more than one product (Common) or none
-          # matching its own name (Torrent) instead gets a "<Package>-Package" umbrella
-          # scheme that bundles every target, tests included — the per-product schemes in
-          # that case are build-only.
-          - package: Common
-            scheme: Common-Package
-          - package: MagnesiumModule
-            scheme: MagnesiumModule
-          - package: Torrent
-            scheme: Torrent-Package
+        include: ${{ fromJSON(needs.changes.outputs.packages) }}
     steps:
       - uses: actions/checkout@v4
 
@@ -101,15 +113,21 @@ jobs:
       # `swift test`, which would otherwise build and run natively as a macOS process.
       - name: xcodebuild test
         working-directory: Packages/${{ matrix.package }}
+        env:
+          TEST_FLAGS: ${{ matrix.flags }}
         run: |
+          read -r -a flags <<< "$TEST_FLAGS"
           xcodebuild test \
             -scheme ${{ matrix.scheme }} \
+            "${flags[@]}" \
             -destination "platform=iOS Simulator,name=iPhone 17" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO
 
   build:
     name: Build (${{ matrix.platform }})
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
     runs-on: macos-26
     strategy:
       fail-fast: false
@@ -171,6 +189,8 @@ jobs:
 
   test:
     name: App test suite (MagnesiumTests)
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
