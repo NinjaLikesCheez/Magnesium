@@ -1,11 +1,12 @@
 import Foundation
 
 public enum Catalog: String, Sendable {
-	case tags = "tag", rules = "autotagging"
+	case tags = "tag", rules = "autotagging", formats = "customformat"
 	public var title: String {
 		switch self {
 		case .tags: "Tags"
 		case .rules: "Automatic Tagging"
+		case .formats: "Custom Formats"
 		}
 	}
 	public var nameKey: String { self == .tags ? "label" : "name" }

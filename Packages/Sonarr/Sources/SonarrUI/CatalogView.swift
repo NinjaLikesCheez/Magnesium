@@ -17,6 +17,10 @@ struct CatalogView: View {
 	@State var message = ""
 	@State var review = false
 	@State var removing = false
+	@State var selected = Set<Int>()
+	@State var json = ""
+	@State var bulk = false
+	@State var include = false
 	var body: some View {
 		Form {
 			if busy { ProgressView() }
@@ -28,6 +32,7 @@ struct CatalogView: View {
 				} else {
 					conditions
 				}
+				if kind == .formats { formatTools }
 				Section(server) {
 					Button("Save") {
 						removing = false; review = true
@@ -40,9 +45,18 @@ struct CatalogView: View {
 					Button("Cancel") { editing = false }
 				}
 			} else {
+				if kind == .formats { bulkTools }
 				Button("Create") { edit(.null) }
 				ForEach(items.indices, id: \.self) { index in
-					Button(items[index][kind.nameKey].string) { edit(items[index]) }
+					if kind == .formats, let id = items[index]["id"].integer {
+						Toggle(
+							items[index]["name"].string,
+							isOn: Binding(
+								get: { selected.contains(id) }, set: { if $0 { selected.insert(id) } else { selected.remove(id) } }))
+						Button("Edit " + items[index]["name"].string) { edit(items[index]) }
+					} else {
+						Button(items[index][kind.nameKey].string) { edit(items[index]) }
+					}
 				}
 			}
 		}.navigationTitle(kind.title).disabled(busy)
@@ -103,6 +117,7 @@ struct CatalogView: View {
 				editing = false
 			}
 			items = try await client.get(kind.rawValue)
+			if kind == .formats { usage = try await client.get("qualityprofile") }
 			if kind == .tags {
 				usage = try await client.get("tag/detail")
 			} else {
