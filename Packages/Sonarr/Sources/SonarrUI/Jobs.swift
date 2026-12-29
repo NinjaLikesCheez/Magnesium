@@ -52,7 +52,7 @@ import SwiftUI
 		} catch {
 			notice =
 				command == .clearBlocklist
-				? "Clear not confirmed. Check the blocklist." : "Search not confirmed. Check Sonarr before trying again."
+				? "Clear not confirmed. Check the blocklist." : "Command not confirmed. Check Sonarr before trying again."
 		}
 	}
 	func tracking(_ id: Int) -> Bool { accepted[id] != nil }
@@ -111,6 +111,7 @@ import SwiftUI
 private extension SonarrJob {
 	var displayTitle: String {
 		switch name {
+		case "CheckHealth": "Health check"
 		case "ClearBlocklist": "Clear blocklist"
 		case "ManualImport": "Manual import"
 		case "DownloadedEpisodesScan": "Automatic import"

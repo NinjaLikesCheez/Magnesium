@@ -115,10 +115,12 @@ struct ConnectionForm: View {
 	@State private var attempt: UUID?
 	@State private var confirming = false
 	let name: String
+	let jobs: Jobs?
 	let changed: () -> Void
-	init(vault: Vault, name: String, changed: @escaping () -> Void) {
+	init(vault: Vault, name: String, jobs: Jobs? = nil, changed: @escaping () -> Void) {
 		_editor = State(initialValue: Editor(vault: vault))
 		self.name = name
+		self.jobs = jobs
 		self.changed = changed
 	}
 	var body: some View {
@@ -128,6 +130,7 @@ struct ConnectionForm: View {
 					Section {
 						NavigationLink("Customize Tabs") { TabEditor(id: editor.vault.id) }
 						if let saved = try? editor.vault.load(), let client = try? saved.client() {
+							if let jobs { NavigationLink("Server Status") { ServerOverview(client: client, jobs: jobs) } }
 							NavigationLink("Root Folders") { RootFoldersView(client: client) }
 						}
 					}

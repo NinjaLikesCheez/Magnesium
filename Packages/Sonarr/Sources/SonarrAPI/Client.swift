@@ -62,6 +62,14 @@ public struct Client: Sendable {
 			}
 	}
 
+	public func ping() async throws {
+		struct Ping: Decodable { let status: String }
+		let url = base.appending(path: "ping")
+		let (data, response) = try await transport(URLRequest(url: url))
+		guard response.statusCode == 200, try JSONDecoder().decode(Ping.self, from: data).status == "OK" else {
+			throw Failure.invalidResponse
+		}
+	}
 	public func probe() async throws -> Status {
 		let status: Status = try await get("system/status")
 		guard status.appName.lowercased() == "sonarr", status.supportsLibrary else { throw Failure.unsupported }
