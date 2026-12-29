@@ -8,6 +8,7 @@ public enum Failure: Error, Equatable {
 public struct FieldIssue: Decodable, Sendable, Equatable {
 	public let propertyName: String
 	public let errorCode: String?
+	public var errorMessage: String?
 }
 
 public struct Page<Record: Decodable & Sendable>: Decodable, Sendable {
@@ -80,7 +81,11 @@ public struct Client: Sendable {
 		guard !path.contains(".."), !path.contains(":"), !path.hasPrefix("/"),
 			!query.contains(where: { $0.name.lowercased() == "apikey" })
 		else { throw Failure.path }
-		let url = base.appending(path: "api/v3").appending(path: path).appending(queryItems: query)
+		let target = base.appending(path: "api/v3").appending(path: path).appending(queryItems: query)
+		// ASP.NET reads unescaped plus signs in query values as spaces.
+		guard var parts = URLComponents(url: target, resolvingAgainstBaseURL: false) else { throw Failure.path }
+		parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+		guard let url = parts.url else { throw Failure.path }
 		return try await send(url, method: method, body: body, calendarFeed: false)
 	}
 
