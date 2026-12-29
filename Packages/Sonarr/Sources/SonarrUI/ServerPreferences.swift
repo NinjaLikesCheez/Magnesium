@@ -24,6 +24,7 @@ struct ServerPreferences: View {
 			if let message { Text(message) }
 			if let draft {
 				switch section {
+				case .host: hostSettings
 				case .ui: web
 				case .naming: naming
 				case .media: media
@@ -64,7 +65,9 @@ struct ServerPreferences: View {
 			.confirmationDialog("Save changes on \(server)?", isPresented: $review, titleVisibility: .visible) {
 				Button("Save") { Task { await save() } }
 			} message: {
-				Text(draft?.changed.joined(separator: ", ") ?? "")
+				Text(
+					(section == .host ? "Restart may be needed. Network or login changes can disconnect clients. " : "")
+						+ (draft?.changed.joined(separator: ", ") ?? ""))
 			}
 	}
 	private func load() async {
@@ -76,7 +79,7 @@ struct ServerPreferences: View {
 			uncertain = false
 			errors = [:]
 			message = nil
-			if section == .media, let status = try? await client.hostStatus() {
+			if section == .media || section == .host, let status = try? await client.hostStatus() {
 				let osName = status.osName?.lowercased() ?? ""
 				unixHost = status.isDocker == true || (!osName.isEmpty && !osName.contains("windows"))
 			}
@@ -102,7 +105,8 @@ struct ServerPreferences: View {
 		} catch Failure.validation(let issues) {
 			message = "Check your changes. Sonarr rejected the settings."
 			for issue in issues {
-				errors[issue.propertyName.lowercased()] = HistoryEvent.safe(issue.errorMessage ?? "Invalid value")
+				errors[issue.propertyName.lowercased()] =
+					section == .host ? "Invalid setting" : HistoryEvent.safe(issue.errorMessage ?? "Invalid value")
 			}
 		} catch ConfigError.outdated {
 			uncertain = true

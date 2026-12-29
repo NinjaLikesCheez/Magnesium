@@ -2,7 +2,7 @@ import CoreFoundation
 import Foundation
 
 public enum ServerConfig: String, Sendable {
-	case ui, importlist, downloadclient, indexer, naming, media = "mediamanagement"
+	case host, ui, importlist, downloadclient, indexer, naming, media = "mediamanagement"
 }
 
 public enum ConfigError: Error { case outdated, unconfirmed }
@@ -26,6 +26,7 @@ public struct SettingsDraft: Sendable {
 			return number.stringValue
 		}
 		values = start
+		if section == .host { values["apiKey"] = nil }
 	}
 	public func merged(with fresh: SettingsDraft) throws -> Data {
 		guard section == fresh.section,
@@ -41,6 +42,7 @@ public struct SettingsDraft: Sendable {
 			}
 		}
 		for key in changed {
+			guard section != .host || key != "apiKey" else { throw ConfigError.outdated }
 			guard start[key] == fresh.start[key] else { throw ConfigError.outdated }
 			guard let value = values[key] else { throw Failure.invalidResponse }
 			if current[key] is String {
