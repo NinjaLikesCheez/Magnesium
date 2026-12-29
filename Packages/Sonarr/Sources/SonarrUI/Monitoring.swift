@@ -36,10 +36,6 @@ extension Library {
 		let previous = monitoring[id]?.last?.task
 		let task = Task {
 			_ = await previous?.value
-			defer {
-				monitoring[id]?.removeFirst()
-				if monitoring[id]?.isEmpty == true { monitoring[id] = nil }
-			}
 			return await commit(change, to: id, details: details)
 		}
 		monitoring[id, default: []].append(PendingMonitor(change: change, task: task))
@@ -48,6 +44,13 @@ extension Library {
 
 	// Publish only server-confirmed state. Never replay a write or trigger a search.
 	private func commit(_ change: MonitorChange, to id: Int, details: Details?) async -> Bool {
+		// Live reloads must not publish half of the new row while the bookmark is spinning.
+		details?.updatingMonitoring = true
+		defer {
+			details?.updatingMonitoring = false
+			monitoring[id]?.removeFirst()
+			if monitoring[id]?.isEmpty == true { monitoring[id] = nil }
+		}
 		do {
 			try await client.monitor(seriesID: id, change: change)
 		} catch {
@@ -56,21 +59,28 @@ extension Library {
 			}
 			return false
 		}
-		monitoringRevision = UUID()
+		details?.loadRevision = UUID()
+		defer { monitoringRevision = UUID() }
 		do {
-			async let fresh = client.details(id)
-			if let details { details.loadRevision = UUID() }
-			let series = try await fresh
+			let (series, episodes) = try await refreshedMonitoring(id, includeEpisodes: details != nil)
+			// Publish both responses and finish the action without another suspension.
 			reconcile(series)
 			details?.metadata = series
-			details?.episodes = try await client.episodes(id).sorted {
-				($0.seasonNumber, $0.episodeNumber) < ($1.seasonNumber, $1.episodeNumber)
-			}
+			details?.episodes = episodes
 			return true
 		} catch {
 			monitorMessage = "Sonarr accepted the change but couldn’t refresh the details. Refresh to see the latest state."
 			return true
 		}
+	}
+
+	private func refreshedMonitoring(_ id: Int, includeEpisodes: Bool) async throws -> (Series, [Episode]?) {
+		async let series = client.details(id)
+		guard includeEpisodes else { return (try await series, nil) }
+		let episodes = try await client.episodes(id).sorted {
+			($0.seasonNumber, $0.episodeNumber) < ($1.seasonNumber, $1.episodeNumber)
+		}
+		return (try await series, episodes)
 	}
 }
 
