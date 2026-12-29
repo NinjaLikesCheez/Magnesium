@@ -272,3 +272,55 @@ extension Client {
 		} catch { try? manager.removeItem(at: destination); throw error }
 	}
 }
+extension Client {
+	public static func validateArchive(_ file: URL, size: Int) throws {
+		guard file.isFileURL, ["zip", "db", "xml"].contains(file.pathExtension.lowercased()), size > 0, size <= 500_000_000
+		else { throw Failure.invalidResponse }
+	}
+	public func restoreServer(_ row: Wire) async throws -> Bool {
+		let id = try await checkedBackup(row)
+		let data = try await fetch("system/backup/restore/\(id)", method: "POST")
+		return try JSONDecoder().decode(Wire.self, from: data)["restartRequired"].enabled
+	}
+	public func restoreUpload(_ file: URL) async throws -> Bool {
+		let access = file.startAccessingSecurityScopedResource()
+		defer { if access { file.stopAccessingSecurityScopedResource() } }
+		let meta = try file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+		guard let size = meta.fileSize, meta.isRegularFile == true else { throw Failure.invalidResponse }
+		try Self.validateArchive(file, size: size)
+		let boundary = UUID().uuidString
+		let manager = FileManager.default
+		let temp = manager.temporaryDirectory.appending(path: UUID().uuidString)
+		guard manager.createFile(atPath: temp.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+			throw Failure.invalidResponse
+		}
+		defer { try? manager.removeItem(at: temp) }
+		#if os(iOS) || os(visionOS)
+			try manager.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: temp.path)
+		#endif
+		let input = try FileHandle(forReadingFrom: file)
+		defer { try? input.close() }
+		let output = try FileHandle(forWritingTo: temp)
+		defer { try? output.close() }
+		let name = "restore." + file.pathExtension.lowercased()
+		let header = "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(name)\"\r\n"
+		try output.write(contentsOf: Data((header + "Content-Type: application/octet-stream\r\n\r\n").utf8))
+		var count = 0
+		while let data = try input.read(upToCount: 65536), !data.isEmpty {
+			try Task.checkCancellation()
+			count += data.count
+			guard count <= size else { throw ConfigError.outdated }
+			try output.write(contentsOf: data)
+		}
+		guard count == size else { throw ConfigError.outdated }
+		try output.write(contentsOf: Data("\r\n--\(boundary)--\r\n".utf8))
+		try output.synchronize()
+		var request = try await authorizedFile(base.appending(path: "api/v3/system/backup/restore/upload"))
+		request.httpMethod = "POST"
+		request.setValue("multipart/form-data; boundary=" + boundary, forHTTPHeaderField: "Content-Type")
+		try Task.checkCancellation()
+		let result = try await Self.session.upload(for: request, fromFile: temp, delegate: RedirectBlocker())
+		guard (result.1 as? HTTPURLResponse)?.statusCode == 200 else { throw ConfigError.unconfirmed }
+		return try JSONDecoder().decode(Wire.self, from: result.0)["restartRequired"].enabled
+	}
+}

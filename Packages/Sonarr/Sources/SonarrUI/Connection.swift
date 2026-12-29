@@ -133,7 +133,7 @@ struct ConnectionForm: View {
 							if let jobs {
 								NavigationLink("Quality Sizes") { QualitySizes(client: client, jobs: jobs, server: name) }
 								NavigationLink("Diagnostics") { LogsView(client: client, jobs: jobs, server: name) }
-								NavigationLink("Backups") { BackupsView(client: client, jobs: jobs, server: name) }
+								NavigationLink("Backups") { BackupsView(client: client, jobs: jobs, server: name, changed: changed) }
 								NavigationLink("Tasks") { TaskCenterView(client: client, jobs: jobs, name: name) }
 								NavigationLink("Server Status") { ServerOverview(client: client, jobs: jobs) }
 							}
