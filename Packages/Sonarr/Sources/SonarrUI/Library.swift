@@ -86,6 +86,8 @@ struct LibraryView: View {
 	@State private var retry = UUID()
 	@State private var results: [Series] = []
 	@State private var filtered = false
+	@State private var lookup = false
+	@State private var pending: Int?
 	var body: some View {
 		ScrollView {
 			if let problem = model.problem {
@@ -117,6 +119,7 @@ struct LibraryView: View {
 		}
 		.searchable(text: $model.search, prompt: "Titles and aliases")
 		.toolbar {
+			Button("Add Series", systemImage: "plus") { lookup = true }.disabled(model.shows == nil)
 			Menu("Sort series", systemImage: "arrow.up.arrow.down") {
 				Picker("Sort by", selection: $model.choices.order) {
 					Text("Title").tag(Choices.Order.title)
@@ -128,6 +131,14 @@ struct LibraryView: View {
 				Button("Refresh", systemImage: "arrow.clockwise") { retry = UUID() }
 			}
 		}
+		.sheet(
+			isPresented: $lookup, onDismiss: { if let pending { model.selected = pending; self.pending = nil } },
+			content: {
+				LookupSheet(library: model) { show in
+					pending = show.id; lookup = false
+				}
+			}
+		)
 		.refreshable { await model.refresh() }
 		.task(id: phase == .active ? retry : nil) { if phase == .active { await model.refresh() } }
 		.onDisappear { model.stop() }
