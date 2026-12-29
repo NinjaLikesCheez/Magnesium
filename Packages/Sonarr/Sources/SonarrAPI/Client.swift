@@ -98,7 +98,7 @@ public struct Client: Sendable {
 			return .previewReads
 		} catch is CancellationError { throw CancellationError() } catch { return .compatibilityOnly }
 	}
-	enum PreviewRead: String { case status = "system/status" }
+	enum PreviewRead: String { case status = "system/status", statistics }
 	func previewRead(_ route: PreviewRead, query: Query) async throws -> Data {
 		let target = base.appending(path: "api/v5").appending(path: route.rawValue).appending(queryItems: query)
 		guard var parts = URLComponents(url: target, resolvingAgainstBaseURL: false) else { throw Failure.path }
