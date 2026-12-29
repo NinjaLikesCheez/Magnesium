@@ -8,14 +8,17 @@ let package = Package(
 		.library(name: "SonarrAPI", targets: ["SonarrAPI"]),
 		.library(name: "SonarrUI", targets: ["SonarrUI"]),
 	],
-	dependencies: [.package(path: "../MagnesiumModule")],
+	dependencies: [.package(path: "../MagnesiumModule"), .package(path: "../Common")],
 	targets: [
 		.target(name: "SonarrAPI"),
 		.testTarget(name: "SonarrAPITests", dependencies: ["SonarrAPI"]),
-		.testTarget(name: "SonarrUITests", dependencies: ["SonarrUI"]),
+		.testTarget(name: "SonarrUITests", dependencies: ["SonarrUI", "Common", "SonarrAPI"]),
 		.target(
 			name: "SonarrUI",
-			dependencies: ["MagnesiumModule", "SonarrAPI"],
+			dependencies: [
+				"MagnesiumModule", "SonarrAPI", "Common",
+				.product(name: "CommonUI", package: "Common", condition: .when(platforms: [.iOS, .visionOS])),
+			],
 			resources: [.process("Resources")]
 		),
 	]
