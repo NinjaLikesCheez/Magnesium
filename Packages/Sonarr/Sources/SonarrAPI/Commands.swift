@@ -20,6 +20,7 @@ public struct SearchCommand: Codable, Hashable, Sendable {
 	public static let clearEvents = Self("ClearLog")
 	public static let deleteLogs = Self("DeleteLogFiles")
 	public static let deleteUpdateLogs = Self("DeleteUpdateLogFiles")
+	public static let backup = Self("Backup")
 	public static let resetSizes = Self("ResetQualityDefinitions")
 	public static let checkHealth = Self("CheckHealth")
 	public static let clearBlocklist = Self("ClearBlocklist")

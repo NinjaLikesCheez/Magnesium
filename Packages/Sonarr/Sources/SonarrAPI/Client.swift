@@ -228,3 +228,47 @@ extension Client {
 		return request
 	}
 }
+extension Client {
+	public func backups() async throws -> [Wire] { try await get("system/backup") }
+	public func checkedBackup(_ row: Wire) async throws -> Int {
+		guard let id = row["id"].integer, try await backups().filter({ $0["id"].integer == id }) == [row] else {
+			throw ConfigError.outdated
+		}
+		return id
+	}
+	public func deleteBackup(_ row: Wire) async throws {
+		let id = try await checkedBackup(row)
+		_ = try await fetch("system/backup/\(id)", method: "DELETE")
+	}
+	public static func backupPath(_ row: Wire) throws -> String {
+		let path = row["path"].string
+		let parts = path.components(separatedBy: "/")
+		guard parts.count == 4, parts[0].isEmpty, parts[1] == "backup", parts[3] == row["name"].string,
+			parts[3].lowercased().hasSuffix(".zip"), !path.contains(".."),
+			path.allSatisfy({ $0.isLetter || $0.isNumber || "-._/ ".contains($0) })
+		else { throw Failure.path }
+		return String(path.dropFirst())
+	}
+	public func exportBackup(_ row: Wire) async throws -> URL {
+		_ = try await checkedBackup(row)
+		let request = try await authorizedFile(base.appending(path: Self.backupPath(row)))
+		let (file, response) = try await Self.session.download(for: request, delegate: RedirectBlocker())
+		let manager = FileManager.default
+		defer { try? manager.removeItem(at: file) }
+		let size = try manager.attributesOfItem(atPath: file.path)[.size] as? NSNumber
+		guard (response as? HTTPURLResponse)?.statusCode == 200, size?.intValue == row["size"].integer else {
+			throw Failure.invalidResponse
+		}
+		try Task.checkCancellation()
+		let destination = manager.temporaryDirectory.appending(path: UUID().uuidString + ".zip")
+		do {
+			try manager.moveItem(at: file, to: destination)
+			try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
+			#if os(iOS) || os(visionOS)
+				try manager.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: destination.path)
+			#endif
+			try Task.checkCancellation()
+			return destination
+		} catch { try? manager.removeItem(at: destination); throw error }
+	}
+}
