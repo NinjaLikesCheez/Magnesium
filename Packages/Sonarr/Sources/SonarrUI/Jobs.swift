@@ -77,6 +77,19 @@ import SwiftUI
 	}
 }
 
+private extension SonarrJob {
+	var displayTitle: String {
+		switch name {
+		case "EpisodeSearch": "Episode search"
+		case "SeasonSearch": "Season search"
+		case "SeriesSearch": "Series search"
+		case "MissingEpisodeSearch": "Missing episodes"
+		case "CutoffUnmetEpisodeSearch": "Cutoff upgrades"
+		default: name
+		}
+	}
+}
+
 struct JobBanner: View {
 	let jobs: Jobs
 	var body: some View {
@@ -91,9 +104,9 @@ struct JobBanner: View {
 				HStack {
 					if job.pending { ProgressView() }
 					VStack(alignment: .leading) {
-						Text("\(job.name) · \(job.status.capitalized)").font(.subheadline.bold())
+						Text("\(job.displayTitle) · \(job.status.capitalized)").font(.subheadline.bold())
 						if let message = job.message { Text(message).font(.caption).lineLimit(2) }
-						if job.status == "completed" { Text("Check Queue for any downloads.").font(.caption) }
+						if job.status == "completed" { Text("Search finished. Check Queue for downloads.").font(.caption) }
 					}
 					Spacer()
 					if job.status == "queued" { Button("Cancel") { Task { await jobs.cancel(job.id) } } }

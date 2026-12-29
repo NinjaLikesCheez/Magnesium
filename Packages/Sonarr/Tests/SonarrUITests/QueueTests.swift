@@ -24,3 +24,27 @@ import Testing
 	#expect(rows[2].timeleft == nil)
 	#expect(rows[2].state == "Delayed")
 }
+
+@Test func queueArtworkAndEpisodeTitlesUseSeriesIdentity() throws {
+	let raw = """
+		[{"id":18,"seriesId":42,"series":{"id":42,"title":"Sky","monitored":true},
+		"episode":{"id":9,"seasonNumber":1,"episodeNumber":2,"hasFile":false,"monitored":true,"title":"North"}},
+		{"id":22,"seriesId":0,"title":"Unknown pack"}]
+		"""
+	let rows = try JSONDecoder().decode([QueueEntry].self, from: Data(raw.utf8))
+	#expect(rows[0].artworkID == 42)
+	#expect(rows[0].heading == "Sky")
+	#expect(rows[0].context == "S1E2 · North")
+	#expect(rows[1].artworkID == nil)
+	#expect(rows[1].heading == "Unknown pack")
+}
+
+@Test func resetWantedFiltersPreservesCutoffTab() {
+	var query = WantedQuery()
+	query.cutoff = true
+	query.monitored = false
+	query.ascending = true
+	#expect(query.resetFilters.cutoff)
+	#expect(query.resetFilters.monitored)
+	#expect(!query.resetFilters.ascending)
+}

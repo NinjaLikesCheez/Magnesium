@@ -33,3 +33,11 @@ import Testing
 	#expect(show.nextDate?.ISO8601Format() == "2026-01-03T22:00:00Z")
 	#expect(show.subtitle == "2024 · Continuing")
 }
+
+@Test func heroFadeFollowsWrappingTitlesAndStaysInsideArtwork() {
+	let compact = HeroFade.fadeStart(height: 296, caption: 50)
+	let wrapped = HeroFade.fadeStart(height: 296, caption: 130)
+	#expect(wrapped < compact)
+	#expect(compact > 0 && compact <= 0.55)
+	#expect(HeroFade.fadeStart(height: 0, caption: 500) == 0)
+}

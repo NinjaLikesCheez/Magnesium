@@ -30,7 +30,7 @@ import SwiftUI
 
 struct WantedView: View {
 	let library: Library
-	let server: String
+	@State private var search: SearchTarget?
 	@State private var model = Wanted()
 	@State private var selecting = false
 	@Environment(\.scenePhase) private var phase
@@ -56,14 +56,14 @@ struct WantedView: View {
 						} label: {
 							HStack {
 								Image(systemName: model.selection.contains(row.id) ? "checkmark.circle.fill" : "circle")
-								WantedLabel(row: row)
+								WantedLabel(library: library, row: row)
 							}
 						}.disabled(pages.loading)
 					} else {
 						NavigationLink {
 							WantedEpisode(row: row, library: library)
 						} label: {
-							WantedLabel(row: row)
+							WantedLabel(library: library, row: row)
 						}
 						.contextMenu { actions(row) }
 					}
@@ -77,8 +77,15 @@ struct WantedView: View {
 				} else if pages.next != nil {
 					Button("Load More") { Task { await model.load(library.client, reset: false) } }
 				}
-			} header: {
-				Text("\(pages.total) \(model.query.monitored ? "monitored":"unmonitored") · \(model.selection.count) selected")
+			}
+		}
+		.confirmSearch($search, library: library)
+		.safeAreaInset(edge: .bottom) {
+			if selecting {
+				Button(model.selection.isEmpty ? "Select Episodes" : "Search Selected (\(model.selection.count))") {
+					search = SearchTarget(
+						command: .episodes(model.selection), label: "\(model.selection.count) selected episodes")
+				}.buttonStyle(.borderedProminent).controlSize(.large).disabled(model.selection.isEmpty || pages.loading)
 			}
 		}
 		.refreshable { await model.load(library.client, reset: true) }
@@ -91,24 +98,44 @@ struct WantedView: View {
 			}
 		}
 		.toolbar {
+			if !selecting {
+				Button("Search All Matching", systemImage: "magnifyingglass") {
+					searchAll(nil)
+				}.disabled(pages.total == 0 || pages.loading)
+			}
 			Button(selecting ? "Done" : "Select") {
 				selecting.toggle(); model.selection = []
 			}
-			Menu("Filter and Sort", systemImage: "line.3.horizontal.decrease.circle") {
-				Picker("Scope", selection: $model.query.monitored) {
-					Text("Monitored").tag(true)
-					Text("Unmonitored").tag(false)
+			ActivityFilters(value: $model.query, baseline: model.query.resetFilters) { draft in
+				Section("Episodes") {
+					Picker("Monitoring", selection: draft.monitored) {
+						Text("Monitored").tag(true)
+						Text("Unmonitored").tag(false)
+					}.pickerStyle(.segmented)
 				}
-				Picker("Sort", selection: $model.query.sort) {
-					Text("Air Date").tag("episodes.airDateUtc")
-					Text("Last Search").tag("episodes.lastSearchTime")
-					Text("Series").tag("series.sortTitle")
+				Section("Order") {
+					Picker("Sort by", selection: draft.sort) {
+						Text("Air Date").tag("episodes.airDateUtc")
+						Text("Last Search").tag("episodes.lastSearchTime")
+						Text("Series").tag("series.sortTitle")
+					}
+					SortDirection(ascending: draft.ascending)
 				}
-				Toggle("Ascending", isOn: $model.query.ascending)
 			}
 		}
 	}
+	private func searchAll(_ series: Series?) {
+		let query = model.query
+		let scope = query.monitored ? "monitored" : "unmonitored"
+		let category = query.cutoff ? "episodes below cutoff" : "missing episodes"
+		let target = series?.title ?? "all series (\(model.pages.total) episodes)"
+		search = SearchTarget(
+			command: .wanted(cutoff: query.cutoff, monitored: query.monitored, series: series?.id),
+			label: "All \(scope) \(category) in \(target)")
+	}
 	@ViewBuilder private func actions(_ row: WantedEntry) -> some View {
+		EpisodeSearchButton(jobs: library.jobs, id: row.id)
+		if let series = row.series { Button("Search All Matching in Series") { searchAll(series) } }
 		if let show = row.series { NavigationLink("View Series") { SeriesDetails(show: show, library: library) } }
 		Button(row.episode.monitored ? "Unmonitor" : "Monitor") {
 			Task { await library.apply(.episodes([row.id], !row.episode.monitored), to: row.seriesId) }
@@ -116,27 +143,41 @@ struct WantedView: View {
 	}
 }
 
+extension WantedQuery {
+	var resetFilters: Self {
+		var defaults = Self()
+		defaults.cutoff = cutoff
+		return defaults
+	}
+}
+
 private struct WantedLabel: View {
+	let library: Library
 	let row: WantedEntry
 	var body: some View {
-		VStack(alignment: .leading, spacing: 4) {
-			Text(row.series?.title ?? "Series \(row.seriesId)").font(.headline)
-			Text(row.episode.numbering(type: row.series?.seriesType) + " · " + (row.episode.title ?? ""))
-			HStack {
-				Image(systemName: row.episode.monitored ? "bookmark.fill" : "bookmark")
-					.accessibilityLabel(row.episode.monitored ? "Monitored" : "Unmonitored")
-				if let date = row.episode.airtime {
-					Text(date, style: .date)
-				} else if let day = row.episode.airDate {
-					Text(day)
+		ActivityRow(
+			id: row.seriesId, library: library, title: row.series?.title ?? "Series \(row.seriesId)",
+			subtitle: row.episode.activityTitle(type: row.series?.seriesType)
+		) {
+			VStack(alignment: .leading, spacing: 4) {
+				HStack {
+					Image(systemName: row.episode.monitored ? "bookmark.fill" : "bookmark")
+						.accessibilityLabel(row.episode.monitored ? "Monitored" : "Unmonitored")
+					if let date = row.episode.airtime {
+						Text(date, style: .date)
+					} else if let day = row.episode.airDate {
+						Text(day)
+					}
 				}
 				if let file = row.episodeFile {
-					if let name = file.quality?.quality?.name { Text(name) }
-					if let score = file.customFormatScore { Text("Score \(score)") }
+					HStack {
+						if let name = file.quality?.quality?.name { Text(name) }
+						if let score = file.customFormatScore { Text("Score \(score)") }
+					}
 				}
 			}.foregroundStyle(.secondary)
 			if row.episodeFile?.qualityCutoffNotMet == true { Text("Below quality cutoff").foregroundStyle(.secondary) }
-		}.font(.subheadline).padding(.vertical, 4)
+		}
 	}
 }
 
@@ -147,10 +188,7 @@ private struct WantedEpisode: View {
 	var body: some View {
 		EpisodeDetails(
 			episode: row.episode, type: row.series?.seriesType, model: details, client: library.client,
-			seriesID: row.seriesId, library: library
+			seriesID: row.seriesId, library: library, activitySeries: row.series
 		)
-		.toolbar {
-			if let show = row.series { NavigationLink("Series") { SeriesDetails(show: show, library: library) } }
-		}
 	}
 }

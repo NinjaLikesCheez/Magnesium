@@ -95,7 +95,7 @@ struct SonarrTabs: View {
 						switch tab {
 						case .series: LibraryView(model: library).navigationTitle(name)
 						case .calendar: ScheduleView(model: schedule, library: library).navigationTitle("Calendar")
-						case .wanted: WantedView(library: library, server: name).navigationTitle("Wanted")
+						case .wanted: WantedView(library: library).navigationTitle("Wanted")
 						case .queue: QueueView(library: library).navigationTitle("Queue")
 						}
 					}
@@ -104,6 +104,7 @@ struct SonarrTabs: View {
 		}
 		.safeAreaInset(edge: .bottom) { JobBanner(jobs: library.jobs) }
 		.task(id: phase) { if phase == .active { await library.jobs.watch() } }
+		.onChange(of: name, initial: true) { _, value in library.serverName = value }
 		.onChange(of: visible) { _, tabs in if !tabs.contains(selected) { selected = tabs.first ?? .series } }
 		.task(id: BadgeRequest(active: phase == .active && visible.contains(.queue), revision: library.jobs.revision)) {
 			guard phase == .active, visible.contains(.queue) else { return }
