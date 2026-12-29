@@ -21,15 +21,21 @@ import SwiftUINavigation
 			guard revision == loadRevision else { return }
 			episodes = rows.sorted { ($0.seasonNumber, $0.episodeNumber) < ($1.seasonNumber, $1.episodeNumber) }
 			episodeProblem = nil
-		} catch { if !Task.isCancelled, !(error is CancellationError) { episodeProblem = Problem(error) } }
+		} catch {
+			if revision == loadRevision, !Task.isCancelled, !(error is CancellationError) { episodeProblem = Problem(error) }
+		}
 	}
 	func loadFiles(_ id: Int, client: Client) async {
+		let revision = loadRevision
 		do {
 			let index = try await client.files(id)
 			try Task.checkCancellation()
+			guard revision == loadRevision else { return }
 			files = index
 			fileProblem = nil
-		} catch { if !Task.isCancelled, !(error is CancellationError) { fileProblem = Problem(error) } }
+		} catch {
+			if revision == loadRevision, !Task.isCancelled, !(error is CancellationError) { fileProblem = Problem(error) }
+		}
 	}
 	func loadMetadata(_ id: Int, client: Client) async {
 		let revision = loadRevision
@@ -41,9 +47,11 @@ import SwiftUINavigation
 			guard revision == loadRevision else { return }
 			metadata = fresh
 			metadataProblem = nil
-		} catch { if !Task.isCancelled, !(error is CancellationError) { metadataProblem = Problem(error) } }
+		} catch {
+			if revision == loadRevision, !Task.isCancelled, !(error is CancellationError) { metadataProblem = Problem(error) }
+		}
 		let lookups = await (labels, names)
-		guard !Task.isCancelled else { return }
+		guard revision == loadRevision, !Task.isCancelled else { return }
 		tags = lookups.0 ?? []
 		profiles = lookups.1 ?? []
 	}
@@ -55,6 +63,7 @@ struct SeriesDetails: View {
 	private var client: Client { library.client }
 	@State private var search: SearchTarget?
 	@State private var navigation = Model()
+	@State private var artwork = SeriesArtwork()
 
 	@Observable @MainActor final class Model {
 		@CasePathable enum Destination: Hashable, Identifiable {
@@ -75,7 +84,7 @@ struct SeriesDetails: View {
 			Section {
 				SeriesHeader(
 					show: current, library: library, toggle: { update(.series(!current.monitored)) },
-					information: { navigation.destination = .information }
+					information: { navigation.destination = .information }, artwork: artwork
 				)
 				.monitorSwipe(current.monitored, enabled: !library.isMonitoring(show.id, .series(!current.monitored))) {
 					update(.series(!current.monitored))
@@ -118,13 +127,33 @@ struct SeriesDetails: View {
 				ProgressView("Loading episodes")
 			}
 		}
-		.navigationTitle("Series Details")
 		#if os(iOS)
+			.navigationTitle(artwork.collapsed ? current.title : "")
+			.toolbarBackground(.hidden, for: .navigationBar)
+			.scrollEdgeEffectHidden(true, for: .top)
 			.navigationBarTitleDisplayMode(.inline)
 			.listStyle(.insetGrouped)
 			.listSectionSpacing(10)
 			.contentMargins(.top, 0, for: .scrollContent)
+			.scrollContentBackground(.hidden)
+			.frame(maxHeight: .infinity)
+			.background(alignment: .top) { SeriesBackdrop(artwork: artwork) }
+			.background(Color(uiColor: .systemGroupedBackground))
+			.overlay(alignment: .top) { SeriesBarFade(artwork: artwork) }
+			.coordinateSpace(name: SeriesArtwork.space)
 			.ignoresSafeArea(.container, edges: .top)
+			.onGeometryChange(for: CGFloat.self) {
+				$0.safeAreaInsets.top
+			} action: {
+				artwork.barHeight = $0
+			}
+		#else
+			.navigationTitle("Series Details")
+		#endif
+		#if os(macOS)
+			.sheet(item: $artwork.selection) { SeriesArtworkViewer(selection: $0).frame(minWidth: 480, minHeight: 540) }
+		#else
+			.fullScreenCover(item: $artwork.selection) { SeriesArtworkViewer(selection: $0) }
 		#endif
 		.confirmSearch($search, library: library)
 		.navigationDestination(item: $navigation.destination) { destination in
@@ -172,13 +201,19 @@ struct SeriesDetails: View {
 			}
 		}
 		.onChange(of: library.monitoringRevision) { retry = UUID() }
+		.refreshable { await reload() }
 		.task(id: phase == .active ? retry : nil) {
 			guard phase == .active else { return }
-			async let metadata: Void = model.loadMetadata(show.id, client: client)
-			async let episodes: Void = model.loadEpisodes(show.id, client: client)
-			async let files: Void = model.loadFiles(show.id, client: client)
-			_ = await (metadata, episodes, files)
+			await reload()
 		}
+	}
+
+	private func reload() async {
+		model.loadRevision = UUID()
+		async let metadata: Void = model.loadMetadata(show.id, client: client)
+		async let episodes: Void = model.loadEpisodes(show.id, client: client)
+		async let files: Void = model.loadFiles(show.id, client: client)
+		_ = await (metadata, episodes, files)
 	}
 
 	private var information: some View {
