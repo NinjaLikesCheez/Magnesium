@@ -126,6 +126,14 @@ struct SeriesDetails: View {
 			NavigationLink {
 				List {
 					Section("About") { summary }
+					Section("History") {
+						NavigationLink("Series History") { HistoryView(library: library, scope: .series(show.id, nil)) }
+						ForEach(numbers, id: \.self) { number in
+							NavigationLink(number == 0 ? "Specials" : "Season \(number)") {
+								HistoryView(library: library, scope: .series(show.id, number))
+							}
+						}
+					}
 					if let files = model.files {
 						Section("Storage") {
 							LabeledContent("Files", value: String(files.files.count))

@@ -54,7 +54,23 @@ func terminalJobs(_ status: String) async throws {
 		})
 	let jobs = Jobs(id: UUID(), client: client, defaults: .standard)
 	await jobs.submit(.series(8))
+	let pending = try #require(jobs.jobs[1])
+	await jobs.expire(pending) { _ in Issue.record("Queued jobs should not start a timer") }
+	#expect(jobs.jobs[1]?.status == "queued")
 	await jobs.watch { throw CancellationError() }
 	#expect(!jobs.busy(.series(8)))
 	#expect(jobs.jobs[1]?.status == status)
+	let terminal = try #require(jobs.jobs[1])
+	await jobs.expire(terminal) { duration in #expect(duration == .seconds(5)) }
+	#expect(jobs.jobs[1] == nil)
+}
+
+@MainActor @Test func oldTimerCannotClearNewNotice() async throws {
+	let client = try Client(address: "https://example.invalid", key: { "test" })
+	let jobs = Jobs(id: UUID(), client: client, defaults: .standard)
+	jobs.notice = "First"
+	await jobs.expireNotice(jobs.noticeID) { _ in jobs.notice = "Second" }
+	#expect(jobs.notice == "Second")
+	await jobs.expireNotice(jobs.noticeID) { duration in #expect(duration == .seconds(5)) }
+	#expect(jobs.notice == nil)
 }
