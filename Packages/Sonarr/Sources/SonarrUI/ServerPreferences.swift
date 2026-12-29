@@ -11,6 +11,7 @@ struct ServerPreferences: View {
 	@State var previewing = false
 	@State private var revision = UUID()
 	@State var draft: SettingsDraft?
+	@State private var syncTags: [String: String] = [:]
 	@State private var languages: [Named] = []
 	@State private var busy = false
 	@State private var review = false
@@ -26,6 +27,14 @@ struct ServerPreferences: View {
 				case .ui: web
 				case .naming: naming
 				case .media: media
+				case .importlist:
+					Section("Series no longer on any list") {
+						choose("listSyncLevel", "Sync level", ["disabled", "logOnly", "keepAndUnmonitor", "keepAndTag"])
+						if value("listSyncLevel") == "keepAndTag" {
+							choose("listSyncTag", "Tag", syncTags.keys.sorted(), labels: syncTags)
+						}
+						Text("Unmonitoring stops future automatic downloads. Tagging keeps it for review.")
+					}
 				case .downloadclient:
 					Section("Download handling") {
 						entry("downloadClientWorkingFolders", "Working folders")
@@ -70,6 +79,11 @@ struct ServerPreferences: View {
 			if section == .media, let status = try? await client.hostStatus() {
 				let osName = status.osName?.lowercased() ?? ""
 				unixHost = status.isDocker == true || (!osName.isEmpty && !osName.contains("windows"))
+			}
+			if section == .importlist {
+				for item in (try? await client.tags()) ?? [] {
+					if let id = item.id { syncTags[String(id)] = item.label }
+				}
 			}
 			if section == .ui {
 				languages = (try? await client.get("language")) ?? []

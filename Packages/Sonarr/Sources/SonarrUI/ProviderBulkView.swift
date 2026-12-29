@@ -10,6 +10,7 @@ extension ProviderType {
 		case "enable": "Enabled"
 		case "removeCompletedDownloads": "Remove completed downloads"
 		case "removeFailedDownloads": "Remove failed downloads"
+		case "enableAutomaticAdd": "Automatic add"
 		default: key
 		}
 	}
@@ -61,16 +62,20 @@ struct ProviderBulkView: View {
 							Text("Off").tag("false")
 						}.disabled(!selected.allSatisfy { type.supports(key, resource: $0.resource) })
 					}
-					Picker(
-						"Priority",
-						selection: Binding(
-							get: { changes["priority"]?.integer ?? 0 },
-							set: { value in
-								changes["priority"] = value == 0 ? nil : .int(value)
-							})
-					) {
-						Text("Unchanged").tag(0)
-						ForEach(1...50, id: \.self) { Text(String($0)).tag($0) }
+					if type == .importlist {
+						ListTargets(client: client, values: $changes, bulk: true)
+					} else {
+						Picker(
+							"Priority",
+							selection: Binding(
+								get: { changes["priority"]?.integer ?? 0 },
+								set: { value in
+									changes["priority"] = value == 0 ? nil : .int(value)
+								})
+						) {
+							Text("Unchanged").tag(0)
+							ForEach(1...50, id: \.self) { Text(String($0)).tag($0) }
+						}
 					}
 				}
 				Button("Review Changes") {

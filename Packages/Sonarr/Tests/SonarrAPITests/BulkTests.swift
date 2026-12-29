@@ -25,3 +25,18 @@ import Testing
 	let deletion = try type.bulkPayload([client], changes: [:], delete: true)
 	#expect(try JSONDecoder().decode(Wire.self, from: deletion) == .map(["ids": .list([.int(4)])]))
 }
+@Test func sameTitleDifferentExclusionIDs() async throws {
+	let client = try Client(
+		address: "https://example.invalid", key: { "test" },
+		transport: { request in
+			let url = try #require(request.url)
+			#expect(url.path == "/api/v3/importlistexclusion/bulk")
+			#expect(request.httpMethod == "DELETE")
+			let body = try #require(request.httpBody)
+			#expect(try JSONDecoder().decode([String: [Int]].self, from: body) == ["ids": [2, 9]])
+			let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+			return (Data("{}".utf8), response)
+		})
+	let shows = [Exclusion(id: 2, tvdbId: 99, title: "Twin"), Exclusion(id: 9, tvdbId: 1, title: "Twin")]
+	try await client.deleteExclusions(Set(shows.compactMap(\.id)))
+}
