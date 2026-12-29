@@ -131,6 +131,11 @@ struct SeriesDetails: View {
 			} label: {
 				Label("Edit Series", systemImage: "pencil")
 			}
+			NavigationLink {
+				RemoveShows(library: library, shows: [current])
+			} label: {
+				Label("Remove Series", systemImage: "trash")
+			}
 			MonitoringMenu(show: current, busy: library.monitorBusy, apply: update)
 			NavigationLink {
 				List {
