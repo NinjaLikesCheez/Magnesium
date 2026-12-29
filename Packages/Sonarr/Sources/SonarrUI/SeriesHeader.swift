@@ -4,6 +4,7 @@ import SwiftUI
 struct SeriesHeader: View {
 	let show: Series
 	let library: Library
+	let toggle: () -> Void
 
 	@Environment(\.scenePhase) private var phase
 	@State private var backdrop: CGImage?
@@ -18,14 +19,9 @@ struct SeriesHeader: View {
 			} poster: {
 				Poster(id: show.id, library: library)
 			}
-			HStack {
-				Label(
-					show.monitored ? "Monitored" : "Unmonitored",
-					systemImage: show.monitored ? "bookmark.fill" : "bookmark.slash"
-				)
-				.font(.caption)
-				EpisodeProgress(stats: show.statistics)
-
+			ViewThatFits(in: .horizontal) {
+				HStack { controls }
+				VStack(alignment: .leading) { controls }
 			}.padding(.horizontal, 20)
 		}.labelStyle(.titleAndIcon)
 			.task(id: phase == .active ? show.id : nil) {
@@ -33,6 +29,16 @@ struct SeriesHeader: View {
 				let image = try? await library.covers.image(show.id, client: library.client, kind: .fanart)
 				if !Task.isCancelled { backdrop = image }
 			}
+	}
+}
+
+extension SeriesHeader {
+	@ViewBuilder private var controls: some View {
+		Button(action: toggle) {
+			Label(show.monitored ? "Monitored" : "Unmonitored", systemImage: show.monitored ? "bookmark.fill" : "bookmark")
+				.font(.subheadline).frame(minHeight: 44)
+		}.buttonStyle(.borderless).disabled(library.monitorBusy)
+		EpisodeProgress(stats: show.statistics)
 	}
 }
 

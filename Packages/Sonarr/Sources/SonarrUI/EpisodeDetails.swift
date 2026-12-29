@@ -7,6 +7,11 @@ struct EpisodeDetails: View {
 	let model: Details
 	let client: Client
 	let seriesID: Int
+	let library: Library
+	private var monitored: Bool { model.episodes?.first { $0.id == episode.id }?.monitored ?? episode.monitored }
+	private func toggle() {
+		Task { await library.apply(.episodes([episode.id], !monitored), to: seriesID, details: model) }
+	}
 	@State private var retry = UUID()
 	@Environment(\.scenePhase) private var phase
 
@@ -20,11 +25,9 @@ struct EpisodeDetails: View {
 					Text(date)
 				}
 				EpisodeStatus(episode: episode)
-				Label(
-					episode.monitored ? "Monitored" : "Unmonitored",
-					systemImage: episode.monitored ? "bookmark.fill" : "bookmark.slash"
-				)
-				.font(.subheadline).foregroundStyle(.secondary)
+				Button(action: toggle) {
+					Label(monitored ? "Monitored" : "Unmonitored", systemImage: monitored ? "bookmark.fill" : "bookmark")
+				}.disabled(library.monitorBusy).monitorSwipe(monitored, action: toggle)
 				if let overview = episode.overview, !overview.isEmpty { Text(overview) }
 			}
 			Section("Episode file") {

@@ -2,6 +2,7 @@ import SonarrAPI
 import SwiftUI
 
 @Observable @MainActor final class Details {
+	var loadRevision = UUID()
 	var metadata: Series?
 	var episodes: [Episode]?
 	var files: FileIndex?
@@ -12,9 +13,11 @@ import SwiftUI
 	var metadataProblem: Problem?
 
 	func loadEpisodes(_ id: Int, client: Client) async {
+		let revision = loadRevision
 		do {
 			let rows = try await client.episodes(id)
 			try Task.checkCancellation()
+			guard revision == loadRevision else { return }
 			episodes = rows.sorted { ($0.seasonNumber, $0.episodeNumber) < ($1.seasonNumber, $1.episodeNumber) }
 			episodeProblem = nil
 		} catch { if !Task.isCancelled, !(error is CancellationError) { episodeProblem = Problem(error) } }
@@ -28,11 +31,13 @@ import SwiftUI
 		} catch { if !Task.isCancelled, !(error is CancellationError) { fileProblem = Problem(error) } }
 	}
 	func loadMetadata(_ id: Int, client: Client) async {
+		let revision = loadRevision
 		async let labels = try? client.tags()
 		async let names = try? client.profiles()
 		do {
 			let fresh = try await client.details(id)
 			try Task.checkCancellation()
+			guard revision == loadRevision else { return }
 			metadata = fresh
 			metadataProblem = nil
 		} catch { if !Task.isCancelled, !(error is CancellationError) { metadataProblem = Problem(error) } }
@@ -47,6 +52,8 @@ struct SeriesDetails: View {
 	let show: Series
 	let library: Library
 	private var client: Client { library.client }
+	@State private var selecting = false
+	@State private var selection: Set<Int> = []
 	@State private var expansion = SeasonExpansion()
 	@Environment(\.scenePhase) private var phase
 	@State private var model = Details()
@@ -59,7 +66,8 @@ struct SeriesDetails: View {
 		let numbers = Set(groups.keys).union(metadata.keys).sorted(by: >)
 		return List {
 			Section {
-				SeriesHeader(show: current, library: library)
+				SeriesHeader(show: current, library: library) { update(.series(!current.monitored)) }
+					.monitorSwipe(current.monitored) { update(.series(!current.monitored)) }
 					.listRowInsets(EdgeInsets())
 					.listRowBackground(Color.clear)
 					.listRowSeparator(.hidden)
@@ -70,6 +78,9 @@ struct SeriesDetails: View {
 			if let issue = model.metadataProblem { ProblemView(problem: issue) { retry = UUID() } }
 			if let issue = model.fileProblem { Section("Files") { ProblemView(problem: issue) { retry = UUID() } } }
 			if let issue = model.episodeProblem { Section("Episodes") { ProblemView(problem: issue) { retry = UUID() } } }
+			if !current.monitored {
+				Text("Series monitoring is off. Episode choices are saved but won’t trigger downloads.").font(.subheadline)
+			}
 			if !numbers.isEmpty {
 				Section {
 					ForEach(numbers, id: \.self) { number in
@@ -95,7 +106,14 @@ struct SeriesDetails: View {
 			.navigationBarTitleDisplayMode(.inline)
 			.contentMargins(.top, 0, for: .scrollContent)
 		#endif
+		.safeAreaInset(edge: .bottom) { if selecting { bulkBar } }
 		.toolbar {
+			Button(selecting ? "Done" : "Select") {
+				selecting.toggle()
+				selection = []
+				if selecting && expansion.open.isEmpty { expansion.toggleAll(numbers) }
+			}
+			MonitoringMenu(show: current, busy: library.monitorBusy, apply: update)
 			NavigationLink {
 				List {
 					Section("About") { summary }
@@ -149,12 +167,22 @@ struct SeriesDetails: View {
 
 	@ViewBuilder private func season(_ number: Int, metadata: Season?, episodes: [Episode]) -> some View {
 		let open = expansion.open.contains(number)
-		Button {
-			expansion.toggle(number)
-		} label: {
-			SeasonRow(number: number, season: metadata, episodes: episodes, expanded: open)
-		}.buttonStyle(.plain)
-			.accessibilityValue(open ? "Expanded" : "Collapsed")
+		let monitored = metadata?.monitored ?? episodes.contains(where: { $0.monitored })
+		let mixed = episodes.contains(where: { $0.monitored }) && episodes.contains(where: { !$0.monitored })
+		let toggle = { update(.season(number, !monitored)) }
+		HStack(spacing: 4) {
+			if metadata != nil && !selecting {
+				Bookmark(
+					monitored: monitored, subject: number == 0 ? "Specials" : "Season \(number)", mixed: mixed, action: toggle
+				)
+				.disabled(library.monitorBusy)
+			}
+			Button {
+				expansion.toggle(number)
+			} label: {
+				SeasonRow(number: number, season: metadata, episodes: episodes, expanded: open)
+			}.buttonStyle(.plain).accessibilityValue(open ? "Expanded" : "Collapsed")
+		}.monitorSwipe(monitored, enabled: !selecting && metadata != nil, action: toggle)
 		if open {
 			if model.episodes == nil {
 				if model.episodeProblem == nil {
@@ -166,16 +194,55 @@ struct SeriesDetails: View {
 				Text("No episodes in this season").foregroundStyle(.secondary)
 			}
 			ForEach(episodes) { episode in
-				NavigationLink {
-					EpisodeDetails(episode: episode, type: current.seriesType, model: model, client: client, seriesID: show.id)
-				} label: {
-					EpisodeRow(
-						episode: episode, type: current.seriesType, quality: model.files?.file(for: episode)?.quality?.quality?.name
-					)
-				}
+				episodeRow(episode)
 			}
 		}
 	}
+	private func update(_ change: MonitorChange) {
+		Task {
+			if await library.apply(change, to: show.id, details: model) {
+				selection.removeAll()
+				selecting = false
+			}
+		}
+	}
+	private var bulkBar: some View {
+		HStack {
+			Text("\(selection.count) selected").font(.subheadline)
+			Spacer()
+			Button("Monitor") { update(.episodes(selection, true)) }
+			Button("Unmonitor") { update(.episodes(selection, false)) }
+		}.disabled(selection.isEmpty || library.monitorBusy).padding().background(.regularMaterial)
+	}
+	@ViewBuilder private func episodeRow(_ episode: Episode) -> some View {
+		let row = EpisodeRow(
+			episode: episode, type: current.seriesType, quality: model.files?.file(for: episode)?.quality?.quality?.name)
+		if selecting {
+			let checked = selection.contains(episode.id)
+			Button {
+				if checked { selection.remove(episode.id) } else { selection.insert(episode.id) }
+			} label: {
+				HStack {
+					Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+					row
+				}
+			}.buttonStyle(.plain).accessibilityAddTraits(checked ? .isSelected : [])
+		} else {
+			let toggle = { update(.episodes([episode.id], !episode.monitored)) }
+			HStack(spacing: 0) {
+				Bookmark(monitored: episode.monitored, subject: episode.title ?? "episode", action: toggle)
+					.disabled(library.monitorBusy)
+				NavigationLink {
+					EpisodeDetails(
+						episode: episode, type: current.seriesType, model: model, client: client, seriesID: show.id,
+						library: library)
+				} label: {
+					row
+				}
+			}.monitorSwipe(episode.monitored, action: toggle)
+		}
+	}
+
 }
 
 struct Still: View {

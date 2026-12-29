@@ -25,12 +25,6 @@ struct SeriesRow: View {
 		layout {
 			Poster(id: show.id, library: model)
 				.frame(width: grid ? nil : 80)
-				.overlay(alignment: .topTrailing) {
-					if !show.monitored {
-						Image(systemName: "bookmark.slash.fill").font(.caption)
-							.padding(7).background(.regularMaterial, in: Circle()).padding(6).accessibilityHidden(true)
-					}
-				}
 			VStack(alignment: .leading, spacing: 4) {
 				Text(show.title).font(.headline).fixedSize(horizontal: false, vertical: true)
 				Text(show.subtitle).font(.subheadline).foregroundStyle(.secondary)
@@ -48,7 +42,7 @@ struct SeriesRow: View {
 				}
 			}.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
 			if !grid && !size.isAccessibilitySize {
-				Image(systemName: "chevron.right").foregroundStyle(.tertiary).accessibilityHidden(true)
+				Color.clear.frame(width: 44, height: 44)
 			}
 		}
 		.contentShape(Rectangle())

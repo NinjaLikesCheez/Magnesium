@@ -23,6 +23,7 @@ struct ScheduleView: View {
 	}
 	private struct Load: Equatable {
 		let query: Schedule.Query
+		let revision: UUID
 		let page: Date?
 		let retry: UUID
 	}
@@ -30,7 +31,7 @@ struct ScheduleView: View {
 
 	var body: some View {
 		let days = model.index.days(in: calendar)
-		let request = Load(query: query, page: more, retry: retry)
+		let request = Load(query: query, revision: library.monitoringRevision, page: more, retry: retry)
 		List {
 			Section {
 				Picker("Calendar view", selection: $model.settings.mode) {
@@ -160,13 +161,18 @@ struct ScheduleView: View {
 						Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
 					}.accessibilityLabel("Options for \(row.airing.series.title)").buttonStyle(.borderless)
 				}.contextMenu { actions(row.airing) }
+					.monitorSwipe(row.airing.episode.monitored) { toggle(row.airing) }
 			}
 		} header: {
 			Text(calendar.isDateInToday(day) ? "Today" : day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
 				.font(.headline).textCase(nil).foregroundStyle(calendar.isDateInToday(day) ? Color.red : Color.primary)
 		}
 	}
+	private func toggle(_ airing: Airing) {
+		Task { await library.apply(.episodes([airing.id], !airing.episode.monitored), to: airing.series.id) }
+	}
 	@ViewBuilder private func actions(_ airing: Airing) -> some View {
+		Button(airing.episode.monitored ? "Unmonitor" : "Monitor", systemImage: "bookmark") { toggle(airing) }
 		Button("Episode Details", systemImage: "play.rectangle") { target = Destination(airing: airing, series: false) }
 		Button("View Series", systemImage: "tv") { target = Destination(airing: airing, series: true) }
 	}
@@ -179,7 +185,7 @@ private struct CalendarEpisode: View {
 	var body: some View {
 		EpisodeDetails(
 			episode: airing.episode, type: airing.series.seriesType, model: details, client: library.client,
-			seriesID: airing.series.id
+			seriesID: airing.series.id, library: library
 		)
 		.toolbar {
 			NavigationLink {

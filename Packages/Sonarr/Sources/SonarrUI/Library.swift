@@ -55,6 +55,9 @@ struct Choices: Codable, Equatable, Sendable {
 	var problem: Problem?
 	var search = ""
 	var selected: Int?
+	var monitorBusy = false
+	var monitorMessage: String?
+	var monitoringRevision = UUID()
 	var choices: Choices { didSet { defaults.set(try? JSONEncoder().encode(choices), forKey: key) } }
 	static func preferenceKey(_ id: UUID) -> String { "Sonarr.library.\(id)" }
 	init(id: UUID, client: Client, defaults: UserDefaults = .standard) {
@@ -200,11 +203,7 @@ struct LibraryView: View {
 			: [GridItem(.flexible())]
 		return LazyVGrid(columns: columns, spacing: grid ? 22 : 12) {
 			ForEach(results) { show in
-				Button {
-					model.selected = show.id
-				} label: {
-					SeriesRow(show: show, model: model, grid: grid)
-				}.buttonStyle(.plain)
+				SeriesTile(show: show, library: model, grid: grid)
 			}
 		}.padding(.horizontal).padding(.bottom)
 	}
