@@ -1,5 +1,6 @@
 import SonarrAPI
 import SwiftUI
+import SwiftUINavigation
 
 @Observable @MainActor final class Details {
 	var loadRevision = UUID()
@@ -53,28 +54,36 @@ struct SeriesDetails: View {
 	let library: Library
 	private var client: Client { library.client }
 	@State private var search: SearchTarget?
-	@State private var selecting = false
-	@State private var selection: Set<Int> = []
-	@State private var expansion = SeasonExpansion()
+	@State private var navigation = Model()
+
+	@Observable @MainActor final class Model {
+		@CasePathable enum Destination: Hashable, Identifiable {
+			case season(SeasonScope)
+			case information
+			var id: Self { self }
+		}
+		var destination: Destination?
+	}
+
 	@Environment(\.scenePhase) private var phase
 	@State private var model = Details()
 	@State private var retry = UUID()
 	private var current: Series { model.metadata ?? show }
 	var body: some View {
-		let groups = Dictionary(grouping: model.episodes ?? [], by: \.seasonNumber)
-		let metadata = Dictionary(
-			(current.seasons ?? []).map { ($0.seasonNumber, $0) }, uniquingKeysWith: { first, _ in first })
-		let numbers = Set(groups.keys).union(metadata.keys).sorted(by: >)
+		let groups = SeasonGroup.groups(show: current, episodes: model.episodes ?? [])
 		return List {
 			Section {
-				SeriesHeader(show: current, library: library) { update(.series(!current.monitored)) }
-					.monitorSwipe(current.monitored) { update(.series(!current.monitored)) }
-					.listRowInsets(EdgeInsets())
-					.listRowBackground(Color.clear)
+				SeriesHeader(
+					show: current, library: library, toggle: { update(.series(!current.monitored)) },
+					information: { navigation.destination = .information }
+				)
+				.monitorSwipe(current.monitored) { update(.series(!current.monitored)) }
+				.listRowInsets(EdgeInsets())
+				.listRowBackground(Color.clear)
 
-					#if !os(tvOS)
-						.listRowSeparator(.hidden)
-					#endif
+				#if !os(tvOS)
+					.listRowSeparator(.hidden)
+				#endif
 
 			}
 			#if os(iOS)
@@ -86,19 +95,20 @@ struct SeriesDetails: View {
 			if !current.monitored {
 				Text("Series monitoring is off. Episode choices are saved but won’t trigger downloads.").font(.subheadline)
 			}
-			if !numbers.isEmpty {
+			if !groups.isEmpty {
 				Section {
-					ForEach(numbers, id: \.self) { number in
-						season(number, metadata: metadata[number], episodes: groups[number] ?? [])
-					}
-				} header: {
-					HStack {
-						Text("Seasons").font(.headline).foregroundStyle(.primary)
-						Spacer()
-						Button(expansion.allOpen(numbers) ? "Collapse All" : "Expand All") {
-							expansion.toggleAll(numbers)
-						}.frame(minHeight: 44)
-					}.textCase(nil)
+					Button {
+						navigation.destination = .season(.all)
+					} label: {
+						HStack {
+							SeasonRow(show: current, library: library, group: nil, episodes: model.episodes)
+							Image(systemName: "chevron.forward").font(.body.weight(.semibold))
+								.foregroundStyle(.secondary).accessibilityHidden(true)
+						}.padding(.vertical, 6).contentShape(Rectangle())
+					}.buttonStyle(.plain)
+				}
+				ForEach(groups) { group in
+					Section { season(group) }
 				}
 			} else if model.episodes != nil {
 				Text("No episodes yet")
@@ -106,67 +116,57 @@ struct SeriesDetails: View {
 				ProgressView("Loading episodes")
 			}
 		}
-		.navigationTitle("Series")
+		.navigationTitle("Series Details")
 		#if os(iOS)
 			.navigationBarTitleDisplayMode(.inline)
+			.listStyle(.insetGrouped)
+			.listSectionSpacing(10)
 			.contentMargins(.top, 0, for: .scrollContent)
 			.ignoresSafeArea(.container, edges: .top)
 		#endif
 		.confirmSearch($search, library: library)
-		.safeAreaInset(edge: .bottom) { if selecting { bulkBar } }
+		.navigationDestination(item: $navigation.destination) { destination in
+			switch destination {
+			case .season(let scope):
+				SeasonDetails(show: show, scope: scope, library: library, details: model)
+			case .information:
+				information
+			}
+		}
 		.toolbar {
-			Button(selecting ? "Done" : "Select") {
-				selecting.toggle()
-				selection = []
-				if selecting && expansion.open.isEmpty { expansion.toggleAll(numbers) }
-			}
-			Menu("Automatic Search", systemImage: "magnifyingglass") {
-				Button("Entire Series") { search = SearchTarget(command: .series(show.id), label: current.title) }
-				ForEach(numbers, id: \.self) { number in
-					Button(number == 0 ? "Specials" : "Season \(number)") { searchSeason(number) }
-				}
-			}
-			NavigationLink {
-				ManageFiles(library: library, show: current)
-			} label: {
-				Label("Episode Files", systemImage: "film")
-			}
-			NavigationLink {
-				OrganizeView(library: library, shows: [current])
-			} label: {
-				Label("Organize", systemImage: "folder")
-			}
+			MonitoringMenu(show: current, busy: library.monitorBusy, apply: update)
 			NavigationLink {
 				SeriesEditor(library: library, show: current)
 			} label: {
 				Label("Edit Series", systemImage: "pencil")
 			}
-			NavigationLink {
-				RemoveShows(library: library, shows: [current])
-			} label: {
-				Label("Remove Series", systemImage: "trash")
-			}
-			MonitoringMenu(show: current, busy: library.monitorBusy, apply: update)
-			NavigationLink {
-				List {
-					Section("About") { summary }
-					Section("History") {
-						NavigationLink("Series History") { HistoryView(library: library, scope: .series(show.id, nil)) }
-						ForEach(numbers, id: \.self) { number in
-							NavigationLink(number == 0 ? "Specials" : "Season \(number)") {
-								HistoryView(library: library, scope: .series(show.id, number))
-							}
-						}
+			Menu("More", systemImage: "ellipsis") {
+				Menu("Automatic Search", systemImage: "magnifyingglass") {
+					Button("Entire Series") { search = SeasonScope.all.search(current) }
+					ForEach(groups) { group in
+						Button(group.scope.title) { search = group.scope.search(current) }
 					}
-					if let files = model.files {
-						Section("Storage") {
-							LabeledContent("Files", value: String(files.files.count))
-							LabeledContent("Storage", value: files.totalBytes, format: .byteCount(style: .file))
-						}
-					}
-				}.navigationTitle(current.title)
-			} label: {
-				Label("Series details", systemImage: "info.circle")
+				}
+				NavigationLink {
+					HistoryView(library: library, scope: .series(show.id, nil))
+				} label: {
+					Label("Series History", systemImage: "clock.arrow.circlepath")
+				}
+				NavigationLink {
+					ManageFiles(library: library, show: current)
+				} label: {
+					Label("Episode Files", systemImage: "film")
+				}
+				NavigationLink {
+					OrganizeView(library: library, shows: [current])
+				} label: {
+					Label("Organize", systemImage: "folder")
+				}
+				NavigationLink {
+					RemoveShows(library: library, shows: [current])
+				} label: {
+					Label("Remove Series", systemImage: "trash")
+				}
 			}
 		}
 		.onChange(of: library.monitoringRevision) { retry = UUID() }
@@ -177,6 +177,18 @@ struct SeriesDetails: View {
 			async let files: Void = model.loadFiles(show.id, client: client)
 			_ = await (metadata, episodes, files)
 		}
+	}
+
+	private var information: some View {
+		List {
+			Section("About") { summary }
+			if let files = model.files {
+				Section("Storage") {
+					LabeledContent("Files", value: String(files.files.count))
+					LabeledContent("Storage", value: files.totalBytes, format: .byteCount(style: .file))
+				}
+			}
+		}.navigationTitle(current.title)
 	}
 
 	@ViewBuilder private var summary: some View {
@@ -207,101 +219,31 @@ struct SeriesDetails: View {
 		}
 	}
 
-	private func searchSeason(_ number: Int) {
-		let label = number == 0 ? "Specials" : "Season \(number)"
-		search = SearchTarget(command: .series(show.id, season: number), label: current.title + " · " + label)
-	}
-	@ViewBuilder private func season(_ number: Int, metadata: Season?, episodes: [Episode]) -> some View {
-		let open = expansion.open.contains(number)
-		let monitored = metadata?.monitored ?? episodes.contains(where: { $0.monitored })
-		let mixed = episodes.contains(where: { $0.monitored }) && episodes.contains(where: { !$0.monitored })
-		let toggle = { update(.season(number, !monitored)) }
-		HStack(spacing: 4) {
-			if metadata != nil && !selecting {
-				Bookmark(
-					monitored: monitored, subject: number == 0 ? "Specials" : "Season \(number)", mixed: mixed, action: toggle
-				)
-				.disabled(library.monitorBusy)
-			}
+	private func season(_ group: SeasonGroup) -> some View {
+		let toggle = { update(.season(group.id, !group.monitored)) }
+		return HStack(spacing: 0) {
 			Button {
-				expansion.toggle(number)
+				navigation.destination = .season(group.scope)
 			} label: {
-				SeasonRow(number: number, season: metadata, episodes: episodes, expanded: open)
-			}.buttonStyle(.plain).accessibilityValue(open ? "Expanded" : "Collapsed")
-		}.monitorSwipe(monitored, enabled: !selecting && metadata != nil, action: toggle)
-			.contextMenu {
-				if !selecting {
-					InteractiveButton(library: library, scope: .season(show.id, number))
-					Button("Automatic Search", systemImage: "magnifyingglass") { searchSeason(number) }
-				}
-			}
-		if open {
-			if model.episodes == nil {
-				if model.episodeProblem == nil {
-					ProgressView("Loading episodes")
-				} else {
-					Text("Episodes unavailable").foregroundStyle(.secondary)
-				}
-			} else if episodes.isEmpty {
-				Text("No episodes in this season").foregroundStyle(.secondary)
-			}
-			ForEach(episodes) { episode in
-				episodeRow(episode)
-			}
-		}
-	}
-	private func update(_ change: MonitorChange) {
-		Task {
-			if await library.apply(change, to: show.id, details: model) {
-				selection.removeAll()
-				selecting = false
-			}
-		}
-	}
-	private var bulkBar: some View {
-		HStack {
-			Text("\(selection.count) selected").font(.subheadline)
-			Spacer()
-			Button("Search", systemImage: "magnifyingglass") {
-				search = SearchTarget(command: .episodes(selection), label: "\(selection.count) episodes of \(current.title)")
-			}.labelStyle(.iconOnly)
-			Button("Monitor") { update(.episodes(selection, true)) }
-			Button("Unmonitor") { update(.episodes(selection, false)) }
-		}.disabled(selection.isEmpty || library.monitorBusy).padding().background(.regularMaterial)
-	}
-	@ViewBuilder private func episodeRow(_ episode: Episode) -> some View {
-		let row = EpisodeRow(
-			episode: episode, type: current.seriesType, quality: model.files?.file(for: episode)?.quality?.quality?.name)
-		if selecting {
-			let checked = selection.contains(episode.id)
-			Button {
-				if checked { selection.remove(episode.id) } else { selection.insert(episode.id) }
-			} label: {
-				HStack {
-					Image(systemName: checked ? "checkmark.circle.fill" : "circle")
-					row
-				}
-			}.buttonStyle(.plain).accessibilityAddTraits(checked ? .isSelected : [])
-		} else {
-			let toggle = { update(.episodes([episode.id], !episode.monitored)) }
-			HStack(spacing: 0) {
-				Bookmark(monitored: episode.monitored, subject: episode.title ?? "episode", action: toggle)
+				SeasonRow(show: current, library: library, group: group, episodes: model.episodes)
+			}.buttonStyle(.plain)
+			if group.season != nil {
+				Bookmark(monitored: group.monitored, subject: group.scope.title, mixed: group.mixed, action: toggle)
+					.tint(group.monitored ? Color.primary : .secondary)
 					.disabled(library.monitorBusy)
-				NavigationLink {
-					EpisodeDetails(
-						episode: episode, type: current.seriesType, model: model, client: client, seriesID: show.id,
-						library: library)
-				} label: {
-					row
-				}
-			}.monitorSwipe(episode.monitored, action: toggle)
-				.contextMenu {
-					InteractiveButton(library: library, scope: .episode(show.id, episode.id))
-					EpisodeSearchButton(jobs: library.jobs, id: episode.id)
-				}
+			}
+		}
+		.listRowInsets(EdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 6))
+		.monitorSwipe(group.monitored, enabled: group.season != nil, action: toggle)
+		.contextMenu {
+			InteractiveButton(library: library, scope: .season(show.id, group.id))
+			Button("Automatic Search", systemImage: "magnifyingglass") { search = group.scope.search(current) }
 		}
 	}
 
+	private func update(_ change: MonitorChange) {
+		Task { await library.apply(change, to: show.id, details: model) }
+	}
 }
 
 struct Still: View {

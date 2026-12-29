@@ -5,6 +5,7 @@ struct SeriesHeader: View {
 	let show: Series
 	let library: Library
 	let toggle: () -> Void
+	let information: () -> Void
 
 	@Environment(\.scenePhase) private var phase
 	@State private var backdrop: CGImage?
@@ -38,7 +39,10 @@ extension SeriesHeader {
 			Label(show.monitored ? "Monitored" : "Unmonitored", systemImage: show.monitored ? "bookmark.fill" : "bookmark")
 				.font(.subheadline).frame(minHeight: 44)
 		}.buttonStyle(.borderless).disabled(library.monitorBusy)
-		EpisodeProgress(stats: show.statistics)
+		Spacer(minLength: 8)
+		Button(action: information) {
+			Label("More Info", systemImage: "info.circle").font(.subheadline).frame(minHeight: 44)
+		}.buttonStyle(.borderless)
 	}
 }
 

@@ -4,21 +4,37 @@ import Testing
 
 @testable import SonarrUI
 
-@Test func seasonExpansionSupportsMultipleSeasonsAndSpecials() {
-	var state = SeasonExpansion()
-	let numbers = [3, 1, 0]
-	#expect(state.open.isEmpty)
-	state.toggle(0)
-	state.toggle(3)
-	#expect(state.open == [0, 3])
-	state.toggle(3)
-	#expect(state.open == [0])
-	state.toggleAll(numbers)
-	#expect(state.allOpen(numbers))
-	#expect(!state.allOpen([4, 3, 1, 0]))
-	state.toggleAll(numbers)
-	#expect(state.open.isEmpty)
+@Test func seasonGroupsKeepSpecialsEmptySeasonsAndEpisodeOnlyRows() throws {
+	let raw = """
+		{"id":7,"title":"Sky","monitored":true,"seasons":[
+		{"seasonNumber":0,"monitored":false},{"seasonNumber":3,"monitored":true},
+		{"seasonNumber":2,"monitored":true}]}
+		"""
+	let show = try JSONDecoder().decode(Series.self, from: Data(raw.utf8))
+	let rows = """
+		[{"id":1,"seasonNumber":0,"episodeNumber":1,"monitored":false,"hasFile":false},
+		{"id":2,"seasonNumber":1,"episodeNumber":1,"monitored":true,"hasFile":true},
+		{"id":3,"seasonNumber":2,"episodeNumber":1,"monitored":true,"hasFile":false,"airDateUtc":"2025-03-03T03:00:00Z"},
+		{"id":4,"seasonNumber":2,"episodeNumber":2,"monitored":false,"hasFile":true}]
+		"""
+	let episodes = try JSONDecoder().decode([Episode].self, from: Data(rows.utf8))
+	let all = SeasonGroup.groups(show: show, episodes: episodes)
+	#expect(all.map(\.id) == [3, 2, 1, 0])
+	#expect(all.first?.episodes.isEmpty == true)
+	#expect(all.last?.scope.title == "Specials")
+	#expect(all.last?.monitored == false)
+	#expect(all.first { $0.id == 1 }?.season == nil)
+	let selected = SeasonGroup.groups(show: show, episodes: episodes, scope: .season(2))
+	#expect(selected.count == 1)
+	let second = try #require(selected.first)
+	#expect(second.episodes.map(\.id) == [3, 4])
+	#expect(second.mixed)
+	#expect(second.premiere?.ISO8601Format() == "2025-03-03T03:00:00Z")
+	#expect(second.scope.search(show).command == .series(7, season: 2))
+	#expect(SeasonScope.season(0).search(show).command == .series(7, season: 0))
+	#expect(SeasonScope.all.search(show).command == .series(7))
 }
+
 @Test func libraryPreservesSavedListLayoutAndFormatsAiring() throws {
 	let decoder = JSONDecoder()
 	let settings = Data(#"{"order":"title","filter":"all","posters":false}"#.utf8)
