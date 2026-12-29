@@ -70,7 +70,7 @@ struct TabEditor: View {
 }
 
 struct SonarrTabs: View {
-	private struct BadgeRequest: Equatable { let active: Bool; let revision: UUID }
+	private struct BadgeRequest: Equatable { let active: Bool; let revision, activity: UUID }
 	let library: Library
 	let schedule: Schedule
 	let name: String
@@ -107,7 +107,11 @@ struct SonarrTabs: View {
 		.task(id: phase) { if phase == .active { await library.jobs.watch() } }
 		.onChange(of: name, initial: true) { _, value in library.serverName = value }
 		.onChange(of: visible) { _, tabs in if !tabs.contains(selected) { selected = tabs.first ?? .series } }
-		.task(id: BadgeRequest(active: phase == .active && visible.contains(.queue), revision: library.jobs.revision)) {
+		.task(
+			id: BadgeRequest(
+				active: phase == .active && visible.contains(.queue), revision: library.jobs.revision,
+				activity: library.activityRevision)
+		) {
 			guard phase == .active, visible.contains(.queue) else { return }
 			var filter = QueueFilter()
 			filter.status = "downloading"

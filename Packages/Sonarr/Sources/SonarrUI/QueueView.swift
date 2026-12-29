@@ -12,7 +12,7 @@ struct QueueView: View {
 	@Environment(\.scenePhase) private var phase
 	private struct Request: Equatable {
 		let filter: QueueFilter; let active: Bool
-		let revision: UUID
+		let revision, activity: UUID
 	}
 	var body: some View {
 		List {
@@ -45,7 +45,10 @@ struct QueueView: View {
 			ActivityFilters(value: $filter, baseline: QueueFilter()) { draft in filters(draft) }
 		}
 		.refreshable { await load(true) }
-		.task(id: Request(filter: filter, active: phase == .active, revision: library.jobs.revision)) {
+		.task(
+			id: Request(
+				filter: filter, active: phase == .active, revision: library.jobs.revision, activity: library.activityRevision)
+		) {
 			guard phase == .active else { return }
 			await load(true)
 			while !Task.isCancelled {

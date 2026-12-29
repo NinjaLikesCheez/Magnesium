@@ -37,6 +37,7 @@ struct InteractiveButton: View {
 struct ReleasesView: View {
 	let library: Library
 	let scope: ReleaseScope
+	@State private var selected: Release?
 	@State private var options = ReleaseOptions()
 	@State private var text = ""
 	@State private var rows: [Release]?
@@ -57,9 +58,11 @@ struct ReleasesView: View {
 					}
 					ForEach(visible) { item in
 						NavigationLink {
-							ReleaseDetails(item: item)
+							ReleaseDetails(item: item) { selected = item }
 						} label: {
 							ReleaseLabel(item: item)
+						}.swipeActions(edge: .trailing, allowsFullSwipe: false) {
+							Button("Download", systemImage: "arrow.down.circle") { selected = item }.tint(.blue)
 						}
 					}
 				} else if let problem {
@@ -99,6 +102,12 @@ struct ReleasesView: View {
 				UserDefaults.standard.set(try? JSONEncoder().encode(value), forKey: ReleaseOptions.key(library.installation))
 			}
 		}
+		.id(retry)
+		.sheet(item: $selected) { item in
+			GrabSheet(item: item, library: library, scope: scope) {
+				selected = nil; rows = nil; retry = UUID()
+			}
+		}
 	}
 }
 
@@ -126,6 +135,7 @@ struct ReleaseLabel: View {
 
 struct ReleaseDetails: View {
 	let item: Release
+	let review: () -> Void
 	var body: some View {
 		List {
 			ReleaseLabel(item: item)
@@ -158,5 +168,9 @@ struct ReleaseDetails: View {
 				if let url = item.info { Link("Indexer Details", destination: url) }
 			}
 		}.navigationTitle("Release")
+			.safeAreaInset(edge: .bottom) {
+				Button(action: review) { Label("Review Download", systemImage: "arrow.down.circle").frame(maxWidth: .infinity) }
+					.buttonStyle(.borderedProminent).controlSize(.large).padding().background(.bar)
+			}
 	}
 }
