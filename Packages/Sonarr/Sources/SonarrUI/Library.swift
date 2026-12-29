@@ -9,6 +9,7 @@ struct Choices: Codable, Equatable, Sendable {
 	var order = Order.title
 	var filter = Filter.all
 	var posters = true
+	var custom: Int?
 
 	func visible(_ shows: [Series], search: String) -> [Series] {
 		let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -57,6 +58,10 @@ struct Choices: Codable, Equatable, Sendable {
 	private(set) var revision = UUID()
 	private(set) var shows: [Series]?
 	var problem: Problem?
+	var saved: [SavedFilter] = []
+	var filterTicket = UUID()
+	var filtersFailed = false
+	var activeFilter: SavedFilter? { saved.first { $0.id == choices.custom && $0.valid } }
 	var search = ""
 	var selected: Int?
 	var monitorBusy = false
@@ -127,7 +132,7 @@ struct LibraryView: View {
 						} actions: {
 							Button("Clear Search and Filters") {
 								model.search = ""
-								model.choices.filter = .all
+								model.choices.filter = .all; model.choices.custom = nil
 							}
 						}
 					} else {
@@ -160,12 +165,17 @@ struct LibraryView: View {
 				}
 			}
 		)
-		.refreshable { await model.refresh() }
+		.refreshable {
+			await model.refresh(); await model.readFilters()
+		}
+		.task(id: phase) { if phase == .active { await model.readFilters() } }
 		.task(id: phase == .active ? retry : nil) { if phase == .active { await model.refresh() } }
 		.onDisappear { model.stop() }
-		.task(id: FilterKey(search: model.search, choices: model.choices, revision: model.revision)) {
+		.task(
+			id: FilterKey(custom: model.activeFilter, search: model.search, choices: model.choices, revision: model.revision)
+		) {
 			guard let shows = model.shows else { return }
-			let rows = await Self.filter(shows, model.search, model.choices)
+			let rows = await Self.filter(shows, model.search, model.choices, model.activeFilter)
 			guard !Task.isCancelled else { return }
 			results = rows
 			filtered = true
@@ -180,13 +190,29 @@ struct LibraryView: View {
 		let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
 		return layout {
 			Menu {
-				Picker("Filter", selection: $model.choices.filter) {
+				ForEach(model.saved.filter { $0.valid }) { item in
+					Button(item.label) {
+						model.choices.filter = .all; model.choices.custom = item.id
+					}
+				}
+				NavigationLink("Manage Saved Filters") { SavedFilters(library: model) }
+				Picker(
+					"Filter",
+					selection: Binding(
+						get: { model.choices.filter },
+						set: {
+							model.choices.custom = nil; model.choices.filter = $0
+						})
+				) {
 					ForEach(Choices.Filter.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
 				}
 			} label: {
 				HStack(spacing: 6) {
-					Text(model.choices.filter == .all ? "All Series" : model.choices.filter.rawValue.capitalized)
-						.font(.headline)
+					Text(
+						model.activeFilter?.label
+							?? (model.choices.filter == .all ? "All Series" : model.choices.filter.rawValue.capitalized)
+					)
+					.font(.headline)
 					Text(results.count, format: .number).foregroundStyle(.secondary).monospacedDigit()
 					Image(systemName: "chevron.down").font(.caption.bold())
 				}.frame(minHeight: 44)
@@ -214,11 +240,15 @@ struct LibraryView: View {
 	}
 
 	private struct FilterKey: Equatable {
+		let custom: SavedFilter?
 		let search: String
 		let choices: Choices
 		let revision: UUID
 	}
-	@concurrent private static func filter(_ shows: [Series], _ search: String, _ choices: Choices) async -> [Series] {
-		choices.visible(shows, search: search)
+	@concurrent private static func filter(
+		_ shows: [Series], _ search: String, _ choices: Choices, _ custom: SavedFilter?
+	) async -> [Series] {
+		let filtered = custom.map { filter in shows.filter { filter.matches($0) } } ?? shows
+		return choices.visible(filtered, search: search)
 	}
 }

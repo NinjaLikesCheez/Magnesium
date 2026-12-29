@@ -5,7 +5,7 @@ public struct Series: Decodable, Sendable, Identifiable {
 	public let title: String
 	public let year: Int?
 	public let monitored: Bool
-	public let status, added, nextAiring: String?
+	public let status, added, nextAiring, previousAiring: String?
 	public let monitorNewItems: String?
 	public let alternateTitles: [NamedTitle]?
 	public let statistics: ProgressStats?
