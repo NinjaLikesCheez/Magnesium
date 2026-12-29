@@ -297,7 +297,11 @@ struct SeriesArtworkViewer: View {
 		}
 		.overlay(alignment: .topTrailing) {
 			Button("Close", systemImage: "xmark") { dismiss() }
-				.labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large).padding()
+				.labelStyle(.iconOnly)
+				#if !os(visionOS)
+					.buttonStyle(.glass)
+				#endif
+				.controlSize(.large).padding()
 		}
 		.preferredColorScheme(.dark)
 	}
