@@ -16,9 +16,7 @@ public struct RenamePreview: Decodable, Identifiable, Equatable, Sendable {
 }
 extension Client {
 	public func previewNames(_ id: Int, season: Int?) async throws -> [RenamePreview] {
-		var query: Query = [.init(name: "seriesId", value: String(id))]
-		if let season { query.append(.init(name: "seasonNumber", value: String(season))) }
-		let rows: [RenamePreview] = try await get("rename", query: query)
+		let rows: [RenamePreview] = try await decode(.getRename(seriesId: id, seasonNumber: season))
 		guard rows.allSatisfy({ $0.seriesId == id }) else { throw ConfigError.outdated }
 		return try RenamePreview.unique(rows)
 	}
@@ -31,15 +29,23 @@ extension Client {
 		guard fresh == preview, !ids.isEmpty, ids.isSubset(of: fresh.map(\.id)), let show = shows.first else {
 			throw ConfigError.outdated
 		}
-		let body: Wire
+		let body: Data
 		if all {
 			guard season == nil, ids.count == fresh.count else { throw ConfigError.outdated }
-			body = .map(["name": .text("RenameSeries"), "seriesIds": .list(shows.map { .int($0.id) })])
+			struct RenameSeries: Encodable {
+				let name = "RenameSeries"
+				let seriesIds: [Int]
+			}
+			body = try JSONEncoder().encode(RenameSeries(seriesIds: shows.map(\.id)))
 		} else {
 			guard shows.count == 1 else { throw ConfigError.outdated }
-			body = .map(["name": .text("RenameFiles"), "seriesId": .int(show.id), "files": .list(ids.sorted().map(Wire.int))])
+			struct RenameFiles: Encodable {
+				let name = "RenameFiles"
+				let seriesId: Int
+				let files: [Int]
+			}
+			body = try JSONEncoder().encode(RenameFiles(seriesId: show.id, files: ids.sorted()))
 		}
-		let data = try await fetch("command", method: "POST", body: JSONEncoder().encode(body))
-		return try JSONDecoder().decode(SonarrJob.self, from: data)
+		return try await submitCommand(body)
 	}
 }

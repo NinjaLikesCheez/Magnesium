@@ -17,31 +17,32 @@ public struct GrabOptions: Sendable {
 	public var complete: Bool {
 		!override || (series != nil && !episodes.isEmpty && quality != nil && !languages.isEmpty)
 	}
-	func body(_ item: Release, scope: ReleaseScope) throws -> Data {
+	func body(_ item: Release, scope: ReleaseScope) throws -> SonarrV3.ReleaseResource {
 		guard complete, override || item.downloadAllowed == true else { throw Failure.invalidResponse }
-		var payload: [String: Any] = ["guid": item.guid, "indexerId": item.indexerId]
-		if let client { payload["downloadClientId"] = client }
+		var payload = try SonarrV3.ReleaseResource(
+			guid: item.guid, indexerId: SonarrV3.integer(item.indexerId), downloadClientId: client.map(SonarrV3.integer))
 		if override, let series, let quality {
-			payload["shouldOverride"] = true
-			payload["seriesId"] = series
-			payload["episodeIds"] = episodes.sorted()
-			payload["quality"] = [
-				"quality": ["id": quality],
-				"revision": ["version": item.quality?.revision?.version ?? 1, "real": item.quality?.revision?.real ?? 0],
-			]
-			payload["languages"] = languages.sorted().map { ["id": $0] }
+			payload.shouldOverride = true
+			payload.seriesId = try SonarrV3.integer(series)
+			payload.episodeIds = try episodes.sorted().map(SonarrV3.integer)
+			payload.quality = try .init(
+				quality: .init(id: SonarrV3.integer(quality)),
+				revision: .init(
+					version: SonarrV3.integer(item.quality?.revision?.version ?? 1),
+					real: SonarrV3.integer(item.quality?.revision?.real ?? 0)))
+			payload.languages = try languages.sorted().map { try .init(id: SonarrV3.integer($0)) }
 		} else {
 			switch scope {
-			case .episode(_, let id): payload["episodeId"] = id
-			case .season(let series, _): payload["seriesId"] = series
+			case .episode(_, let id): payload.episodeId = try SonarrV3.integer(id)
+			case .season(let series, _): payload.seriesId = try SonarrV3.integer(series)
 			case .rss: break
 			}
 		}
-		return try JSONSerialization.data(withJSONObject: payload)
+		return payload
 	}
 }
 extension Client {
 	public func grab(_ item: Release, scope: ReleaseScope, options: GrabOptions) async throws {
-		_ = try await fetch("release", method: "POST", body: options.body(item, scope: scope))
+		_ = try await send(.postRelease(), body: options.body(item, scope: scope))
 	}
 }

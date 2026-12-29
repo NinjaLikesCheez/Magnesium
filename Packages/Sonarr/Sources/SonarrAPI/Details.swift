@@ -87,16 +87,14 @@ public struct FileIndex: Sendable {
 
 extension Client {
 	public func details(_ id: Int) async throws -> Series {
-		try await get("series/\(id)", query: [URLQueryItem(name: "includeSeasonImages", value: "true")])
+		try await decode(.getSeriesById(id: id, includeSeasonImages: true))
 	}
 	public func episodes(_ id: Int) async throws -> [Episode] {
-		try await get(
-			"episode",
-			query: [URLQueryItem(name: "seriesId", value: String(id)), URLQueryItem(name: "includeImages", value: "true")])
+		try await decode(.getEpisode(seriesId: id, includeImages: true))
 	}
 	public func files(_ id: Int) async throws -> FileIndex {
-		try await FileIndex(get("episodefile", query: [URLQueryItem(name: "seriesId", value: String(id))]))
+		try await FileIndex(decode(.getEpisodeFile(seriesId: id)))
 	}
-	public func tags() async throws -> [Named] { try await get("tag") }
-	public func profiles() async throws -> [Named] { try await get("qualityprofile") }
+	public func tags() async throws -> [Named] { try await decode(.getTag()) }
+	public func profiles() async throws -> [Named] { try await decode(.getQualityProfile()) }
 }

@@ -44,23 +44,18 @@ public struct ExternalRelease: Sendable {
 extension Client {
 	public func parseRelease(_ draft: ExternalRelease) async throws -> ParsedRelease {
 		guard draft.canParse else { throw Failure.invalidResponse }
-		var query: Query = [.init(name: "title", value: draft.title.isEmpty ? draft.path : draft.title)]
-		if !draft.path.isEmpty { query.append(.init(name: "path", value: draft.path)) }
-		return try await get("parse", query: query)
+		return try await decode(
+			.getParse(title: draft.title.isEmpty ? draft.path : draft.title, path: draft.path.isEmpty ? nil : draft.path))
 	}
 	public func pushRelease(_ draft: ExternalRelease) async throws -> PushResult {
 		guard draft.valid else { throw Failure.invalidResponse }
-		var fields: [String: Any] = [
-			"title": draft.title, "protocol": draft.torrent ? "torrent" : "usenet",
-			"publishDate": draft.published.ISO8601Format(),
-		]
-		fields[draft.link.lowercased().hasPrefix("magnet:") ? "magnetUrl" : "downloadUrl"] = draft.link
-		fields["indexerId"] = draft.indexer
-		fields["downloadClientId"] = draft.client
-		struct Decision: Decodable { let approved, temporarilyRejected, rejected: Bool? }
+		let magnet = draft.link.lowercased().hasPrefix("magnet:")
+		let body = try SonarrV3.ReleaseResource(
+			indexerId: draft.indexer.map(SonarrV3.integer), title: draft.title, publishDate: draft.published,
+			downloadUrl: magnet ? nil : draft.link, magnetUrl: magnet ? draft.link : nil,
+			protocol: draft.torrent ? .torrent : .usenet, downloadClientId: draft.client.map(SonarrV3.integer))
 		do {
-			let data = try await fetch("release/push", method: "POST", body: JSONSerialization.data(withJSONObject: fields))
-			let rows = try JSONDecoder().decode([Decision].self, from: data)
+			let rows = try await send(.postReleasePush(), body: body)
 			guard rows.count == 1, let row = rows.first else { throw Failure.invalidResponse }
 			if row.temporarilyRejected == true { return .pending }
 			if row.rejected == true { return .rejected }

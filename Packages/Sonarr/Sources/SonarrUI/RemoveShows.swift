@@ -47,7 +47,7 @@ struct RemoveShows: View {
 		try? await library.client.removeSeries(shows, options: options)
 		await library.refresh()
 		library.monitoringRevision = UUID(); library.activityRevision = UUID()
-		let excluded: [Exclusion]? = try? await library.client.get("importlistexclusion")
+		let excluded: [Exclusion]? = try? await library.client.allExclusions()
 		for show in shows {
 			if library.problem != nil || library.shows == nil {
 				results[show.id] = "Removal not verified"

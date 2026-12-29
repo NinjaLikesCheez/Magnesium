@@ -14,14 +14,6 @@ public struct QueueChange: Sendable {
 	public var method = Removal.ignore
 	public var block = Block.none
 	public init() {}
-	public var query: Client.Query {
-		[
-			.init(name: "removeFromClient", value: String(method == .remove)),
-			.init(name: "changeCategory", value: String(method == .category)),
-			.init(name: "blocklist", value: String(block != .none)),
-			.init(name: "skipRedownload", value: String(block == .only)),
-		]
-	}
 	public func valid(_ rows: [QueueEntry]) -> Bool {
 		guard !rows.isEmpty else { return false }
 		if block == .replace && rows.contains(where: { $0.pending }) { return false }
@@ -33,20 +25,36 @@ public struct QueueChange: Sendable {
 
 extension Client {
 	public func queueSnapshot() async throws -> [QueueEntry] {
-		try await get(
-			"queue/details",
-			query: [.init(name: "includeSeries", value: "true"), .init(name: "includeEpisode", value: "true")])
+		try await decode(.getQueueDetails(includeSeries: true, includeEpisode: true))
 	}
 	public func applyQueue(_ rows: [QueueEntry], removal: QueueChange?) async throws {
-		guard let first = rows.first, !rows.isEmpty else { throw Failure.invalidResponse }
+		let ids = Set(rows.map(\.id)).sorted()
+		guard let first = ids.first else { throw Failure.invalidResponse }
 		if let removal {
 			guard removal.valid(rows) else { throw Failure.invalidResponse }
-		} else if !rows.allSatisfy({ $0.pending }) {
-			throw Failure.invalidResponse
+			let removeFromClient = removal.method == .remove
+			let blocklist = removal.block != .none
+			let skipRedownload = removal.block == .only
+			let changeCategory = removal.method == .category
+			if ids.count == 1 {
+				_ = try await bytes(
+					.deleteQueueById(
+						id: first, removeFromClient: removeFromClient, blocklist: blocklist,
+						skipRedownload: skipRedownload, changeCategory: changeCategory))
+			} else {
+				_ = try await bytes(
+					.deleteQueueBulk(
+						removeFromClient: removeFromClient, blocklist: blocklist, skipRedownload: skipRedownload,
+						changeCategory: changeCategory),
+					body: .init(ids: ids.map(SonarrV3.integer)))
+			}
+		} else {
+			guard rows.allSatisfy({ $0.pending }) else { throw Failure.invalidResponse }
+			if ids.count == 1 {
+				_ = try await bytes(.postQueueGrabById(id: first))
+			} else {
+				_ = try await bytes(.postQueueGrabBulk(), body: .init(ids: ids.map(SonarrV3.integer)))
+			}
 		}
-		let ids = Set(rows.map(\.id)).sorted()
-		let path = (removal == nil ? "queue/grab/" : "queue/") + (ids.count == 1 ? String(first.id) : "bulk")
-		let body = ids.count == 1 ? nil : try JSONEncoder().encode(["ids": ids])
-		_ = try await fetch(path, query: removal?.query ?? [], method: removal == nil ? "POST" : "DELETE", body: body)
 	}
 }

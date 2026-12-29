@@ -26,13 +26,16 @@ public struct WantedEntry: Decodable, Identifiable, Sendable {
 
 extension Client {
 	public func wanted(_ query: WantedQuery, page: Int) async throws -> Page<WantedEntry> {
-		var items: Query = [
-			.init(name: "page", value: String(page)), .init(name: "pageSize", value: "30"),
-			.init(name: "includeSeries", value: "true"), .init(name: "monitored", value: String(query.monitored)),
-			.init(name: "sortKey", value: query.sort),
-			.init(name: "sortDirection", value: query.ascending ? "ascending" : "descending"),
-		]
-		if query.cutoff { items.append(.init(name: "includeEpisodeFile", value: "true")) }
-		return try await get(query.cutoff ? "wanted/cutoff" : "wanted/missing", query: items)
+		let order: SonarrV3.SortDirection = query.ascending ? .ascending : .descending
+		if query.cutoff {
+			return try await decode(
+				.getWantedCutoff(
+					page: page, pageSize: 30, sortKey: query.sort, sortDirection: order, includeSeries: true,
+					includeEpisodeFile: true, monitored: query.monitored))
+		}
+		return try await decode(
+			.getWantedMissing(
+				page: page, pageSize: 30, sortKey: query.sort, sortDirection: order, includeSeries: true,
+				monitored: query.monitored))
 	}
 }

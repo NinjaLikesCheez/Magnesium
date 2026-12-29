@@ -68,7 +68,7 @@ extension Client {
 		guard !rows.isEmpty else { throw Failure.invalidResponse }
 		let payload = try rows.map { try ImportFile($0, edits: edits) }
 		let body = try JSONEncoder().encode(payload)
-		let data = try await fetch("manualimport", method: "POST", body: body)
+		let data = try await bytes(.postManualImport(), preserving: body)
 		let response = try JSONDecoder().decode([ImportRow].self, from: data)
 		guard response.count == rows.count else { throw Failure.invalidResponse }
 		var seen = Set<String>()
@@ -102,6 +102,6 @@ extension Client {
 		}
 		let files = try rows.map { try ImportFile($0, edits: ImportEdits()) }
 		let command = Command(importMode: mode, files: files)
-		return try await importCommand(JSONEncoder().encode(command))
+		return try await submitCommand(JSONEncoder().encode(command))
 	}
 }

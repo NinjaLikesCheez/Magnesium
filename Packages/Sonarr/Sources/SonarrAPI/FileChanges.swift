@@ -25,7 +25,7 @@ public struct FileChanges: Sendable {
 }
 extension Client {
 	public func fileRows(_ id: Int) async throws -> [Wire] {
-		try await get("episodefile", query: [.init(name: "seriesId", value: String(id))])
+		try await decode(.getEpisodeFile(seriesId: id))
 	}
 	public func changeFiles(
 		_ rows: [Wire], series: Int, changes: FileChanges, delete: Bool, links: [Int: Int]
@@ -38,6 +38,10 @@ extension Client {
 		guard rows.allSatisfy(fresh.contains), current.count == links.count,
 			current.allSatisfy({ links[$0.id] == $0.episodeFileId })
 		else { throw ConfigError.outdated }
-		_ = try await fetch("episodefile/bulk", method: delete ? "DELETE" : "PUT", body: body)
+		if delete {
+			_ = try await bytes(.deleteEpisodeFileBulk(), preserving: body)
+		} else {
+			_ = try await bytes(.putEpisodeFileBulk(), preserving: body)
+		}
 	}
 }

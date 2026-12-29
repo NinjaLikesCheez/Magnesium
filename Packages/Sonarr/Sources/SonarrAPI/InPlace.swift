@@ -34,6 +34,6 @@ extension Client {
 			selected.allSatisfy({ row in available.filter { $0 == row.path }.count == 1 })
 		else { throw ConfigError.outdated }
 		let body = try selected.map { try $0.resource(defaults, type: type) }
-		_ = try await fetch("series/import", method: "POST", body: JSONEncoder().encode(body))
+		_ = try await bytes(.postSeriesImport(), preserving: JSONEncoder().encode(body))
 	}
 }

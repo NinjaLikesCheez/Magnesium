@@ -24,12 +24,6 @@ public enum Diagnostic: String, CaseIterable, Sendable {
 }
 extension Client {
 	public func events(_ page: Int, level: String) async throws -> Page<Wire> {
-		try await get(
-			"log",
-			query: [
-				.init(name: "page", value: String(page)), .init(name: "pageSize", value: "50"),
-				.init(name: "sortKey", value: "time"), .init(name: "sortDirection", value: "descending"),
-				.init(name: "level", value: level),
-			])
+		try await decode(.getLog(page: page, pageSize: 50, sortKey: "time", sortDirection: .descending, level: level))
 	}
 }

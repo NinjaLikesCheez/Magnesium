@@ -8,25 +8,31 @@ public enum MonitorChange: Sendable {
 	case preset(MonitorPreset)
 }
 
+extension MonitorPreset {
+	func seasonPass(_ ids: [Int32]) throws -> SonarrV3.SeasonPassResource {
+		guard let monitor = SonarrV3.MonitorTypes(rawValue: rawValue) else { throw Failure.invalidResponse }
+		// Specials-only edits must preserve each series' monitoring state.
+		let monitored = self == .monitorSpecials || self == .unmonitorSpecials ? nil : self != .none
+		return .init(
+			series: ids.map { .init(id: $0, monitored: monitored) }, monitoringOptions: .init(monitor: monitor))
+	}
+}
+
 extension Client {
 	public func monitor(seriesID: Int, change: MonitorChange) async throws {
 		guard seriesID > 0 else { throw Failure.invalidResponse }
 		switch change {
 		case .episodes(let ids, let value):
 			guard !ids.isEmpty, ids.allSatisfy({ $0 > 0 }) else { throw Failure.invalidResponse }
-			let payload: [String: Any] = ["episodeIds": ids.sorted(), "monitored": value]
-			_ = try await fetch("episode/monitor", method: "PUT", body: JSONSerialization.data(withJSONObject: payload))
+			_ = try await send(
+				.putEpisodeMonitor(), body: .init(episodeIds: ids.sorted().map(SonarrV3.integer), monitored: value))
 		case .preset(let preset):
-			var series: [String: Any] = ["id": seriesID]
-			if preset != .monitorSpecials && preset != .unmonitorSpecials { series["monitored"] = preset != .none }
-			let payload: [String: Any] = ["series": [series], "monitoringOptions": ["monitor": preset.rawValue]]
-			_ = try await fetch("seasonpass", method: "POST", body: JSONSerialization.data(withJSONObject: payload))
+			_ = try await send(.postSeasonPass(), body: preset.seasonPass([SonarrV3.integer(seriesID)]))
 		default:
 			// Sonarr replaces editable fields on PUT. Preserve the fresh resource, including unknown fields.
-			let path = "series/\(seriesID)"
-			let bytes = try await fetch(path)
-			let payload = try Self.updatedSeries(bytes, id: seriesID, change: change)
-			_ = try await fetch(path, method: "PUT", body: payload)
+			let current = try await bytes(.getSeriesById(id: seriesID))
+			let payload = try Self.updatedSeries(current, id: seriesID, change: change)
+			_ = try await bytes(.putSeriesById(id: seriesID), preserving: payload)
 		}
 	}
 

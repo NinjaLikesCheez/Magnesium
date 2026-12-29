@@ -52,6 +52,26 @@ extension Client {
 		guard items.allSatisfy({ item in current.contains { $0.resource == item.resource } }) else {
 			throw ConfigError.outdated
 		}
-		_ = try await fetch(type.rawValue + "/bulk", method: delete ? "DELETE" : "PUT", body: body)
+		switch type {
+		case .indexer:
+			if delete {
+				_ = try await bytes(.deleteIndexerBulk(), preserving: body)
+			} else {
+				_ = try await bytes(.putIndexerBulk(), preserving: body)
+			}
+		case .downloadclient:
+			if delete {
+				_ = try await bytes(.deleteDownloadClientBulk(), preserving: body)
+			} else {
+				_ = try await bytes(.putDownloadClientBulk(), preserving: body)
+			}
+		case .importlist:
+			if delete {
+				_ = try await bytes(.deleteImportListBulk(), preserving: body)
+			} else {
+				_ = try await bytes(.putImportListBulk(), preserving: body)
+			}
+		case .notification, .metadata: throw Failure.unsupported
+		}
 	}
 }

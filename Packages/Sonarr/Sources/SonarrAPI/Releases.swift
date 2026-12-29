@@ -11,14 +11,6 @@ public enum ReleaseScope: Hashable, Identifiable, Sendable {
 		case .rss: nil
 		}
 	}
-	public var query: Client.Query {
-		switch self {
-		case .episode(_, let id): [.init(name: "episodeId", value: String(id))]
-		case .season(let id, let number):
-			[.init(name: "seriesId", value: String(id)), .init(name: "seasonNumber", value: String(number))]
-		case .rss: []
-		}
-	}
 }
 
 public struct Release: Decodable, Identifiable, Sendable {
@@ -46,7 +38,12 @@ public struct Release: Decodable, Identifiable, Sendable {
 }
 extension Client {
 	public func releases(_ scope: ReleaseScope) async throws -> [Release] {
-		let rows: [Release] = try await get("release", query: scope.query)
+		let rows: [Release]
+		switch scope {
+		case .episode(_, let id): rows = try await decode(.getRelease(episodeId: id))
+		case .season(let id, let number): rows = try await decode(.getRelease(seriesId: id, seasonNumber: number))
+		case .rss: rows = try await decode(.getRelease())
+		}
 		var seen = Set<String>()
 		return rows.filter { seen.insert($0.id).inserted }
 	}

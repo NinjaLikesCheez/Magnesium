@@ -16,7 +16,7 @@ extension Client {
 		let host = try await hostStatus()
 		let config = try await settings(.host)
 		guard host.supportsUpdates(config.values["updateMechanism"] ?? "") else { throw Failure.unsupported }
-		let releases: [Wire] = try await get("update")
+		let releases: [Wire] = try await decode(.getUpdate())
 		guard let latest = releases.first(where: { $0["latest"].enabled && $0["installable"].enabled }),
 			latest["version"].string == target, !target.isEmpty
 		else { throw ConfigError.outdated }
@@ -24,6 +24,6 @@ extension Client {
 	}
 	public func power(_ action: PowerAction) async throws {
 		guard action != .update else { throw Failure.invalidResponse }
-		_ = try await fetch("system/" + action.rawValue, method: "POST")
+		_ = try await send(action == .restart ? .postSystemRestart() : .postSystemShutdown())
 	}
 }

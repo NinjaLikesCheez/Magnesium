@@ -126,9 +126,9 @@ struct GrabSheet: View {
 		choices.quality = item.quality?.quality?.id
 		choices.languages = Set(item.languages?.compactMap(\.id) ?? [])
 		let client = library.client
-		async let available: [DestinationClient]? = try? client.get("downloadclient")
-		async let profiles: [QualityOption]? = try? client.get("qualitydefinition")
-		async let list: [Named]? = try? client.get("language")
+		async let available: [DestinationClient]? = try? client.downloadClients()
+		async let profiles: [QualityOption]? = try? client.qualityOptions()
+		async let list: [Named]? = try? client.languages()
 		async let series = try? client.series()
 		clients = (await available ?? []).filter { $0.enable && $0.protocol == item.protocol }
 		qualities = await profiles ?? []

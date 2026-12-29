@@ -21,22 +21,20 @@ public struct BlockFilter: Equatable, Sendable {
 
 extension Client {
 	public func blocked(_ filter: BlockFilter, page: Int) async throws -> Page<BlockedRelease> {
-		var query: Query = [
-			.init(name: "page", value: String(page)), .init(name: "pageSize", value: "30"),
-			.init(name: "sortKey", value: filter.order.rawValue),
-			.init(name: "sortDirection", value: filter.ascending ? "ascending" : "descending"),
-		]
-		if let id = filter.series { query.append(.init(name: "seriesIds", value: String(id))) }
-		if let value = filter.transport { query.append(.init(name: "protocols", value: value)) }
-		return try await get("blocklist", query: query)
+		let source = filter.transport.flatMap(SonarrV3.DownloadProtocol.init(rawValue:))
+		guard filter.transport == nil || source != nil else { throw Failure.invalidResponse }
+		return try await decode(
+			.getBlocklist(
+				page: page, pageSize: 30, sortKey: filter.order.rawValue,
+				sortDirection: filter.ascending ? .ascending : .descending,
+				seriesIds: filter.series.map { [$0] }, protocols: source.map { [$0] }))
 	}
 	public func unblock(_ ids: Set<Int>) async throws {
 		guard let first = ids.first, ids.allSatisfy({ $0 > 0 }) else { throw Failure.invalidResponse }
 		if ids.count == 1 {
-			_ = try await fetch("blocklist/\(first)", method: "DELETE")
+			_ = try await bytes(.deleteBlocklistById(id: first))
 		} else {
-			let data = try JSONEncoder().encode(["ids": ids.sorted()])
-			_ = try await fetch("blocklist/bulk", method: "DELETE", body: data)
+			_ = try await bytes(.deleteBlocklistBulk(), body: .init(ids: ids.sorted().map(SonarrV3.integer)))
 		}
 	}
 }

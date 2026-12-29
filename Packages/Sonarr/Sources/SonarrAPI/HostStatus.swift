@@ -29,7 +29,7 @@ public struct Mount: Decodable, Sendable {
 }
 
 extension Client {
-	public func hostStatus() async throws -> HostStatus { try await get("system/status") }
-	public func health() async throws -> [HealthNotice] { try await get("health") }
-	public func storage() async throws -> [Mount] { try await get("diskspace") }
+	public func hostStatus() async throws -> HostStatus { try await decode(.getSystemStatus()) }
+	public func health() async throws -> [HealthNotice] { try await decode(.getHealth()) }
+	public func storage() async throws -> [Mount] { try await decode(.getDiskSpace()) }
 }

@@ -101,7 +101,7 @@ struct ServerPreferences: View {
 				}
 			}
 			if section == .ui {
-				languages = (try? await client.get("language")) ?? []
+				languages = (try? await client.languages()) ?? []
 			}
 		} catch { message = Problem(error).subtitle }
 	}

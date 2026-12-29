@@ -4,13 +4,13 @@ import Testing
 
 @testable import SonarrUI
 
-@Test func scanScopesDoNotRedirectToLibrary() throws {
-	let queued = try ImportSource.download("abc", "/media").query(filterExisting: true)
-	#expect(queued.map(\.name) == ["downloadId", "filterExistingFiles"])
-	let path = try ImportSource.folder("/share").query(filterExisting: false)
-	#expect(path.map(\.name) == ["folder", "filterExistingFiles"])
-	let library = try ImportSource.library(5, 0).query(filterExisting: true)
-	#expect(library.map(\.value) == ["5", "0"])
+@Test func scanScopesDoNotRedirectToLibrary() async throws {
+	let queued = try checkingQuery(["downloadId": "abc", "filterExistingFiles": "true"])
+	_ = try await queued.preview(.download("abc", "/media"), filterExisting: true)
+	let folder = try checkingQuery(["folder": "/share", "filterExistingFiles": "false"])
+	_ = try await folder.preview(.folder("/share"), filterExisting: false)
+	let library = try checkingQuery(["seriesId": "5", "seasonNumber": "0"])
+	_ = try await library.preview(.library(5, 0), filterExisting: true)
 }
 
 @MainActor @Test func stalePreviewCannotReplaceNewFilesOrCommit() async throws {

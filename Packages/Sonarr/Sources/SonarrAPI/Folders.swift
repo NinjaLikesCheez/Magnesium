@@ -27,23 +27,21 @@ extension RootFolder {
 
 extension Client {
 	public func folders(_ path: String) async throws -> DirectoryListing {
-		try await get(
-			"filesystem",
-			query: [.init(name: "path", value: path), .init(name: "allowFoldersWithoutTrailingSlashes", value: "true")])
+		try await decode(.getFileSystem(path: path, allowFoldersWithoutTrailingSlashes: true))
 	}
 	public func isFolder(_ path: String) async throws -> Bool {
 		struct Kind: Decodable, Sendable { let type: String }
-		let item: Kind = try await get("filesystem/type", query: [.init(name: "path", value: path)])
+		let item: Kind = try await decode(.getFileSystemType(path: path))
 		return item.type == "folder"
 	}
 	public func mediaFiles(_ path: String) async throws -> [RemotePath] {
-		try await get("filesystem/mediafiles", query: [.init(name: "path", value: path)])
+		try await decode(.getFileSystemMediaFiles(path: path))
 	}
 	public func registerRoot(_ path: String) async throws {
 		guard !path.isEmpty else { throw Failure.path }
-		_ = try await fetch("rootfolder", method: "POST", body: JSONEncoder().encode(["path": path]))
+		_ = try await bytes(.postRootFolder(), body: .init(path: path))
 	}
 	public func unregisterRoot(_ id: Int) async throws {
-		_ = try await fetch("rootfolder/\(id)", method: "DELETE")
+		_ = try await bytes(.deleteRootFolderById(id: id))
 	}
 }

@@ -68,19 +68,14 @@ public struct Client: Sendable {
 		return base.appending(path: "settings").appending(path: route)
 	}
 	public func ping() async throws {
-		struct Ping: Decodable { let status: String }
-		let url = base.appending(path: "ping")
-		let (data, response) = try await transport(URLRequest(url: url))
-		guard response.statusCode == 200, try JSONDecoder().decode(Ping.self, from: data).status == "OK" else {
-			throw Failure.invalidResponse
-		}
+		guard try await send(.getPing()).status == "OK" else { throw Failure.invalidResponse }
 	}
 	public func probe() async throws -> Status {
-		let status: Status = try await get("system/status")
+		let status: Status = try await decode(.getSystemStatus())
 		guard status.appName.lowercased() == "sonarr", status.supportsLibrary else { throw Failure.unsupported }
 		if status.preview {
 			do {
-				let _: [Series] = try await get("series", query: [.init(name: "tvdbId", value: "2147483647")])
+				let _: [Series] = try await decode(.getSeries(tvdbId: Int(Int32.max)))
 			} catch Failure.path { throw Failure.unsupported }
 		}
 		return status
@@ -100,57 +95,97 @@ public struct Client: Sendable {
 	}
 	enum PreviewRead: String { case status = "system/status", statistics }
 	func previewRead(_ route: PreviewRead, query: Query) async throws -> Data {
-		let target = base.appending(path: "api/v5").appending(path: route.rawValue).appending(queryItems: query)
-		guard var parts = URLComponents(url: target, resolvingAgainstBaseURL: false) else { throw Failure.path }
-		parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-		guard let url = parts.url else { throw Failure.path }
-		return try await send(url, method: "GET", body: nil, calendarFeed: false)
+		let url = try base.appending(path: "api/v5").appending(path: route.rawValue).withSonarrQuery(query)
+		return try await perform(url, method: "GET", body: nil)
 	}
 
-	public func get<Value: Decodable & Sendable>(_ path: String, query: [URLQueryItem] = []) async throws -> Value {
-		let data = try await fetch(path, query: query)
+	public func send<Response>(_ endpoint: SonarrEndpoint<Never, Response>) async throws -> Response {
+		let value = try await endpoint.response(from: bytes(endpoint))
+		try Task.checkCancellation()
+		return value
+	}
+
+	public func send<Body, Response>(_ endpoint: SonarrEndpoint<Body, Response>, body: Body) async throws -> Response {
+		let value = try await endpoint.response(from: bytes(endpoint, body: body))
+		try Task.checkCancellation()
+		return value
+	}
+
+	// Feature projections may require a stricter subset of fields than the optional OpenAPI resources.
+	func decode<Response, Value: Decodable & Sendable>(
+		_ endpoint: SonarrEndpoint<Never, Response>
+	) async throws -> Value {
+		let data = try await bytes(endpoint)
 		guard let value = try? JSONDecoder().decode(Value.self, from: data) else { throw Failure.invalidResponse }
 		try Task.checkCancellation()
 		return value
 	}
 
-	public typealias Query = [URLQueryItem]
-	public func fetch(_ path: String, query: Query = [], method: String = "GET", body: Data? = nil) async throws -> Data {
-		try Task.checkCancellation()
-		guard !path.contains(".."), !path.contains(":"), !path.hasPrefix("/"),
-			!query.contains(where: { $0.name.lowercased() == "apikey" })
-		else { throw Failure.path }
-		let target = base.appending(path: "api/v3").appending(path: path).appending(queryItems: query)
-		// ASP.NET reads unescaped plus signs in query values as spaces.
-		guard var parts = URLComponents(url: target, resolvingAgainstBaseURL: false) else { throw Failure.path }
-		parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-		guard let url = parts.url else { throw Failure.path }
-		return try await send(url, method: method, body: body, calendarFeed: false)
+	func bytes<Response>(_ endpoint: SonarrEndpoint<Never, Response>) async throws -> Data {
+		try await execute(endpoint, body: nil)
+	}
+
+	func bytes<Body, Response>(_ endpoint: SonarrEndpoint<Body, Response>, body: Body) async throws -> Data {
+		let encoder = JSONEncoder()
+		encoder.dateEncodingStrategy = .custom { date, encoder in
+			var box = encoder.singleValueContainer()
+			try box.encode(SonarrV3.timestamp(date))
+		}
+		return try await execute(endpoint, body: encoder.encode(body))
+	}
+
+	// Full-resource edits and polymorphic commands must retain fields absent from the schema.
+	func bytes<Body: SonarrResource, Response>(
+		_ endpoint: SonarrEndpoint<Body, Response>, preserving data: Data
+	) async throws -> Data {
+		try await execute(endpoint, body: data)
+	}
+
+	func saveResource<Resource: SonarrResource>(
+		_ data: Data, id: Int?, create: SonarrEndpoint<Resource, Resource>,
+		update: (Int) -> SonarrEndpoint<Resource, Resource>
+	) async throws {
+		_ = try await bytes(id.map(update) ?? create, preserving: data)
+	}
+
+	private func execute<Body, Response>(_ endpoint: SonarrEndpoint<Body, Response>, body: Data?) async throws -> Data {
+		let url = try endpoint.url(relativeTo: base)
+		switch endpoint.route {
+		case .ping: return try await perform(url, method: endpoint.method.rawValue, body: body, authenticated: false)
+		case .calendarFeed: return try await perform(url, method: endpoint.method.rawValue, body: body, calendarFeed: true)
+		case .api, .v3: return try await perform(url, method: endpoint.method.rawValue, body: body)
+		}
 	}
 
 	public func calendarFile(_ options: FeedOptions) async throws -> Data {
-		let url = base.appending(path: "feed/v3/calendar/Sonarr.ics").appending(queryItems: options.query)
-		return try await send(url, method: "GET", body: nil, calendarFeed: true)
+		try await send(
+			.getCalendarFeed(
+				pastDays: options.pastDays, futureDays: options.futureDays, tags: options.filter.tagList,
+				unmonitored: options.filter.unmonitored, premieresOnly: options.filter.premieresOnly, asAllDay: options.allDay))
 	}
 
-	private func send(_ url: URL, method: String, body: Data?, calendarFeed: Bool) async throws -> Data {
+	typealias Query = [URLQueryItem]
+
+	private func perform(
+		_ url: URL, method: String, body: Data?, authenticated: Bool = true, calendarFeed: Bool = false
+	) async throws -> Data {
+		try Task.checkCancellation()
 		var request = URLRequest(url: url)
 		request.httpMethod = method
 		request.httpBody = body
 		if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
 		do {
-			let secret = try await key()
-			guard !secret.isEmpty, secret.utf8.allSatisfy({ (33...126).contains($0) }) else { throw Failure.key }
+			let secret = authenticated ? try await validatedKey() : nil
 			request.setValue(secret, forHTTPHeaderField: "X-Api-Key")
 			try Task.checkCancellation()
 			let (data, response) = try await transport(request)
 			try Task.checkCancellation()
-			if method == "POST", url.lastPathComponent == "testall", response.statusCode == 400 {
+			if method == "POST", response.statusCode == 400, body == nil, url.lastPathComponent == "testall" {
 				let tests = try? JSONDecoder().decode([ProviderTest].self, from: data)
 				if tests?.isEmpty == false { return data }
 			}
 			let payload = try Self.validate(data, response)
-			if calendarFeed { try FeedOptions.validate(payload, excluding: secret) }
+			if calendarFeed, let secret { try FeedOptions.validate(payload, excluding: secret) }
 			return payload
 		} catch {
 			if Task.isCancelled || error is CancellationError { throw CancellationError() }
@@ -188,9 +223,14 @@ public struct Client: Sendable {
 }
 
 extension Client {
-	func liveSocket() async throws -> URLSessionWebSocketTask {
+	private func validatedKey() async throws -> String {
 		let secret = try await key()
 		guard !secret.isEmpty, secret.utf8.allSatisfy({ (33...126).contains($0) }) else { throw Failure.key }
+		return secret
+	}
+
+	func liveSocket() async throws -> URLSessionWebSocketTask {
+		let secret = try await validatedKey()
 		var parts = URLComponents(url: base.appending(path: "signalr/messages"), resolvingAgainstBaseURL: false)
 		parts?.scheme = base.scheme?.lowercased() == "https" ? "wss" : "ws"
 		guard let url = parts?.url else { throw Failure.address }
@@ -221,15 +261,14 @@ extension Client {
 		return text.split(separator: "\n").map { Diagnostic.safe(String($0)) }.joined(separator: "\n")
 	}
 	private func authorizedFile(_ url: URL) async throws -> URLRequest {
-		let secret = try await key()
-		guard !secret.isEmpty, secret.utf8.allSatisfy({ (33...126).contains($0) }) else { throw Failure.key }
+		let secret = try await validatedKey()
 		var request = URLRequest(url: url)
 		request.setValue(secret, forHTTPHeaderField: "X-Api-Key")
 		return request
 	}
 }
 extension Client {
-	public func backups() async throws -> [Wire] { try await get("system/backup") }
+	public func backups() async throws -> [Wire] { try await decode(.getSystemBackup()) }
 	public func checkedBackup(_ row: Wire) async throws -> Int {
 		guard let id = row["id"].integer, try await backups().filter({ $0["id"].integer == id }) == [row] else {
 			throw ConfigError.outdated
@@ -238,7 +277,7 @@ extension Client {
 	}
 	public func deleteBackup(_ row: Wire) async throws {
 		let id = try await checkedBackup(row)
-		_ = try await fetch("system/backup/\(id)", method: "DELETE")
+		_ = try await send(.deleteSystemBackupById(id: id))
 	}
 	public static func backupPath(_ row: Wire) throws -> String {
 		let path = row["path"].string
@@ -279,7 +318,7 @@ extension Client {
 	}
 	public func restoreServer(_ row: Wire) async throws -> Bool {
 		let id = try await checkedBackup(row)
-		let data = try await fetch("system/backup/restore/\(id)", method: "POST")
+		let data = try await send(.postSystemBackupRestoreById(id: id))
 		return try JSONDecoder().decode(Wire.self, from: data)["restartRequired"].enabled
 	}
 	public func restoreUpload(_ file: URL) async throws -> Bool {

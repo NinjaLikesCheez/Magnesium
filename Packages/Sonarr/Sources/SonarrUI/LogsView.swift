@@ -95,7 +95,7 @@ struct LogsView: View {
 				page += 1; more = page * 50 < result.totalRecords
 				if rows.isEmpty { message = "No events. Database logging may be disabled." }
 			} else {
-				rows = try await client.get(section.rawValue)
+				rows = try await client.logFiles(updates: section == .updates)
 			}
 		} catch { message = "Could not read diagnostics." }
 	}

@@ -31,7 +31,7 @@ public struct LookupHit: Identifiable, Sendable {
 
 extension Client {
 	public func lookup(_ term: String) async throws -> [LookupHit] {
-		let raw = try await fetch("series/lookup", query: [URLQueryItem(name: "term", value: term)])
+		let raw = try await bytes(.getSeriesLookup(term: term))
 		guard let rows = try? JSONSerialization.jsonObject(with: raw) as? [[String: Any]] else {
 			throw Failure.invalidResponse
 		}

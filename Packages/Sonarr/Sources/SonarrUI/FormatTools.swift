@@ -58,10 +58,8 @@ extension CatalogView {
 	func changeFormats() async {
 		guard !busy, !selected.isEmpty else { return }
 		busy = true
-		var body: Wire = .map(["ids": .list(selected.sorted().map(Wire.int))])
-		if !removing { body["includeCustomFormatWhenRenaming"] = .flag(include) }
-		let result = try? await client.fetch(
-			"customformat/bulk", method: removing ? "DELETE" : "PUT", body: JSONEncoder().encode(body))
+		let change: Client.FormatChange = removing ? .delete : .includeWhenRenaming(include)
+		let result: Void? = try? await client.changeFormats(selected, change: change)
 		busy = false; selected = []
 		await load()
 		if result == nil { message = "Bulk update not confirmed. Check current formats." }

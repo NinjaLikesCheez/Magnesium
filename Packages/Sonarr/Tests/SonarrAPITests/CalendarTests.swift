@@ -31,7 +31,7 @@ private func calendarClient(_ body: String, check: @escaping @Sendable (URLReque
 		let secret = request.value(forHTTPHeaderField: "X-Api-Key") ?? ""
 		#expect(!secret.isEmpty)
 		#expect(request.url?.absoluteString.contains(secret) == false)
-		#expect(request.url?.path == "/proxy/tv/feed/v3/calendar/Sonarr.ics")
+		#expect(request.url?.path == "/proxy/tv/feed/v3/calendar/sonarr.ics")
 		let query = request.url?.query ?? ""
 		let expected = [
 			"unmonitored=true", "tags=2,5", "premieresOnly=true", "pastDays=3", "futureDays=30", "asAllDay=true",

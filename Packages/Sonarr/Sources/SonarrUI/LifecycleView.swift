@@ -81,7 +81,7 @@ struct LifecycleView: View {
 			}
 			guard !jobs.busy(.checkVersion) else { message = "Still checking. Refresh later."; return }
 			mechanism = try await client.settings(.host).values["updateMechanism"] ?? ""
-			releases = try await client.get("update")
+			releases = try await client.updateRows()
 			message = ""
 		} catch { message = "Unable to verify update status." }
 	}
