@@ -13,6 +13,7 @@ extension ModuleDefinition {
 			allowsMultiple: true,
 			cleanup: { id in
 				try Vault(id: id, store: store).forget()
+				UserDefaults.standard.removeObject(forKey: RotateKey.key(id))
 				UserDefaults.standard.removeObject(forKey: ReleaseOptions.key(id))
 				UserDefaults.standard.removeObject(forKey: Jobs.key(id))
 				UserDefaults.standard.removeObject(forKey: TabLayout.key(id))
@@ -61,7 +62,7 @@ private struct SonarrModule: MagnesiumFeatureModule {
 	func root(name: String, menu: AnyView) -> some View {
 		Group {
 			if let library = session.library, let schedule = session.schedule {
-				SonarrTabs(library: library, schedule: schedule, name: name, menu: menu)
+				AccessGate(library: library, schedule: schedule, name: name, menu: menu)
 					.alert(
 						"Monitoring",
 						isPresented: Binding(

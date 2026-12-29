@@ -135,6 +135,7 @@ struct ConnectionForm: View {
 								NavigationLink("Tasks") { TaskCenterView(client: client, jobs: jobs, name: name) }
 								NavigationLink("Server Status") { ServerOverview(client: client, jobs: jobs) }
 							}
+							NavigationLink("Rotate Server API Key") { RotateKey(saved: saved, vault: editor.vault, changed: changed) }
 							NavigationLink("General and Security") {
 								ServerPreferences(client: client, server: name, section: .host).navigationTitle("General")
 							}
