@@ -20,6 +20,13 @@
   "testTargets" : [
     {
       "target" : {
+        "containerPath" : "container:Packages/Common",
+        "identifier" : "CommonArrUITests",
+        "name" : "CommonArrUITests"
+      }
+    },
+    {
+      "target" : {
         "containerPath" : "container:Packages/Radarr",
         "identifier" : "RadarrUITests",
         "name" : "RadarrUITests"
