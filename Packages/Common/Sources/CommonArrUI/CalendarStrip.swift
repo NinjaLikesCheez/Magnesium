@@ -1,16 +1,37 @@
 import SwiftUI
 
-struct CalendarStrip: View {
-	let mode: ScheduleMode
+public struct CalendarStrip: View {
+	let mode: CalendarMode
 	@Binding var selected: Date
 	let range: Range<Date>
 	let days: Set<Date>
 	let move: (Date) -> Void
+	let dayStatus: (Bool) -> String
+
+	public init(
+		mode: CalendarMode, selected: Binding<Date>, range: Range<Date>, days: Set<Date>,
+		dayStatus: @escaping (Bool) -> String, move: @escaping (Date) -> Void
+	) {
+		self.mode = mode
+		_selected = selected
+		self.range = range
+		self.days = days
+		self.dayStatus = dayStatus
+		self.move = move
+	}
+
 	@Environment(\.calendar) private var calendar
 	private var dates: [Date] {
 		let start = range.lowerBound
-		let count = calendar.dateComponents([.day], from: start, to: range.upperBound).day ?? 0
-		return (0..<count).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
+		// A midnight transition can put the first day at 01:00 without shifting subsequent dots.
+		var result: [Date] = []
+		var day = start
+		while day < range.upperBound {
+			result.append(day)
+			guard let next = calendar.dateInterval(of: .day, for: day)?.end, next > day else { break }
+			day = next
+		}
+		return result
 	}
 	private var offset: Int { (calendar.component(.weekday, from: range.lowerBound) - calendar.firstWeekday + 7) % 7 }
 	private func step(_ delta: Int) {
@@ -18,7 +39,7 @@ struct CalendarStrip: View {
 			move(date)
 		}
 	}
-	var body: some View {
+	public var body: some View {
 		VStack(spacing: 6) {
 			HStack {
 				Button("Previous", systemImage: "chevron.left") { step(-1) }.frame(minWidth: 44, minHeight: 44)
@@ -45,7 +66,7 @@ struct CalendarStrip: View {
 							Circle().fill(days.contains(date) ? Color.secondary : Color.clear).frame(width: 5, height: 5)
 						}.frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
 					}.accessibilityLabel(date.formatted(date: .complete, time: .omitted))
-						.accessibilityValue(days.contains(date) ? "Episodes scheduled" : "No episodes")
+						.accessibilityValue(dayStatus(days.contains(date)))
 						.accessibilityAddTraits(active ? .isSelected : [])
 				}
 			}.dynamicTypeSize(...DynamicTypeSize.xLarge)

@@ -55,6 +55,13 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(movies["type"], "array")
         self.assertEqual(movies["items"]["$ref"], "#/components/schemas/MovieResource")
         self.assertEqual(response("movie/{id}")["$ref"], movies["items"]["$ref"])
+        self.assertEqual(response("calendar"), movies)
+        self.assertEqual(response("tag")["items"]["$ref"], "#/components/schemas/TagResource")
+        params = spec["paths"]["/api/v3/calendar"]["get"]["parameters"]
+        self.assertEqual([p["name"] for p in params], ["start", "end", "unmonitored", "tags"])
+        fields = spec["components"]["schemas"]["MovieResource"]["properties"]
+        for field in ("inCinemas", "digitalRelease", "physicalRelease"):
+            self.assertEqual(fields[field]["format"], "date-time")
         for route, resource in (
             ("moviefile", "MovieFileResource"),
             ("credit", "CreditResource"),

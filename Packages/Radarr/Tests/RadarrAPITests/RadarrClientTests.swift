@@ -34,6 +34,46 @@ private func client(_ spy: Spy) throws -> RadarrClient {
 		apiKey: { "synthetic" }, transport: spy)
 }
 
+@Suite struct ReleaseCalendarClientTests {
+	@Test func usesCivilBoundsAndHeaderOnly() async throws {
+		let spy = Spy(Data(#"[{"id":9,"digitalRelease":"2026-03-08T00:00:00Z","tags":[3]}]"#.utf8))
+		let start = try Date("2026-03-08T08:00:00Z", strategy: .iso8601)
+		let end = try Date("2026-03-09T07:00:00Z", strategy: .iso8601)
+		let zone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+		let rows = try await client(spy).calendar(start..<end, timeZone: zone)
+		#expect(rows.first?.digitalRelease == "2026-03-08T00:00:00Z")
+		#expect(rows.first?.tags == [3])
+		let requests = await spy.requests
+		let request = try #require(requests.first)
+		#expect(request.httpMethod == "GET")
+		#expect(request.value(forHTTPHeaderField: "X-Api-Key") == "synthetic")
+		let url = try #require(request.url)
+		#expect(url.path == "/media box/radarr/api/v3/calendar")
+		#expect(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems == [
+			URLQueryItem(name: "start", value: "2026-03-08T00:00:00Z"),
+			URLQueryItem(name: "end", value: "2026-03-09T00:00:00Z"),
+			URLQueryItem(name: "unmonitored", value: "true"),
+		])
+	}
+
+	@Test(arguments: [#"[{"id":0}]"#, #"[{"id":1},{"id":1}]"#, #"[{"id":2147483648}]"#])
+	func rejectsAmbiguousMovieIDs(_ body: String) async throws {
+		let api = try client(Spy(Data(body.utf8)))
+		let start = Date(timeIntervalSince1970: 0)
+		await #expect(throws: RadarrError.invalidResponse) {
+			try await api.calendar(start..<start.addingTimeInterval(86400), timeZone: .gmt)
+		}
+	}
+
+	@Test func tagLookup() async throws {
+		let spy = Spy(Data(#"[{"id":3,"label":"Festival"}]"#.utf8))
+		let tags = try await client(spy).calendarTags()
+		#expect(tags.first?.label == "Festival")
+		let requests = await spy.requests
+		#expect(requests.first?.url?.path == "/media box/radarr/api/v3/tag")
+	}
+}
+
 @Suite struct RadarrClientTests {
 	@Test func detailReadsOnlyTheRequestedMovie() async throws {
 		let spy = Spy { request in
