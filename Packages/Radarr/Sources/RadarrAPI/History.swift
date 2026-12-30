@@ -26,12 +26,18 @@ public struct HistoryEvent: Decodable, Identifiable, Sendable {
 	/// Don't retain the opaque data dictionary: it can include authenticated download URLs.
 	public struct Details: Decodable, Sendable {
 		public let reason: String?
-		private enum CodingKeys: String, CodingKey { case reason, original = "Reason" }
+		public let releaseID: ReleaseResult.ID?
+		private enum CodingKeys: String, CodingKey {
+			case reason, original = "Reason", guid, originalGuid = "Guid", indexerId, originalIndexer = "IndexerId"
+		}
 
 		public init(from decoder: any Decoder) throws {
 			let fields = try decoder.container(keyedBy: CodingKeys.self)
 			reason = try fields.decodeIfPresent(String.self, forKey: .reason)
 				?? fields.decodeIfPresent(String.self, forKey: .original)
+			func string(_ key: CodingKeys) -> String? { try? fields.decode(String.self, forKey: key) }
+			releaseID = ReleaseResult.historyIdentity(
+				indexer: string(.indexerId) ?? string(.originalIndexer), guid: string(.guid) ?? string(.originalGuid))
 		}
 	}
 

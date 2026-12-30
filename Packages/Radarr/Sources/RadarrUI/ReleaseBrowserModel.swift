@@ -30,15 +30,19 @@ extension ReleaseBrowser {
 	}
 
 	@MainActor @Observable final class Model {
-		private let session: RadarrSession
-		private let generation: UUID
+		let session: RadarrSession
+		let generation: UUID
+		private(set) var searchEpoch: UUID?
+		private(set) var review: ReleaseReview.Model?
 		private var scope: ReleaseScope?
 		private var request: UUID?
 		private(set) var items: [ReleaseResult]?
 		private(set) var failed = false
 		var loading: Bool { request != nil }
 		var isStale: Bool { items != nil && failed }
-		var selected: ReleaseResult.ID?
+		var selected: ReleaseResult.ID? {
+			didSet { review = selectedItem.map { ReleaseReview.Model(browser: self, row: $0) } }
+		}
 		var selectedItem: ReleaseResult? { items?.first { $0.id == selected } }
 		var problem: ConnectionForm.Model.Problem?
 		var options = Options()
@@ -46,6 +50,12 @@ extension ReleaseBrowser {
 		init(session: RadarrSession) {
 			self.session = session
 			generation = session.generation
+		}
+
+		func searchAgain() async {
+			guard let scope, !loading else { return }
+			selected = nil
+			await load(scope)
 		}
 
 		func load(_ target: ReleaseScope) async {
@@ -59,12 +69,16 @@ extension ReleaseBrowser {
 				options = Options()
 			}
 			let token = UUID()
+			let epoch = session.grabs.epoch
 			request = token
 			defer { if request == token { request = nil } }
 			do {
 				let reports = try await session.withClient { try await $0.releases(target) }
 				guard request == token, generation == session.generation, !Task.isCancelled else { return }
 				items = reports
+				searchEpoch = epoch
+				// A refresh can change the decision or match without changing the cache key.
+				review = nil
 				failed = false
 				problem = nil
 			} catch {

@@ -34,6 +34,58 @@ private func client(_ spy: Spy) throws -> RadarrClient {
 		apiKey: { "synthetic" }, transport: spy)
 }
 
+@Suite struct ReleaseGrabClientTests {
+	private let report = """
+		{"guid":"opaque+1","indexerId":3,"mappedMovieId":7,"title":"Orbit","indexer":"North",
+		 "quality":{"quality":{"id":4,"name":"HD"},"revision":{"version":2,"real":0,"isRepack":true}},
+		 "languages":[{"id":1,"name":"English"}],"downloadUrl":"private","rejected":true}
+		"""
+
+	@Test func correctionIncludesOriginalQualityAndLanguagesButNoReportMetadata() async throws {
+		let row = try JSONDecoder().decode(ReleaseResult.self, from: Data(report.utf8))
+		let spy = Spy { request in
+			let url = try #require(request.url)
+			let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+			return (try #require(request.httpBody), response)
+		}
+		let api = try client(spy)
+		try await api.grab(row, movieID: 8)
+		let request = try #require(await spy.requests.first)
+		#expect(request.httpMethod == "POST")
+		#expect(request.url?.path.hasSuffix("/api/v3/release") == true)
+		#expect(request.url?.query == nil)
+		let body = try #require(request.httpBody)
+		let fields = try #require(JSONSerialization.jsonObject(with: body) as? NSDictionary)
+		let source = try #require(JSONSerialization.jsonObject(with: Data(report.utf8)) as? NSDictionary)
+		#expect(fields.count == 6)
+		#expect(fields["guid"] as? String == "opaque+1")
+		#expect(fields["indexerId"] as? Int == 3)
+		#expect(fields["movieId"] as? Int == 8)
+		#expect(fields["shouldOverride"] as? Bool == true)
+		#expect(fields["quality"] as? NSDictionary == source["quality"] as? NSDictionary)
+		#expect(fields["languages"] as? NSArray == source["languages"] as? NSArray)
+		try await api.grab(row, movieID: 7)
+		let ordinary = try #require(await spy.requests.last?.httpBody)
+		let keys = try #require(JSONSerialization.jsonObject(with: ordinary) as? [String: Any])
+		#expect(Set(keys.keys) == ["guid", "indexerId", "movieId"])
+	}
+
+	@Test func invalidCorrectionNeverDispatchesAndWrongEchoIsUncertain() async throws {
+		let json = #"{"guid":"sample","indexerId":3,"mappedMovieId":7}"#
+		let row = try JSONDecoder().decode(ReleaseResult.self, from: Data(json.utf8))
+		for status in [200, 202] {
+			let echo = status == 200 ? #"{"guid":"sample","indexerId":4,"movieId":7}"# : json
+			let spy = Spy(Data(echo.utf8), status: status)
+			let api = try client(spy)
+			for invalid in [0, Int.max, 8] {
+				await #expect(throws: RadarrError.validation) { try await api.grab(row, movieID: invalid) }
+			}
+			await #expect(throws: RadarrWriteError.uncertain) { try await api.grab(row, movieID: 7) }
+			#expect(await spy.requests.count == 1)
+		}
+	}
+}
+
 @Suite struct HistoryClientTests {
 	@Test func pagesBothScopesWithMovieContext() async throws {
 		let body = """
