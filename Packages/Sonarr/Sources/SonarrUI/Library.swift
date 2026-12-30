@@ -1,4 +1,5 @@
 import Foundation
+import MagnesiumModule
 import SonarrAPI
 import SwiftUI
 import SwiftUINavigation
@@ -120,7 +121,7 @@ struct LibraryView: View {
 			if let problem = model.problem {
 				ProblemView(problem: problem) { retry = UUID() }.padding(.horizontal)
 			}
-			if let shows = model.shows {
+			if let shows = model.shows, filtered || shows.isEmpty {
 				if shows.isEmpty {
 					ContentUnavailableView("No series in this library", systemImage: "tv")
 				} else {
@@ -141,7 +142,20 @@ struct LibraryView: View {
 					}
 				}
 			} else if model.problem == nil {
-				ProgressView("Loading series")
+				if grid {
+					LazyVGrid(columns: columns, spacing: 22) {
+						ForEach(0..<8, id: \.self) { _ in
+							VStack(alignment: .leading, spacing: 9) {
+								RoundedRectangle(cornerRadius: 12).fill(.quaternary).aspectRatio(2.0 / 3, contentMode: .fit)
+								Text(verbatim: "Series title").font(.headline)
+								Text(verbatim: "Year and status").font(.subheadline)
+							}.redacted(reason: .placeholder)
+						}
+					}.padding(.horizontal).padding(.top, 44)
+						.accessibilityElement(children: .ignore).accessibilityLabel("Loading series")
+				} else {
+					LoadingRows("Loading series", layout: .poster, count: 5).padding(.horizontal).padding(.top, 44)
+				}
 			}
 		}
 		.searchable(text: $model.search, prompt: "Titles and aliases")
@@ -179,13 +193,17 @@ struct LibraryView: View {
 		.task(id: phase == .active ? retry : nil) { if phase == .active { await model.refresh() } }
 		.onDisappear { model.stop() }
 		.task(
-			id: FilterKey(custom: model.activeFilter, search: model.search, choices: model.choices, revision: model.revision)
+			id: FilterKey(
+				active: phase == .active, custom: model.activeFilter, search: model.search, choices: model.choices,
+				revision: model.revision)
 		) {
 			guard let shows = model.shows else { return }
 			let rows = await Self.filter(shows, model.search, model.choices, model.activeFilter)
 			guard !Task.isCancelled else { return }
 			results = rows
 			filtered = true
+			guard phase == .active else { return }
+			await model.covers.preload(rows.prefix(6).map(\.id), client: model.client)
 		}
 		.navigationDestination(item: $model.selected) { id in
 			if let show = model.shows?.first(where: { $0.id == id }) { SeriesDetails(show: show, library: model) }
@@ -234,12 +252,14 @@ struct LibraryView: View {
 		}.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
 	}
 
-	private var collection: some View {
-		let columns =
-			grid
+	private var columns: [GridItem] {
+		grid
 			? [GridItem(.adaptive(minimum: 145, maximum: 240), spacing: 16, alignment: .top)]
 			: [GridItem(.flexible())]
-		return LazyVGrid(columns: columns, spacing: grid ? 22 : 12) {
+	}
+
+	private var collection: some View {
+		LazyVGrid(columns: columns, spacing: grid ? 22 : 12) {
 			ForEach(results) { show in
 				SeriesTile(show: show, library: model, grid: grid)
 			}
@@ -247,6 +267,7 @@ struct LibraryView: View {
 	}
 
 	private struct FilterKey: Equatable {
+		let active: Bool
 		let custom: SavedFilter?
 		let search: String
 		let choices: Choices

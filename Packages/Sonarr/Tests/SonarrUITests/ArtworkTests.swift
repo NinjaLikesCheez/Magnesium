@@ -30,11 +30,18 @@ import Testing
 	async let second = cache.image(42, client: client)
 	let (left, right) = try await (first, second)
 	let again = try await cache.image(42, client: client)
+	#expect(cache.cached(42) === again)
 	#expect(left?.height == 1080)
 	#expect(left === right)
 	#expect(left === again)
 	_ = try await cache.image(42, client: client, kind: .fanart)
 	#expect(calls.withLock { $0 } == ["/tv/api/v3/mediacover/42/poster.jpg", "/tv/api/v3/mediacover/42/fanart.jpg"])
+
+	await cache.preload([43], client: client)
+	let warm = try #require(cache.cached(43))
+	let displayed = try await cache.image(43, client: client)
+	#expect(warm === displayed)
+	#expect(calls.withLock { $0.count } == 3)
 }
 
 @Test func cancelledCoverDoesNotPoisonNextRequest() async throws {

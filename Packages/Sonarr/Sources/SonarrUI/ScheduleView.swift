@@ -1,3 +1,4 @@
+import MagnesiumModule
 import SonarrAPI
 import SwiftUI
 import SwiftUINavigation
@@ -50,7 +51,7 @@ struct ScheduleView: View {
 				ProblemView(problem: problem) { retry = UUID() }
 			}
 			if model.end == nil && model.problem == nil {
-				ProgressView("Loading schedule")
+				LoadingRows("Loading schedule", count: 3)
 			} else if model.settings.mode == .agenda {
 				agenda(days)
 			} else {

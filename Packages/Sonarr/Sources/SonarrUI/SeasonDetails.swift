@@ -1,3 +1,4 @@
+import MagnesiumModule
 import SonarrAPI
 import SwiftUI
 
@@ -34,7 +35,7 @@ struct SeasonDetails: View {
 		.overlay {
 			if details.episodeProblem == nil, details.fileProblem == nil, populated.isEmpty {
 				if details.episodes == nil {
-					ProgressView("Loading episodes")
+					LoadingRows("Loading episodes", count: 3).padding(.horizontal).frame(maxHeight: .infinity, alignment: .top)
 				} else {
 					ContentUnavailableView("No episodes yet", systemImage: "tv")
 				}

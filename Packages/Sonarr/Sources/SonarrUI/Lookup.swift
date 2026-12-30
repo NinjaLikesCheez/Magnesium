@@ -143,7 +143,7 @@ struct LookupCard: View {
 			: AnyLayout(HStackLayout(alignment: .top, spacing: 14))
 		layout {
 			// Remote artwork never passes through the authenticated transport.
-			AsyncImage(url: show.poster) { image in
+			PublicArtwork(url: show.poster, maxPixels: 400) { image in
 				image.resizable().scaledToFit()
 			} placeholder: {
 				Color.secondary.opacity(0.1).overlay { Image(systemName: "tv") }

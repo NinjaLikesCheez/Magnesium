@@ -1,3 +1,4 @@
+import MagnesiumModule
 import SonarrAPI
 import SwiftUI
 
@@ -69,7 +70,11 @@ struct WantedView: View {
 					}
 				}
 				if pages.loading {
-					ProgressView()
+					if pages.rows.isEmpty {
+						LoadingRows("Loading wanted episodes", layout: .poster)
+					} else {
+						ProgressView().accessibilityLabel("Loading more")
+					}
 				} else if let problem = pages.problem {
 					ProblemView(problem: problem) { Task { await model.load(library.client, reset: pages.next == nil) } }
 				} else if pages.rows.isEmpty {

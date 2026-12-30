@@ -1,3 +1,4 @@
+import MagnesiumModule
 import SonarrAPI
 import SwiftUI
 
@@ -57,7 +58,11 @@ struct QueueView: View {
 				}
 			}
 			if pages.loading {
-				ProgressView()
+				if pages.rows.isEmpty {
+					LoadingRows("Loading queue", layout: .poster)
+				} else {
+					ProgressView().accessibilityLabel("Loading more")
+				}
 			} else if let problem = pages.problem {
 				ProblemView(problem: problem) { Task { await load(false) } }
 			} else if pages.rows.isEmpty {
