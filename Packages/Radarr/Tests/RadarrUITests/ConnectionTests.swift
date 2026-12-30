@@ -34,11 +34,13 @@ struct Probe: RadarrTransport {
 
 private struct SuspendedProbe: RadarrTransport {
 	let started: AsyncStream<CheckedContinuation<Void, Never>>.Continuation
+	var failure: (any Error)?
 
 	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
 		await withCheckedContinuation { continuation in
 			started.yield(continuation)
 		}
+		if let failure { throw failure }
 		return try await Probe().send(request)
 	}
 }
@@ -153,6 +155,34 @@ final class VaultDouble: Keychain {
 		#expect(restored.generation == original)
 		#expect(editor.save())
 		#expect(session.generation != original)
+	}
+
+	enum VerificationState: CaseIterable { case active, superseded, removed, cancelled }
+
+	@Test(arguments: VerificationState.allCases, [URLError(.cancelled), CancellationError()] as [any Error])
+	func transportCancellationOnlyReportsActiveVerification(state: VerificationState, failure: any Error) async throws {
+		let (events, started) = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
+		let probe = SuspendedProbe(started: started, failure: failure)
+		let session = RadarrSession(installationID: UUID(), store: store, transport: probe)
+		let editor = ConnectionForm.Model(session: session)
+		editor.address = address
+		editor.secret = UUID().uuidString
+		let task = Task { await editor.test() }
+		var iterator = events.makeAsyncIterator()
+		let resume = try #require(await iterator.next())
+		switch state {
+		case .active: break
+		case .superseded: editor.beginTest()
+		case .removed: session.invalidateForRemoval(removed: true)
+		case .cancelled: task.cancel()
+		}
+		let pending = state == .superseded ? editor.attempt : nil
+		resume.resume()
+		await task.value
+		#expect(editor.attempt == pending)
+		#expect(editor.problem == (state == .active ? .offline : nil))
+		#expect(editor.version == nil)
+		#expect(!editor.save())
 	}
 
 	@Test func cancelInvalidatesBeforeTransportReturnsSuccess() async throws {

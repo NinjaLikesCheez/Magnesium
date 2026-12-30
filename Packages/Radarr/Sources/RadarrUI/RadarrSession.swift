@@ -186,8 +186,8 @@ extension ConnectionForm {
 				verified = candidate
 				version = status.version
 			} catch {
-				guard attempt == token, !Task.isCancelled, !(error is CancellationError) else { return }
-				problem = Problem(error)
+				guard attempt == token, !Task.isCancelled, revision == session.generation else { return }
+				problem = error is CancellationError ? .offline : Problem(error)
 			}
 		}
 
