@@ -142,9 +142,13 @@ extension Discover {
 					} else if action == .exclude {
 						outcome = await exclude(movie)
 					} else if let form = settings?.forSelection(movie) {
-						await form.submit()
+						await form.submit(respectingDiscoverExclusions: true)
 						guard current else { return }
-						outcome = form.savedID != nil ? .owned : (form.uncertain ? .uncertain : .failed)
+						if form.problem == .excluded {
+							outcome = .excluded
+						} else {
+							outcome = form.savedID != nil ? .owned : (form.uncertain ? .uncertain : .failed)
+						}
 						if form.problem == .stale { problem = .settings }
 					} else { outcome = .failed }
 					guard current else { return }

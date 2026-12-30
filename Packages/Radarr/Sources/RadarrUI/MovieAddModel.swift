@@ -82,7 +82,7 @@ extension MovieAdd {
 			return form
 		}
 
-		func submit() async {
+		func submit(respectingDiscoverExclusions: Bool = false) async {
 			guard canAdd, let root, let profile else { return }
 			busy = true
 			problem = nil
@@ -105,7 +105,15 @@ extension MovieAdd {
 				guard problem == nil else { return }
 				let validated = await session.rootFolders.validate(root)
 				guard current, !Task.isCancelled else { return }
-				guard let validated else {
+				if validated != nil, respectingDiscoverExclusions {
+					let excluded = try await session.withClient { try await $0.excludedMovieIDs().contains(id) }
+					guard current, !Task.isCancelled else { return }
+					if excluded {
+						problem = .excluded
+						return
+					}
+				}
+				guard let validated, session.rootFolders.resolve(root) != nil else {
 					self.root = nil
 					problem = .stale
 					return
@@ -161,7 +169,7 @@ extension MovieAdd {
 
 extension MovieAdd.Model {
 	enum Problem: VisualError, Identifiable {
-		case unavailable, unsupported, stale, rejected, uncertain
+		case unavailable, unsupported, stale, excluded, rejected, uncertain
 		var id: Self { self }
 		var title: String { "Add Movie" }
 		var systemName: String { "exclamationmark.triangle" }
@@ -170,6 +178,7 @@ extension MovieAdd.Model {
 			case .unavailable: "Check the connection and refresh the options."
 			case .unsupported: "Check your Radarr version and access to movie settings."
 			case .stale: "The folder, profile or tags changed. Review your choices before adding."
+			case .excluded: "This movie is now excluded from Discover."
 			case .rejected: "Radarr rejected this movie. Check the library and your settings."
 			case .uncertain: "Radarr may have added the movie. Check the library without submitting again."
 			}

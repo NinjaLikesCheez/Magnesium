@@ -9,10 +9,12 @@ private actor DiscoverTransport: RadarrTransport {
 	private var owned = Set<Int>()
 	private var excluded = Set<Int>()
 	private var exclusionAfterFirstWrite: Int?
+	private var exclusionDuringFolderValidation: Int?
 	private var replacementFeed: String?
 	private var unavailable = false
 	func replaceFeed(with feed: String) { replacementFeed = feed }
 	func excludeAfterFirstWrite(_ id: Int) { exclusionAfterFirstWrite = id }
+	func excludeOnNextFolderRead(_ id: Int) { exclusionDuringFolderValidation = id }
 	func own(_ id: Int) { owned.insert(id) }
 	func exclude(_ id: Int) { excluded.insert(id) }
 	func failFeed() { unavailable = true }
@@ -23,7 +25,12 @@ private actor DiscoverTransport: RadarrTransport {
 		var status = 200
 		switch url.lastPathComponent {
 		case "status": return try await Probe().send(request)
-		case "rootfolder": body = #"[{"id":1,"path":"/Movies","accessible":true}]"#
+		case "rootfolder":
+			if let id = exclusionDuringFolderValidation {
+				excluded.insert(id)
+				exclusionDuringFolderValidation = nil
+			}
+			body = #"[{"id":1,"path":"/Movies","accessible":true}]"#
 		case "qualityprofile": body = #"[{"id":2,"name":"HD"}]"#
 		case "tag": body = "[]"
 		case "paged":
@@ -123,6 +130,21 @@ private actor DiscoverTransport: RadarrTransport {
 		form.root = roots.choice(for: try #require(roots.items?.first))
 		form.profile = try #require(form.choices?.profiles.first)
 		return form
+	}
+
+	@Test func exclusionDuringFolderValidationStopsAddWithoutReplay() async throws {
+		let model = try await loaded()
+		model.clearSelection()
+		model.toggle(try #require(model.visible.first { $0.id == 1 }))
+		let form = try await settings(for: model)
+		model.beginReview(.add)
+		await transport.excludeOnNextFolderRead(1)
+		await model.submit(.add, settings: form)
+		#expect(model.results[1] == .excluded)
+		#expect(model.selected.isEmpty)
+		#expect(model.session.additions[1] == nil)
+		await model.checkPending()
+		#expect(await transport.writes.isEmpty)
 	}
 
 	@Test func additionSkipsMovieExcludedAfterFirstWrite() async throws {
