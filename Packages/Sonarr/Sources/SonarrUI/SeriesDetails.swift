@@ -78,6 +78,7 @@ struct SeriesDetails: View {
 	}
 
 	@Environment(\.scenePhase) private var phase
+	@Environment(\.dynamicTypeSize) private var size
 	@State private var model = Details()
 	@State private var retry = UUID()
 	private var current: Series { model.metadata ?? show }
@@ -130,12 +131,9 @@ struct SeriesDetails: View {
 		}
 		.toolbar {
 			MonitoringMenu(show: current, library: library, apply: update)
-			NavigationLink {
-				SeriesEditor(library: library, show: current)
-			} label: {
-				Label("Edit Series", systemImage: "pencil")
-			}
+			if !size.isAccessibilitySize { editSeries }
 			Menu("More", systemImage: "ellipsis") {
+				if size.isAccessibilitySize { editSeries }
 				Menu("Automatic Search", systemImage: "magnifyingglass") {
 					Button("Entire Series") { search = SeasonScope.all.search(current) }
 					ForEach(groups) { group in
@@ -169,6 +167,14 @@ struct SeriesDetails: View {
 		.task(id: phase == .active ? retry : nil) {
 			guard phase == .active else { return }
 			await reload()
+		}
+	}
+
+	private var editSeries: some View {
+		NavigationLink {
+			SeriesEditor(library: library, show: current)
+		} label: {
+			Label("Edit Series", systemImage: "pencil")
 		}
 	}
 

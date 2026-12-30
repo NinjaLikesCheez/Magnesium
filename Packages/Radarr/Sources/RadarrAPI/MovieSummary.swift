@@ -37,10 +37,13 @@ public struct MovieSummary: Identifiable, Decodable, Sendable {
 	}
 
 	public let id: Int
+	public let tmdbId: Int?
 	public let title: String?
 	public let originalTitle: String?
 	public let alternateTitles: [Alias]?
 	public let year: Int?
+	public let status: String?
+	public let minimumAvailability: String?
 	public let monitored: Bool?
 	public let isAvailable: Bool?
 	public let hasFile: Bool?

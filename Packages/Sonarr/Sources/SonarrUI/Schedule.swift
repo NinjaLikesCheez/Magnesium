@@ -1,20 +1,9 @@
+import CommonArrUI
 import Foundation
 import SonarrAPI
 import SwiftUI
 
-enum ScheduleMode: String, Codable, CaseIterable {
-	case agenda = "Up Next"
-	case week = "Week"
-	case month = "Month"
-
-	func window(for date: Date, calendar: Calendar) -> Range<Date> {
-		let start = calendar.startOfDay(for: date)
-		if self != .agenda, let period = calendar.dateInterval(of: self == .week ? .weekOfYear : .month, for: start) {
-			return period.start..<period.end
-		}
-		return start..<(calendar.date(byAdding: .day, value: 14, to: start) ?? start)
-	}
-}
+typealias ScheduleMode = CalendarMode
 
 struct ScheduleSettings: Codable, Equatable {
 	var mode = ScheduleMode.agenda

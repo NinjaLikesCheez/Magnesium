@@ -1,3 +1,4 @@
+import CommonArrUI
 import CommonUI
 import SonarrAPI
 import SwiftUI
@@ -43,9 +44,10 @@ struct ScheduleView: View {
 					.listRowBackground(Color.clear).listRowInsets(EdgeInsets())
 			}
 			if model.settings.mode != .agenda {
-				CalendarStrip(mode: model.settings.mode, selected: $model.selected, range: query.range, days: Set(days.keys)) {
-					model.jump($0)
-				}
+				CalendarStrip(
+					mode: model.settings.mode, selected: $model.selected, range: query.range, days: Set(days.keys),
+					dayStatus: { $0 ? "Episodes scheduled" : "No episodes" }, move: { model.jump($0) }
+				)
 			}
 			if let problem = model.problem {
 				ProblemView(problem: problem) { retry = UUID() }
