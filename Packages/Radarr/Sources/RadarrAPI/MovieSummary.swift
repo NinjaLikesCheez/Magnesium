@@ -3,13 +3,17 @@ import Foundation
 extension RadarrClient {
 	public func movies() async throws -> [MovieSummary] {
 		let movies: [MovieSummary] = try await get("movie")
+		try validateMovieIDs(movies)
+		return movies
+	}
+
+	func validateMovieIDs(_ movies: [MovieSummary]) throws {
 		var ids = Set<Int>()
 		for movie in movies {
 			guard movie.id > 0, Int32(exactly: movie.id) != nil, ids.insert(movie.id).inserted else {
 				throw RadarrError.invalidResponse
 			}
 		}
-		return movies
 	}
 }
 
@@ -42,6 +46,7 @@ public struct MovieSummary: Identifiable, Decodable, Sendable {
 	public let alternateTitles: [Alias]?
 	public let year: Int?
 	public let monitored: Bool?
+	public let qualityProfileId: Int?
 	public let isAvailable: Bool?
 	public let hasFile: Bool?
 	public let movieFileId: Int?

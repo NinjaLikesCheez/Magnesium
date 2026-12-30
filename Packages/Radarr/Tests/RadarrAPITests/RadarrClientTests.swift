@@ -35,6 +35,50 @@ private func client(_ spy: Spy) throws -> RadarrClient {
 }
 
 @Suite struct RadarrClientTests {
+	@Test func wantedTargetsHonorDisabledUpgradesAndGroupedQualities() async throws {
+		let raw = """
+			[{"id":1,"upgradeAllowed":false,"cutoff":9,"items":[
+			{"quality":{"id":4,"name":"SD"},"allowed":true},{"quality":{"id":9,"name":"HD"},"allowed":true}]},
+			{"id":2,"upgradeAllowed":true,"cutoff":5,"items":[
+			{"id":1001,"name":"HD Group","items":[{"quality":{"id":5,"name":"Web"}}]}]},
+			{"id":3,"cutoff":7,"items":[]}]
+			"""
+		let spy = Spy(Data(raw.utf8))
+		let profiles = try await client(spy).wantedProfiles()
+		#expect(profiles.map(\.target) == ["SD", "HD Group", nil])
+		let request = try #require(await spy.requests.first)
+		#expect(request.httpMethod == "GET")
+		#expect(request.url?.path.hasSuffix("/radarr/api/v3/qualityprofile") == true)
+	}
+
+	@Test(arguments: [WantedSource.missing, .cutoff])
+	func wantedUsesServerOrderAndExactMonitoringFilter(_ source: WantedSource) async throws {
+		let raw = #"{"page":2,"pageSize":2,"totalRecords":4,"records":[{"id":9,"qualityProfileId":4},{"id":2}]}"#
+		let spy = Spy(Data(raw.utf8))
+		let result = try await client(spy).wanted(source, monitored: false, page: 2, pageSize: 2)
+		#expect(result.records.map(\.id) == [9, 2])
+		#expect(result.records.first?.qualityProfileId == 4)
+		let request = try #require(await spy.requests.first)
+		#expect(request.httpMethod == "GET")
+		#expect(request.httpBody == nil)
+		let path = source == .missing ? "missing" : "cutoff"
+		#expect(request.url?.path.hasSuffix("/radarr/api/v3/wanted/\(path)") == true)
+		#expect(request.url?.query == "monitored=false&page=2&pageSize=2")
+	}
+
+	@Test func wantedRejectsInvalidIdentityAndUnexpectedPages() async throws {
+		for raw in [
+			#"{"page":1,"pageSize":2,"totalRecords":1,"records":[{"id":0}]}"#,
+			#"{"page":2,"pageSize":2,"totalRecords":0,"records":null}"#,
+			#"{"page":1,"pageSize":2,"totalRecords":2,"records":[{"id":4},{"id":4}]}"#,
+		] {
+			let api = try client(Spy(Data(raw.utf8)))
+			await #expect(throws: RadarrError.invalidResponse) {
+				try await api.wanted(.missing, monitored: true, page: 1, pageSize: 2)
+			}
+		}
+	}
+
 	@Test func queueIncludesPendingAndUnknownMovieItems() async throws {
 		let raw = """
 			{"page":2,"pageSize":20,"totalRecords":22,"records":[
