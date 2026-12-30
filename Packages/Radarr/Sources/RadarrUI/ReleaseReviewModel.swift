@@ -18,6 +18,17 @@ import RadarrAPI
 
 	var attempts: [ReleaseResult.ID: Attempt] = [:]
 	var epoch = UUID()
+	private var searches = 0
+
+	// RSS and movie searches overwrite the same server cache before we receive the response.
+	// Overlapping responses cannot establish which mapping won. Allow inspection, not grabs.
+	func beginSearch() -> UUID? {
+		epoch = UUID()
+		searches += 1
+		return searches == 1 ? epoch : nil
+	}
+
+	func endSearch() { searches -= 1 }
 }
 
 extension ReleaseReview {
@@ -46,6 +57,7 @@ extension ReleaseReview {
 		private weak var browser: ReleaseBrowser.Model?
 		private let session: RadarrSession
 		private let generation: UUID
+		private let searchEpoch: UUID?
 		private var token = UUID()
 		let row: ReleaseResult
 		private(set) var movies: [MovieSummary]?
@@ -60,7 +72,7 @@ extension ReleaseReview {
 		}
 		var overrideRejection = false { didSet { token = UUID() } }
 		var needsOverride: Bool { row.isRejected || row.approved != true || row.downloadAllowed == false }
-		var expired: Bool { browser?.searchEpoch != session.grabs.epoch }
+		var expired: Bool { searchEpoch != session.grabs.epoch }
 		var attempt: ReleaseGrabs.Attempt? {
 			generation == session.generation ? session.grabs.attempts[row.id] : nil
 		}
@@ -73,6 +85,7 @@ extension ReleaseReview {
 			self.browser = browser
 			session = browser.session
 			generation = browser.generation
+			searchEpoch = browser.searchEpoch
 			self.row = row
 		}
 
@@ -122,12 +135,15 @@ extension ReleaseReview {
 				claim.state = .uncertain
 			} catch {
 				guard generation == session.generation else { return }
+				// Filling an unmatched movie can mutate the cached object before a 409.
+				// Discard all pre-correction snapshots before releasing the claim.
+				let failure = error as? RadarrError
+				if failure == .http(404) || row.mappedMovieId != selection.movieID { grabs.epoch = UUID() }
 				grabs.attempts[row.id] = nil
 				if error is CancellationError { return }
 				declined = true
-				switch error as? RadarrError {
-				// A cache miss must invalidate every retained copy, not just this destination.
-				case .http(404): grabs.epoch = UUID()
+				switch failure {
+				case .http(404): break  // The expired state offers a new search.
 				case .http(405): problem = .connection(.unsupported)
 				case .http(409): problem = .grabRejected
 				default: problem = .connection(ConnectionForm.Model.Problem(error))

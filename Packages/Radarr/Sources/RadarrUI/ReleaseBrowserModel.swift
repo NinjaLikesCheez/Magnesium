@@ -68,8 +68,15 @@ extension ReleaseBrowser {
 				problem = nil
 				options = Options()
 			}
+			let grabs = session.grabs
+			// Don't replace a cache entry while Radarr may still be resolving a submitted key.
+			guard !grabs.attempts.values.contains(where: { $0.state == .sending }) else {
+				failed = true
+				return
+			}
 			let token = UUID()
-			let epoch = session.grabs.epoch
+			let epoch = grabs.beginSearch()
+			defer { grabs.endSearch() }
 			request = token
 			defer { if request == token { request = nil } }
 			do {

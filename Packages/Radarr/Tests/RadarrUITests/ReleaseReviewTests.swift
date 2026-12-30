@@ -27,8 +27,10 @@ private actor GrabTransport: RadarrTransport {
 			reads.append(url.lastPathComponent)
 			switch url.lastPathComponent {
 			case "release":
+				let match = url.query == "movieId=8" ? 8 : 7
 				body = """
-					[{"guid":"r","indexerId":1,"title":"Orbit","indexer":"North","approved":true,"mappedMovieId":7},
+					[{"guid":"r","indexerId":1,"title":"Orbit","indexer":"North","approved":true,"mappedMovieId":\(match),
+					  "quality":{"quality":{"id":4}},"languages":[{"id":1}]},
 					 {"guid":"r","indexerId":2,"title":"Orbit","indexer":"South","rejected":true}]
 					"""
 			case "movie": body = #"[{"id":7,"title":"Orbit","year":2000},{"id":8,"title":"Orbit","year":2026}]"#
@@ -105,6 +107,68 @@ private actor GrabTransport: RadarrTransport {
 		#expect(fields["indexerId"] as? Int == 2)
 		#expect(fields["movieId"] as? Int == 8)
 		#expect(fields["shouldOverride"] == nil)
+	}
+
+	@Test func replacementSearchInvalidatesAnotherBrowsersConfirmation() async throws {
+		let spy = GrabTransport(409)
+		let connection = try await session(spy)
+		let feed = ReleaseBrowser.Model(session: connection)
+		await feed.load(.rss)
+		feed.selected = feed.items?.first?.id
+		let retained = try #require(feed.review)
+		await retained.loadMovies()
+		let pending = try #require(retained.confirmation)
+		#expect(pending.movieID == 7)
+
+		let search = ReleaseBrowser.Model(session: connection)
+		await search.load(.movie(8))
+		#expect(search.items?.first?.id == retained.row.id)
+		#expect(search.items?.first?.mappedMovieId == 8)
+		#expect(retained.expired)
+		await retained.submit(pending)
+		#expect(await spy.writes.isEmpty)
+		#expect(search.selected == nil)
+		search.selected = search.items?.first?.id
+		let fresh = try #require(search.review)
+		await fresh.loadMovies()
+		await fresh.submit(pending)
+		#expect(fresh.confirmation?.movieID == 8)
+		#expect(await spy.writes.isEmpty)
+	}
+
+	@Test(arguments: [true, false]) func failedCorrectionRequiresNewSearchAndChoice(mapped: Bool) async throws {
+		let spy = GrabTransport(409)
+		let connection = try await session(spy)
+		let browser = ReleaseBrowser.Model(session: connection)
+		await browser.load(.rss)
+		let key = try #require(mapped ? browser.items?.first?.id : browser.items?.last?.id)
+		browser.selected = key
+		let review = try #require(browser.review)
+		await review.loadMovies()
+		review.movieID = 8
+		review.overrideRejection = !mapped
+		let pending = try #require(review.confirmation)
+		await review.submit(pending)
+		#expect(review.problem == .grabRejected)
+		#expect(review.expired)
+
+		browser.selected = key
+		let reopened = try #require(browser.review)
+		await reopened.loadMovies()
+		reopened.movieID = 7
+		reopened.overrideRejection = !mapped
+		#expect(reopened.confirmation == nil)
+		if let unsafe = reopened.confirmation { await reopened.submit(unsafe) }
+		await reopened.searchAgain()
+		#expect(browser.selected == nil)
+		browser.selected = key
+		let fresh = try #require(browser.review)
+		await fresh.loadMovies()
+		#expect(!fresh.expired && !fresh.overrideRejection)
+		#expect(fresh.movieID == (mapped ? 7 : nil))
+		await fresh.submit(pending)
+		#expect(await spy.writes.count == 1)
+		#expect(await spy.reads.filter { $0 == "release" }.count == 2)
 	}
 
 	@Test func conflictIsNotReportedAsAnExpiredCacheOrRetried() async throws {
