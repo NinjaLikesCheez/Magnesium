@@ -4,6 +4,10 @@ import RadarrAPI
 import SwiftUI
 
 extension CommandJob {
+	var cancellationScope: String {
+		movies.isEmpty ? request.scopeTitle : "\(request.scopeTitle): \(movies.joined(separator: ", "))"
+	}
+
 	var statusText: String {
 		switch state {
 		case .submitting: "Submitting…"
@@ -74,11 +78,12 @@ private struct SearchJobSection: View {
 			}
 			if job.canCancel {
 				Button("Cancel on Radarr", role: .destructive) { confirming = true }
-					.confirmationDialog("Cancel search on \(name)?", isPresented: $confirming, titleVisibility: .visible) {
+					.confirmationDialog("Cancel queued search?", isPresented: $confirming, titleVisibility: .visible) {
 						Button("Cancel Queued Search", role: .destructive) { Task { await commands.cancel(job) } }
 						Button("Keep Search", role: .cancel) {}
 					} message: {
-						Text("\(job.request.scopeTitle). Radarr can only cancel this search before it starts.")
+						Text("\(name) · \(job.cancellationScope). Radarr can only cancel this search before it starts.")
+							.privacySensitive()
 					}
 			}
 		}

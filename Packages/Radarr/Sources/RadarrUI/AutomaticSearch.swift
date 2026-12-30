@@ -19,7 +19,13 @@ extension EnvironmentValues {
 			guard !ids.isEmpty, ids.allSatisfy({ $0 > 0 && Int32(exactly: $0) != nil }) else { return nil }
 			let selected = Set(ids)
 			request = .moviesSearch(selected)
-			self.movies = movies.filter { selected.contains($0.id) }.map(\.displayTitle)
+			let summaries = Dictionary(grouping: movies, by: \.id)
+			self.movies = selected.sorted().map { id in
+				let identifier = "Movie #\(id)"
+				guard let movie = summaries[id]?.first else { return identifier }
+				let year = movie.releaseYear.map { " (\($0))" } ?? ""
+				return "\(movie.displayTitle)\(year) · \(identifier)"
+			}
 		case .entireList(let source):
 			request = source == .missing ? .missingMoviesSearch : .cutoffUnmetMoviesSearch
 			self.movies = []
@@ -28,7 +34,7 @@ extension EnvironmentValues {
 
 	var explanation: String {
 		switch request {
-		case .movies:
+		case .moviesSearch:
 			"Only these movies will be searched, even if unmonitored or not yet available."
 		case .missingMoviesSearch, .cutoffUnmetMoviesSearch:
 			"Radarr searches monitored movies across the entire library, excluding queued movies. "
