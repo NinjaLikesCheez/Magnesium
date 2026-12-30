@@ -34,6 +34,52 @@ private func client(_ spy: Spy) throws -> RadarrClient {
 		apiKey: { "synthetic" }, transport: spy)
 }
 
+@Suite struct QueueActionClientTests {
+	@Test func queueOnlyNeverInheritsClientDeletionOrRedownload() async throws {
+		let spy = Spy(Data())
+		try await client(spy).applyQueueAction(.remove(.init()), ids: [7])
+		let request = try #require(await spy.requests.first)
+		#expect(request.httpMethod == "DELETE")
+		#expect(request.url?.path.hasSuffix("/radarr/api/v3/queue/7") == true)
+		#expect(request.httpBody == nil)
+		#expect(request.url?.query == "removeFromClient=false&blocklist=false&skipRedownload=true&changeCategory=false")
+	}
+
+	@Test func bulkAndIndividualUseOnlyQueueIDsAndExplicitChoices() async throws {
+		let spy = Spy(Data("{}".utf8))
+		let api = try client(spy)
+		try await api.applyQueueAction(.grab, ids: [8])
+		try await api.applyQueueAction(.grab, ids: [8, 3])
+		try await api.applyQueueAction(.remove(.init(client: .category, block: .replace)), ids: [8, 3])
+		try await api.applyQueueAction(.remove(.init(client: .delete, block: .block)), ids: [8, 3])
+		let requests = await spy.requests
+		try #require(requests.count == 4)
+		#expect(requests.map(\.httpMethod) == ["POST", "POST", "DELETE", "DELETE"])
+		#expect(requests[0].url?.path.hasSuffix("/queue/grab/8") == true)
+		#expect(requests[0].httpBody == nil)
+		#expect(requests[1].url?.path.hasSuffix("/queue/grab/bulk") == true)
+		#expect(requests[1].url?.query == nil)
+		for request in requests.dropFirst() {
+			#expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+			let body = try JSONDecoder().decode([String: [Int]].self, from: #require(request.httpBody))
+			#expect(body == ["ids": [3, 8]])
+		}
+		#expect(requests[2].url?.path.hasSuffix("/queue/bulk") == true)
+		#expect(requests[2].url?.query == "removeFromClient=false&blocklist=true&skipRedownload=false&changeCategory=true")
+		#expect(requests[3].url?.query == "removeFromClient=true&blocklist=true&skipRedownload=true&changeCategory=false")
+	}
+
+	@Test func rejectsInvalidIDsAndDoesNotReplayUncertainReplies() async throws {
+		let spy = Spy(Data("{}".utf8), status: 202)
+		let api = try client(spy)
+		for ids: Set<Int> in [[], [0], [1, -2], [Int.max]] {
+			await #expect(throws: RadarrError.validation) { try await api.applyQueueAction(.grab, ids: ids) }
+		}
+		await #expect(throws: RadarrWriteError.uncertain) { try await api.applyQueueAction(.grab, ids: [2]) }
+		#expect(await spy.requests.count == 1)
+	}
+}
+
 @Suite struct CommandClientTests {
 	@Test func submitsOnlyExplicitSelectionAndReadsByID() async throws {
 		let body = #"{"name":"MoviesSearch","id":42,"status":"queued","body":{"movieIds":[9,3]}}"#

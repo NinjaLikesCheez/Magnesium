@@ -7,8 +7,11 @@ struct MovieQueue: View {
 	@Environment(\.scenePhase) private var phase
 	@State private var model: Model
 	@State private var requestedPage: Int?
+	@State private var review: QueueReview?
+	let name: String
 
-	init(session: RadarrSession) {
+	init(session: RadarrSession, name: String) {
+		self.name = name
 		_model = State(initialValue: Model(session: session))
 	}
 
@@ -32,7 +35,14 @@ struct MovieQueue: View {
 			}
 		}
 		.navigationTitle("Queue")
+		.sheet(item: $review) { review in
+			QueueActionSheet(review: review, name: name)
+		}
 		.toolbar {
+			Button("Queue actions", systemImage: "checklist") {
+				review = QueueReview(queue: model, rows: visible)
+			}
+			.disabled(model.loading || visible.isEmpty)
 			Button("Refresh queue", systemImage: "arrow.clockwise") { retry(1) }.disabled(model.loading)
 			ActivityFilters(value: $model.options, baseline: Options()) { draft in
 				Picker("Show", selection: draft.filter) {
@@ -63,7 +73,9 @@ struct MovieQueue: View {
 		}
 		.navigationDestination(item: $model.selected) { id in
 			if let row = model.selectedItem, row.id == id {
-				QueueInspection(item: row, session: model.session, covers: model.covers)
+				QueueInspection(item: row, session: model.session, covers: model.covers) {
+					review = QueueReview(queue: model, rows: [row])
+				}
 			} else {
 				ContentUnavailableView("No longer in the queue", systemImage: "tray")
 			}
@@ -73,8 +85,10 @@ struct MovieQueue: View {
 		#endif
 	}
 
+	private var visible: [QueueItem] { model.options.visible(model.items ?? []) }
+
 	@ViewBuilder private func rows(_ items: [QueueItem]) -> some View {
-		let visible = model.options.visible(items)
+		let visible = self.visible
 		if items.isEmpty {
 			ContentUnavailableView("Queue is empty", systemImage: "tray")
 		} else if visible.isEmpty {
@@ -140,6 +154,7 @@ private struct QueueInspection: View {
 	let item: QueueItem
 	let session: RadarrSession
 	let covers: MovieCovers?
+	let review: () -> Void
 	@State private var artwork: CGImage?
 	@Environment(\.scenePhase) private var phase
 
@@ -151,6 +166,7 @@ private struct QueueInspection: View {
 				QueuePoster(item: item, covers: covers)
 			}
 			Section("Status") { QueueStatusView(item: item) }
+			Button("Queue actions", systemImage: "checklist", action: review)
 			if !item.messages.isEmpty {
 				Section("Needs attention") {
 					ForEach(item.messages.indices, id: \.self) { Text(item.messages[$0]) }

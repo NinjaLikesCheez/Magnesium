@@ -33,6 +33,8 @@ extension MovieQueue {
 		private(set) var nextPage: Int?
 		private(set) var failedPage: Int?
 		var loading: Bool { request != nil }
+		var reviewing = false
+		var current: Bool { generation == session.generation && !Task.isCancelled }
 		private(set) var selectedItem: QueueItem?
 		var selected: Int? {
 			didSet {
@@ -50,7 +52,7 @@ extension MovieQueue {
 		}
 
 		func load(page: Int = 1) async {
-			guard !Task.isCancelled, generation == session.generation, page == 1 || page == nextPage else { return }
+			guard current, !reviewing, page == 1 || page == nextPage else { return }
 			let token = UUID()
 			request = token
 			defer { if request == token { request = nil } }
@@ -105,6 +107,33 @@ extension MovieQueue {
 					problem = ConnectionForm.Model.Problem(error)
 				}
 			}
+		}
+
+		// GET by ID isn't implemented. Ask for a single coherent snapshot rather than
+		// inferring absence from a partial list or stitching together shifting pages.
+		func actionSnapshot() async throws -> [Int: QueueItem] {
+			guard generation == session.generation, reviewing, !loading else { throw CancellationError() }
+			// A cancelled or failed reconciliation must leave a retry affordance after dismissal.
+			failedPage = 1
+			let size = max(items?.count ?? 0, pageSize)
+			let rows = try await session.withClient { client in
+				var page = try await client.queue(page: 1, pageSize: size)
+				if page.totalRecords > size, page.totalRecords <= 10_000 {
+					page = try await client.queue(page: 1, pageSize: page.totalRecords)
+				}
+				// QueueController resolves tracked entries by download ID, not just queue ID.
+				let downloads = page.records.compactMap(\.downloadId).filter { !$0.isEmpty }
+				guard page.records.count == page.totalRecords, Set(downloads).count == downloads.count,
+					Set(page.records.map(\.id)).count == page.records.count else { throw RadarrError.invalidResponse }
+				return page.records
+			}
+			guard current else { throw CancellationError() }
+			items = rows
+			nextPage = nil
+			failedPage = nil
+			problem = nil
+			selectedItem = rows.first { $0.id == selected }
+			return Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
 		}
 	}
 }

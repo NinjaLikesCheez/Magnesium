@@ -1,4 +1,4 @@
-"""Offline checks for the Radarr v3 pin and the client's read-only entry points."""
+"""Offline checks for the Radarr v3 pin and client entry points."""
 import json
 from pathlib import Path
 import subprocess
@@ -17,6 +17,27 @@ def check(*args):
 
 
 class ContractTests(unittest.TestCase):
+    def test_queue_action_contract(self):
+        spec = json.loads(SPEC.read_bytes())
+        schemas = spec["components"]["schemas"]
+        fields = schemas["QueueResource"]["properties"]
+        self.assertEqual(fields["downloadClientHasPostImportCategory"]["type"], "boolean")
+        self.assertEqual(fields["downloadId"]["type"], "string")
+        self.assertEqual(schemas["QueueBulkResource"]["properties"]["ids"]["items"]["format"], "int32")
+        for suffix in ("{id}", "bulk"):
+            delete = spec["paths"]["/api/v3/queue/" + suffix]["delete"]
+            grab = spec["paths"]["/api/v3/queue/grab/" + suffix]["post"]
+            defaults = {p["name"]: p["schema"]["default"] for p in delete["parameters"] if p["in"] == "query"}
+            self.assertEqual(defaults, dict(removeFromClient=True, blocklist=False,
+                                            skipRedownload=False, changeCategory=False))
+            for operation in (delete, grab):
+                self.assertIn("200", operation["responses"])
+                if suffix == "bulk":
+                    body = operation["requestBody"]["content"]["application/json"]["schema"]
+                    self.assertEqual(body["$ref"], "#/components/schemas/QueueBulkResource")
+                else:
+                    self.assertNotIn("requestBody", operation)
+
     def test_queue_read_contract(self):
         spec = json.loads(SPEC.read_bytes())
         queue = spec["paths"]["/api/v3/queue"]["get"]
