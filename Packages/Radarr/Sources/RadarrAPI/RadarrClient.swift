@@ -86,8 +86,9 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 		try await write(.put, path, query, body)
 	}
 
-	func delete(_ path: String, query: [URLQueryItem] = []) async throws {
-		_ = try await request(endpoint(path, query: query), accept: "application/json", method: .delete)
+	func delete(_ path: String, query: [URLQueryItem] = [], expectedStatus: Int? = nil) async throws {
+		_ = try await request(
+			endpoint(path, query: query), accept: "application/json", method: .delete, expectedStatus: expectedStatus)
 	}
 
 	private enum Method: String { case get = "GET", post = "POST", put = "PUT", delete = "DELETE" }
@@ -102,7 +103,8 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 	}
 
 	private func request(
-		_ url: URL, accept: String, limit: Int? = nil, method: Method = .get, body: Data? = nil
+		_ url: URL, accept: String, limit: Int? = nil, method: Method = .get, body: Data? = nil,
+		expectedStatus: Int? = nil
 	) async throws -> Data {
 		try Task.checkCancellation()
 		let key: String
@@ -138,7 +140,11 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 		if method != .get {
 			// Preserve an authoritative reply even if the caller cancelled after dispatch.
 			do {
-				return try Self.validate(data, response: response, url: url, binary: false)
+				let validated = try Self.validate(data, response: response, url: url, binary: false)
+				if let expectedStatus, (response as? HTTPURLResponse)?.statusCode != expectedStatus {
+					throw RadarrWriteError.uncertain
+				}
+				return validated
 			} catch let error as RadarrError {
 				switch error {
 				case .validation, .unauthorized, .http(404), .http(405), .http(409), .http(429): throw error

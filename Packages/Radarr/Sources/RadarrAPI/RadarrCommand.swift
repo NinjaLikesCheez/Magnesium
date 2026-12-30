@@ -83,6 +83,6 @@ extension RadarrClient {
 	/// Radarr 7's RemoveIfQueued returns conflict if execution won the race.
 	package func cancel(_ command: RadarrCommand) async throws {
 		guard command.status == .queued else { throw RadarrError.validation }
-		try await delete("command/\(command.id)")
+		try await delete("command/\(command.id)", expectedStatus: 200)
 	}
 }

@@ -15,6 +15,12 @@ struct CommandJob: Identifiable, Equatable {
 	fileprivate(set) var state: State = .submitting
 	fileprivate(set) var cancellationAttempted = false
 	var canCancel: Bool { state == .queued && !cancellationAttempted }
+	var canDismiss: Bool {
+		switch state {
+		case .rejected, .submissionUncertain, .cancellationUncertain, .vanished, .completed, .failed, .cancelled: true
+		case .submitting, .queued, .running, .cancelling, .unavailable: false
+		}
+	}
 	var needsObservation: Bool {
 		switch state {
 		case .queued, .running, .unavailable, .cancellationUncertain: true
@@ -61,10 +67,10 @@ struct CommandJob: Identifiable, Equatable {
 		}
 	}
 
-	/// Explicit acknowledgement, never called on disappearance, timeout or backgrounding.
+	/// Explicit local acknowledgement only. A stale queued row may never resolve a lost DELETE.
 	func dismiss(_ job: CommandJob) {
-		guard jobs[job.request] == job, !job.needsObservation,
-			job.state != .submitting, job.state != .cancelling else { return }
+		guard jobs[job.request] == job, job.canDismiss else { return }
+		reads[job.id] = nil
 		jobs[job.request] = nil
 	}
 

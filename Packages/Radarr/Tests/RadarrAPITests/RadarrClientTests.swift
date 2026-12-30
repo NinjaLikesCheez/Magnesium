@@ -101,6 +101,22 @@ private func client(_ spy: Spy) throws -> RadarrClient {
 		#expect(await spy.requests.map(\.httpMethod) == ["GET", "POST"])
 	}
 
+	@Test(arguments: [201, 202, 204])
+	func unexpectedDeleteSuccessCannotConfirmCancellation(_ status: Int) async throws {
+		let body = #"{"name":"MissingMoviesSearch","id":7,"status":"queued"}"#
+		let spy = Spy { request in
+			let url = try #require(request.url)
+			let deleting = request.httpMethod == "DELETE"
+			let response = try #require(
+				HTTPURLResponse(url: url, statusCode: deleting ? status : 200, httpVersion: nil, headerFields: nil))
+			return (deleting ? Data() : Data(body.utf8), response)
+		}
+		let api = try client(spy)
+		let queued = try await api.command(7, matching: .missingMoviesSearch)
+		await #expect(throws: RadarrWriteError.uncertain) { try await api.cancel(queued) }
+		#expect(await spy.requests.map(\.httpMethod) == ["GET", "DELETE"])
+	}
+
 	@Test func typedUpdateAndEmptyDelete() async throws {
 		let spy = Spy(Data(#"{"id":2}"#.utf8))
 		let api = try client(spy)
