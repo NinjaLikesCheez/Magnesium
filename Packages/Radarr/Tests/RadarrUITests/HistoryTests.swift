@@ -8,6 +8,7 @@ private actor HistoryTransport: RadarrTransport {
 	var pages: [String?]
 	var status: Int
 	private(set) var writes: [String] = []
+	private(set) var validations = 0
 	private(set) var queueReads = 0
 	init(_ pages: [String?], status: Int = 200) {
 		self.pages = pages
@@ -22,6 +23,12 @@ private actor HistoryTransport: RadarrTransport {
 		case "status": return try await Probe().send(request)
 		case "history":
 			#expect(request.httpMethod == "GET")
+			if let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+				query.contains(URLQueryItem(name: "downloadId", value: "A")) {
+				#expect(query.contains(URLQueryItem(name: "movieIds", value: "7")))
+				#expect(query.contains(URLQueryItem(name: "page", value: "1")))
+				validations += 1
+			}
 			guard !pages.isEmpty, let page = pages.removeFirst() else { throw URLError(.timedOut) }
 			body = page
 		case "queue":
@@ -84,8 +91,41 @@ private actor HistoryTransport: RadarrTransport {
 		#expect(history.nextPage == nil)
 	}
 
+	@Test(arguments: [true, false]) func externalFailureBlocksStaleConfirmation(fromMovie: Bool) async throws {
+		let latest = page([failed, grab], total: 2)
+		let transport = HistoryTransport([page([grab]), latest, latest, latest])
+		let activity = try await model(transport)
+		let movie = MovieHistory.Model(session: activity.session, movieID: 7, pageSize: 2)
+		let stale = fromMovie ? movie : activity
+		let fresh = fromMovie ? activity : movie
+		await stale.load()
+		stale.selected = 9
+		let event = try #require(stale.snapshot)
+		await fresh.load()
+		#expect(!fresh.canMark(9))
+		await stale.markFailed(event)
+		#expect(await transport.validations == 1)
+		#expect(await transport.writes.isEmpty)
+		#expect(stale.outcome(9) == nil)
+		#expect(stale.related(to: 9).map(\.id) == [10])
+		#expect(!stale.canMark(9))
+	}
+
+	@Test func failedValidationNeverSubmitsOnRefresh() async throws {
+		let transport = HistoryTransport([page([grab]), nil, page([grab])])
+		let history = try await model(transport)
+		await history.load()
+		let event = try #require(history.items?.first)
+		await history.markFailed(event)
+		#expect(history.problem == .offline)
+		#expect(history.outcome(9) == nil)
+		await history.load()
+		#expect(history.canMark(9))
+		#expect(await transport.writes.isEmpty)
+	}
+
 	@Test(arguments: [200, 0, 403]) func markingReconcilesWithoutReplay(status: Int) async throws {
-		let transport = HistoryTransport([page([grab]), page([grab]), page([failed, grab])], status: status)
+		let transport = HistoryTransport([page([grab]), page([grab]), page([grab]), page([failed, grab])], status: status)
 		let history = try await model(transport)
 		let queue = MovieQueue.Model(session: history.session)
 		await queue.load()
@@ -111,8 +151,33 @@ private actor HistoryTransport: RadarrTransport {
 		#expect(await transport.writes == ["9"])
 	}
 
+	@Test func selectedDetailTracksOrphanAndRetainsLastKnownEventUntilListedAgain() async throws {
+		let unlinked = #"{"id":9,"movieId":7,"downloadId":"A","eventType":"grabbed","sourceTitle":"Harbor"}"#
+		let transport = HistoryTransport([
+			page([grab]), page([unlinked]), page([failed, orphan]), page([grab], number: 2),
+		])
+		let history = try await model(transport)
+		await history.load()
+		history.selected = 9
+		#expect(history.snapshot?.matchedMovie?.id == 7)
+		await history.load()
+		#expect(history.snapshot?.matchedMovie == nil)
+		#expect(history.snapshot?.heading == "Harbor")
+		#expect(history.snapshotIsListed)
+		#expect(!history.canMark(9))
+		await history.load()
+		#expect(history.selected == 9)
+		#expect(history.snapshot?.heading == "Harbor")
+		#expect(!history.snapshotIsListed)
+		#expect(!history.canMark(9))
+		await history.load(page: 2)
+		#expect(history.snapshotIsListed)
+		#expect(history.snapshot?.matchedMovie?.id == 7)
+		#expect(!history.canMark(9))
+	}
+
 	@Test func failedReconciliationKeepsSelectionAndRetryIsReadOnly() async throws {
-		let transport = HistoryTransport([page([grab]), nil, page([failed])], status: 0)
+		let transport = HistoryTransport([page([grab]), page([grab]), nil, page([failed])], status: 0)
 		let history = try await model(transport)
 		await history.load()
 		history.selected = 9

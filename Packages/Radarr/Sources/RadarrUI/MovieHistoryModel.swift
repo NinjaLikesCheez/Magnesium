@@ -28,6 +28,7 @@ extension MovieHistory {
 			didSet { snapshot = items?.first { $0.id == selected } }
 		}
 		private(set) var snapshot: HistoryEvent?
+		var snapshotIsListed: Bool { items?.contains { $0.id == selected } == true }
 		var loading: Bool { token != nil }
 		var loadingCurrentRevision: Bool { loading && loadingRevision == session.historyChanges.revision }
 		var stale: Bool { revision != session.historyChanges.revision || failedPage != nil }
@@ -62,6 +63,9 @@ extension MovieHistory {
 				}
 				rows.append(contentsOf: result.records.filter { ids.insert($0.id).inserted })
 				items = rows
+				if let selected, let current = rows.first(where: { $0.id == selected }) {
+					snapshot = current
+				}
 				total = result.totalRecords
 				nextPage = result.records.count == pageSize && rows.count < result.totalRecords ? page + 1 : nil
 				revision = version
@@ -92,21 +96,43 @@ extension MovieHistory {
 		}
 
 		func canMark(_ id: Int) -> Bool {
-			guard !loading, !stale, generation == session.generation, outcome(id) == nil,
-				let items, let index = items.firstIndex(where: { $0.id == id }) else { return false }
+			outcome(id) == nil && eligibleGrab(id) != nil
+		}
+
+		private func eligibleGrab(_ id: Int) -> HistoryEvent? {
+			guard !loading, !stale, generation == session.generation,
+				let items, let index = items.firstIndex(where: { $0.id == id }) else { return nil }
 			let event = items[index]
-			guard event.eventType == "grabbed", event.matchedMovie != nil else { return false }
 			// Only the latest attempt for this movie/download pair can still be actionable.
-			return !items[..<index].contains { $0.sameDownload(as: event) }
+			guard event.eventType == "grabbed", event.matchedMovie != nil,
+				let download = event.downloadId, !download.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+				!items[..<index].contains(where: { $0.sameDownload(as: event) }) else { return nil }
+			return event
 		}
 
 		func markFailed(_ event: HistoryEvent) async {
-			guard !Task.isCancelled, canMark(event.id), let current = items?.first(where: { $0.id == event.id }),
-				current.movieId == event.movieId, current.downloadId == event.downloadId, current.date == event.date,
-				current.sourceTitle == event.sourceTitle, current.eventType == event.eventType else { return }
+			guard !Task.isCancelled, outcome(event.id) == nil,
+				eligibleGrab(event.id)?.matchesGrab(event) == true else { return }
 			let changes = session.historyChanges
 			changes.outcomes[event.id] = .sending
 			problem = nil
+			// Reserve the event across both timelines while checking for changes made outside this session.
+			defer { if changes.outcomes[event.id] == .sending { changes.outcomes[event.id] = nil } }
+			do {
+				let latest = try await session.withClient { [pageSize] client in
+					try await client.history(page: 1, pageSize: pageSize, movieID: event.movieId, downloadID: event.downloadId)
+				}
+				guard !Task.isCancelled, eligibleGrab(event.id)?.matchesGrab(event) == true else { return }
+				guard latest.records.first?.matchesGrab(event) == true else {
+					changes.revision = UUID()
+					await load()
+					return
+				}
+			} catch {
+				guard generation == session.generation, !Task.isCancelled else { return }
+				problem = Self.problem(for: error)
+				return
+			}
 			do {
 				try await session.withMutation { try await $0.markFailed(historyID: event.id) }
 				changes.outcomes[event.id] = .accepted
@@ -114,7 +140,6 @@ extension MovieHistory {
 				// A later failure with the same download ID isn't proof this POST succeeded.
 				changes.outcomes[event.id] = .uncertain
 			} catch {
-				changes.outcomes[event.id] = nil
 				guard generation == session.generation, !(error is CancellationError) else { return }
 				problem = Self.problem(for: error)
 				return

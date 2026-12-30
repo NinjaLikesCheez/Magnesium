@@ -98,7 +98,9 @@ private struct HistoryInspection: View {
 				Text(event.timestamp).foregroundStyle(.secondary)
 				if let source = event.source, source != event.heading { Text(source) }
 				if let quality = event.quality?.quality?.name { LabeledContent("Quality", value: quality) }
-				if model.movieID == nil, let movie = event.matchedMovie {
+				if !model.snapshotIsListed {
+					Text("Showing saved details. This event isn’t in the currently loaded history.")
+				} else if model.movieID == nil, let movie = event.matchedMovie {
 					NavigationLink("Movie history") { MovieHistory(session: model.session, movieID: movie.id) }
 				} else if event.matchedMovie == nil {
 					Text("No matching movie in the library.")

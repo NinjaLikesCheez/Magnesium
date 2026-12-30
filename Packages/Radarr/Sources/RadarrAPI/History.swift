@@ -2,7 +2,9 @@ import Foundation
 
 extension RadarrClient {
 	/// Use the paged controller for both scopes. /history/movie returns an unbounded array.
-	public func history(page number: Int, pageSize: Int, movieID: Int? = nil) async throws -> RadarrPage<HistoryEvent> {
+	public func history(
+		page number: Int, pageSize: Int, movieID: Int? = nil, downloadID: String? = nil
+	) async throws -> RadarrPage<HistoryEvent> {
 		var query = [
 			URLQueryItem(name: "includeMovie", value: "true"),
 			URLQueryItem(name: "sortKey", value: "date"),
@@ -11,6 +13,9 @@ extension RadarrClient {
 		if let movieID {
 			guard movieID > 0, Int32(exactly: movieID) != nil else { throw RadarrError.validation }
 			query.append(URLQueryItem(name: "movieIds", value: String(movieID)))
+		}
+		if let downloadID {
+			query.append(URLQueryItem(name: "downloadId", value: downloadID))
 		}
 		let result: RadarrPage<HistoryEvent> = try await page("history", page: number, pageSize: pageSize, query: query)
 		guard (1...number).contains(result.page), result.pageSize == pageSize, result.totalRecords >= 0,
