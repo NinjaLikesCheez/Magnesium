@@ -118,6 +118,37 @@ extension HistoryEvent {
 	}
 }
 
+struct HistoryDetailInfo {
+	struct Field: Identifiable {
+		let id: String
+		let label: String
+		let value: String
+
+		init?(_ key: String, _ text: String?) {
+			guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+			id = key
+			let words = key.replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression)
+			label = words.prefix(1).uppercased() + words.dropFirst().lowercased()
+			value = HistoryEvent.safe(text)
+		}
+	}
+
+	let source: String?
+	let release: [Field]
+	let details: [Field]
+
+	init(event: HistoryEvent) {
+		source = Field("Source", event.sourceTitle)?.value
+		release = [
+			Field("Quality", event.quality?.quality?.name),
+			Field("Languages", event.languages?.compactMap(\.name).joined(separator: ", ")),
+			Field("Formats", event.customFormats?.compactMap(\.name).joined(separator: ", ")),
+			Field("Format score", event.customFormatScore.map(String.init)),
+		].compactMap { $0 }
+		details = event.fields.sorted { $0.key < $1.key }.compactMap { Field($0.key, $0.value) }
+	}
+}
+
 private struct HistoryDetail: View {
 	let library: Library
 	let event: HistoryEvent
@@ -126,27 +157,58 @@ private struct HistoryDetail: View {
 	@State private var updating = false
 	@State private var result: String?
 	var body: some View {
-		List {
-			ActivityHeader(
-				id: event.seriesId > 0 ? event.seriesId : nil, library: library, title: event.series?.title ?? event.label,
-				facts: [event.label, event.timestamp, event.episode?.title])
-			if let title = event.sourceTitle { Text(HistoryEvent.safe(title)).font(.headline) }
-			if let quality = event.quality?.quality?.name { LabeledContent("Quality", value: quality) }
-			if let score = event.customFormatScore { LabeledContent("Score", value: String(score)) }
-			if let names = event.languages {
-				LabeledContent("Languages", value: names.compactMap(\.name).joined(separator: ", "))
+		let info = HistoryDetailInfo(event: event)
+		let episode = event.episode.map {
+			EpisodeHeaderInfo(episode: $0, series: event.series?.title, type: event.series?.seriesType)
+		}
+		let name = episode?.title ?? event.series?.title
+		let title = name ?? event.label
+		return ArtworkDetailList(title: title, fallback: "History") { artwork in
+			SeriesArtworkHero(
+				id: event.seriesId > 0 ? event.seriesId : nil, library: library, title: title,
+				facts: episode?.facts ?? (name == nil ? [event.timestamp] : []), still: episode?.still,
+				artwork: artwork)
+		} content: {
+			Section {
+				if name != nil {
+					LabeledContent {
+						Text(event.timestamp)
+					} label: {
+						Label(event.label, systemImage: event.eventType == "grabbed" ? "arrow.down.circle" : "clock")
+					}
+				}
+				if let id = event.downloadId, !id.isEmpty, !linked {
+					NavigationLink {
+						HistoryView(library: library, scope: .download(id))
+					} label: {
+						Label("Related Events", systemImage: "clock.arrow.circlepath")
+					}
+				}
 			}
-			ForEach(event.fields.keys.sorted(), id: \.self) { key in LabeledContent(key, value: event.fields[key] ?? "") }
-			if let id = event.downloadId, !id.isEmpty, !linked {
-				NavigationLink("Related Events") { HistoryView(library: library, scope: .download(id)) }
+			if info.source != nil || !info.release.isEmpty {
+				Section("Release") {
+					if let source = info.source {
+						Text(source).font(.subheadline).fixedSize(horizontal: false, vertical: true).selectableText()
+					}
+					ForEach(info.release) { LabeledContent($0.label, value: $0.value) }
+				}
 			}
-			if let result {
-				Text(result)
-			} else if event.eligible {
-				Button("Mark as Failed", role: .destructive) { confirm = true }.disabled(updating)
+			if !info.details.isEmpty {
+				Section("Event Details") {
+					ForEach(info.details) { LabeledContent($0.label, value: $0.value) }
+				}
+			}
+			if event.eligible {
+				Section {
+					if let result {
+						Text(result)
+					} else {
+						Button("Mark as Failed", role: .destructive) { confirm = true }
+							.disabled(updating).actionProgress(updating, "Marking as failed")
+					}
+				}
 			}
 		}
-		.navigationTitle(event.label)
 		.confirmationDialog("Mark this download as failed?", isPresented: $confirm, titleVisibility: .visible) {
 			Button("Mark as Failed", role: .destructive) {
 				guard !updating else { return }
