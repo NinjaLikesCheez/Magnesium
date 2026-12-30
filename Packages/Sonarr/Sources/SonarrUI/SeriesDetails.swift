@@ -1,3 +1,4 @@
+import CommonUI
 import SonarrAPI
 import SwiftUI
 import SwiftUINavigation
@@ -127,7 +128,7 @@ struct SeriesDetails: View {
 			} else if model.episodes != nil {
 				Text("No episodes yet")
 			} else if model.episodeProblem == nil {
-				ProgressView("Loading episodes")
+				LoadingRows("Loading episodes")
 			}
 		}
 		#if os(iOS)
@@ -289,7 +290,7 @@ struct SeriesDetails: View {
 struct Still: View {
 	let url: URL
 	var body: some View {
-		AsyncImage(url: url) { image in
+		PublicArtwork(url: url, maxPixels: 1080) { image in
 			image.resizable().scaledToFit()
 		} placeholder: {
 			Image(systemName: "photo")

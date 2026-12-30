@@ -22,6 +22,8 @@ import SwiftUI
 public typealias PanelItem = Identifiable & Equatable
 
 /// A panel UI component.
+@available(macOS, unavailable)
+@available(tvOS, unavailable)
 public struct Panel<Item: PanelItem, PanelContent: View>: ViewModifier {
 	// Private
 	@Binding private var item: Item?
@@ -229,6 +231,8 @@ private struct ViewHeightKey: PreferenceKey {
 	}
 }
 
+@available(macOS, unavailable)
+@available(tvOS, unavailable)
 public extension View {
 	/// Presents a panel using the given item as a data source for the panel's content.
 	/// - Parameters:

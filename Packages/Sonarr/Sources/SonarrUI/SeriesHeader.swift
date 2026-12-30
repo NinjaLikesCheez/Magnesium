@@ -71,11 +71,13 @@ struct AddSeriesHeader: View {
 				count.map { $0 == 1 ? "1 season" : "\($0) seasons" },
 			], overview: show.overview
 		) {
-			AsyncImage(url: show.fanart) { phase in
-				if let image = phase.image { image.resizable().scaledToFill() }
+			PublicArtwork(url: show.fanart, maxPixels: 1440) { image in
+				image.resizable().scaledToFill()
+			} placeholder: {
+				Color.clear
 			}
 		} poster: {
-			AsyncImage(url: show.poster) { image in
+			PublicArtwork(url: show.poster, maxPixels: 640) { image in
 				image.resizable().scaledToFill()
 			} placeholder: {
 				Color.white.opacity(0.1).overlay { Image(systemName: "tv") }

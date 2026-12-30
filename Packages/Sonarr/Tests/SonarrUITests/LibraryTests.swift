@@ -57,6 +57,16 @@ private let sample = #"[{"id":1,"title":"Test","monitored":true}]"#
 	let right = try await second.data(1, client: mock { "B" })
 	#expect(left != right)
 }
+@Test func speculativePosterRequestsAreBounded() async throws {
+	let calls = Mutex(0)
+	let client = try mock {
+		calls.withLock { $0 += 1 }
+		return "not an image"
+	}
+	await Covers().preload(Array(1...5000), client: client)
+	#expect(calls.withLock { $0 } == 6)
+}
+
 @Test func largeLibrary() throws {
 	let data = (1...5000).reversed().map { id in
 		"""

@@ -12,7 +12,7 @@ On a fresh install, choose an integration. The grid button on each root screen s
 
 ## Adding a service
 
-1. Give the service a local Swift package, as in [Sonarr](../Packages/Sonarr/Package.swift). Keep the API library independent of UI and app state. The UI target depends on its API and MagnesiumModule.
+1. Give the service a local Swift package, as in [Sonarr](../Packages/Sonarr/Package.swift). Keep the API library independent of UI and app state. The UI target uses its API and `MagnesiumModule` for host integration. Import `CommonUI` directly for reusable views. See [Where code belongs](../AGENTS.md#where-code-belongs) for target boundaries and examples.
 2. Export a ModuleDefinition. Give the factory the installation UUID as the namespace for preferences and Keychain lookups. Keep the module key stable when replacing a preview. Support multiple installations only when their data can stay independent.
 3. Implement MagnesiumFeatureModule. Return a root that includes the supplied switcher, typically via ModuleStack. Attach cancellable work to the root and keep network activity out of constructors. Use a separate settings view. Inject clients for tests.
 4. Register the UI product in project.yml and the definition in IntegrationCatalog.swift. Regenerate with `xcodegen generate --spec project.yml`. Add feature tests to the test plan. Run `swift test --package-path Packages/MagnesiumModule` for lifecycle tests and the Magnesium scheme on an iOS simulator for the integrated plan.

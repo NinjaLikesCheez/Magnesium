@@ -1,4 +1,5 @@
 import Common
+import CommonUI
 import SwiftUI
 import SwiftUINavigation
 
@@ -15,6 +16,9 @@ public struct TorrentListView: View {
 	public var body: some View {
 		@Bindable var manager = manager
 		List(selection: editMode.isEditing ? $selections : nil) {
+			if rows.isEmpty && manager.lastSuccess == nil && (manager.refreshError == nil || manager.isRefreshing) {
+				LoadingRows(Text("list.loading", bundle: .module), layout: .transfer, count: 5)
+			}
 			ForEach(rows) { torrent in
 				if editMode.isEditing {
 					TorrentListRow(torrent: .init(torrent: torrent)).tag(torrent.id)
@@ -68,8 +72,6 @@ public struct TorrentListView: View {
 				} actions: {
 					Button(String(localized: "action.retry", bundle: .module)) { Task { await refresh() } }
 				}
-			} else {
-				ProgressView(String(localized: "list.loading", bundle: .module))
 			}
 		} else if !manager.searchQuery.isEmpty || preferences.filterOptions != .init() {
 			ContentUnavailableView {

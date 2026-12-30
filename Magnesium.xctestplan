@@ -42,6 +42,13 @@
     {
       "target" : {
         "containerPath" : "container:Packages\/Common",
+        "identifier" : "CommonUITests",
+        "name" : "CommonUITests"
+      }
+    },
+    {
+      "target" : {
+        "containerPath" : "container:Packages\/Common",
         "identifier" : "CommonTests",
         "name" : "CommonTests"
       }

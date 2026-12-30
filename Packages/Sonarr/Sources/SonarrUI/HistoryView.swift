@@ -1,3 +1,4 @@
+import CommonUI
 import SonarrAPI
 import SwiftUI
 
@@ -40,7 +41,11 @@ struct HistoryView: View {
 				}
 			}
 			if pages.loading {
-				ProgressView()
+				if events.isEmpty {
+					LoadingRows("Loading history", layout: .poster)
+				} else {
+					ProgressView().accessibilityLabel("Loading more")
+				}
 			} else if let problem = pages.problem {
 				ProblemView(problem: problem) { Task { await load(false) } }
 			} else if events.isEmpty {

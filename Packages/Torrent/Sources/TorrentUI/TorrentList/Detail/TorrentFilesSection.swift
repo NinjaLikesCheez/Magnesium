@@ -1,4 +1,5 @@
 import Common
+import CommonUI
 import SwiftUI
 
 struct TorrentFilesSection: View {
@@ -33,7 +34,7 @@ struct TorrentFilesSection: View {
 					}
 				}
 			} else {
-				ProgressView(String(localized: "detail.loading-files", bundle: .module))
+				LoadingRows(Text("detail.loading-files", bundle: .module), layout: .text, count: 2)
 			}
 		}
 		.task(id: retry) {

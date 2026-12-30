@@ -70,7 +70,7 @@ def select(paths):
                 continue
 
             build = True
-            if folder == "Sources" and (target in modules or target == "CommonUI"):
+            if folder == "Sources" and target in modules:
                 sources.add(target)
             else:
                 # Manifests, locks, generators and unmapped sources.
@@ -92,8 +92,7 @@ def select(paths):
     for package, modules in PACKAGES.items():
         selected = modules & tests
         if full or selected:
-            # Common has two products, though only one has its own tests.
-            umbrella = package == "Common" or modules != {package}
+            umbrella = modules != {package}
             scheme = f"{package}-Package" if umbrella else package
             flags = "" if full else " ".join(f"-only-testing:{m}Tests" for m in sorted(selected))
             packages.append({"package": package, "scheme": scheme, "flags": flags})

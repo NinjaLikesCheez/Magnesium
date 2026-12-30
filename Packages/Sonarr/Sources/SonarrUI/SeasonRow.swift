@@ -80,12 +80,10 @@ struct SeasonRow: View {
 
 	@ViewBuilder private func poster(_ season: Season?) -> some View {
 		if let url = season?.images?.compactMap(\.address).first {
-			AsyncImage(url: url) { phase in
-				if let image = phase.image {
-					image.resizable().scaledToFill()
-				} else {
-					Poster(id: show.id, library: library)
-				}
+			PublicArtwork(url: url, maxPixels: 400) { image in
+				image.resizable().scaledToFill()
+			} placeholder: {
+				Poster(id: show.id, library: library)
 			}
 		} else {
 			Poster(id: show.id, library: library)
@@ -134,7 +132,7 @@ struct EpisodeRow: View {
 	var body: some View {
 		HStack(spacing: 12) {
 			if !size.isAccessibilitySize, let url = episode.images?.compactMap(\.address).first {
-				AsyncImage(url: url) { image in
+				PublicArtwork(url: url, maxPixels: 384) { image in
 					image.resizable().scaledToFill()
 				} placeholder: {
 					Color.secondary.opacity(0.1).overlay { Image(systemName: "film").foregroundStyle(.secondary) }

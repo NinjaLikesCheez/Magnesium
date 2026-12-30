@@ -14,6 +14,7 @@ import SwiftUI
 /// The modifier reads these directly; it does not use the card's `body`. `body` renders the
 /// expanded representation so a bare `IslandToastCard` still previews meaningfully in
 /// `#Preview` blocks.
+@available(visionOS, unavailable)
 public struct IslandToastCard: View {
 	/// Visual role — drives default tint + SF Symbol when no explicit `icon` is provided.
 	public enum Role: Sendable, Hashable {
@@ -117,22 +118,24 @@ public struct IslandToastCard: View {
 	}
 }
 
-#Preview("Expanded — info") {
-	IslandToastCard(
-		title: "Recheck started",
-		subtitle: "Verifying files against the tracker",
-		role: .info
-	)
-	.padding()
-}
-
-#Preview("Expanded — success (title only)") {
-	IslandToastCard(title: "Tracker updated", role: .success)
+#if !os(visionOS)
+	#Preview("Expanded — info") {
+		IslandToastCard(
+			title: "Recheck started",
+			subtitle: "Verifying files against the tracker",
+			role: .info
+		)
 		.padding()
-}
+	}
 
-#Preview("Compact — success") {
-	IslandToastCard(title: "Tracker updated", role: .success)
-		.compact
-		.padding()
-}
+	#Preview("Expanded — success (title only)") {
+		IslandToastCard(title: "Tracker updated", role: .success)
+			.padding()
+	}
+
+	#Preview("Compact — success") {
+		IslandToastCard(title: "Tracker updated", role: .success)
+			.compact
+			.padding()
+	}
+#endif

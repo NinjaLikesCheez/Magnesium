@@ -1,3 +1,4 @@
+import CommonUI
 import SonarrAPI
 import SwiftUI
 
@@ -57,7 +58,7 @@ struct EpisodeDetails: View {
 				} else if let issue = model.fileProblem {
 					ProblemView(problem: issue) { retry = UUID() }
 				} else if model.files == nil {
-					ProgressView("Loading file")
+					LoadingRows("Loading file", count: 1)
 				} else {
 					Text("Referenced file not found")
 				}

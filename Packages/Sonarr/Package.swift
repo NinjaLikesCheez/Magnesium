@@ -21,7 +21,7 @@ let package = Package(
 			dependencies: [
 				"MagnesiumModule", "SonarrAPI", "Common",
 				.product(name: "SwiftUINavigation", package: "swift-navigation"),
-				.product(name: "CommonUI", package: "Common", condition: .when(platforms: [.iOS])),
+				.product(name: "CommonUI", package: "Common"),
 			],
 			resources: [.process("Resources")]
 		),
