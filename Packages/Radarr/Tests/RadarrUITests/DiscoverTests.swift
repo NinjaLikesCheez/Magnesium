@@ -6,6 +6,14 @@ import Testing
 
 private actor DiscoverTransport: RadarrTransport {
 	private(set) var writes: [Int] = []
+	private(set) var exclusionReads = 0
+	private var finalCheck: (@MainActor @Sendable () async throws -> Void)?
+	private var rootPath = "/Movies"
+	func replaceRoot() { rootPath = "/Other" }
+	func onFinalCheck(_ action: @escaping @MainActor @Sendable () async throws -> Void) {
+		finalCheck = action
+	}
+
 	private var owned = Set<Int>()
 	private var excluded = Set<Int>()
 	private var exclusionAfterFirstWrite: Int?
@@ -30,10 +38,16 @@ private actor DiscoverTransport: RadarrTransport {
 				excluded.insert(id)
 				exclusionDuringFolderValidation = nil
 			}
-			body = #"[{"id":1,"path":"/Movies","accessible":true}]"#
+			body = #"[{"id":1,"path":"\#(rootPath)","accessible":true}]"#
 		case "qualityprofile": body = #"[{"id":2,"name":"HD"}]"#
 		case "tag": body = "[]"
 		case "paged":
+			exclusionReads += 1
+			// The first read checks the batch item; the second follows root validation.
+			if exclusionReads == 2, let action = finalCheck {
+				finalCheck = nil
+				try await action()
+			}
 			let records = excluded.map { #"{"id":\#($0),"tmdbId":\#($0)}"# }.joined(separator: ",")
 			body = #"{"page":1,"pageSize":250,"totalRecords":\#(excluded.count),"records":[\#(records)]}"#
 		case "movie" where url.path.hasSuffix("/importlist/movie"):
@@ -145,6 +159,46 @@ private actor DiscoverTransport: RadarrTransport {
 		#expect(model.session.additions[1] == nil)
 		await model.checkPending()
 		#expect(await transport.writes.isEmpty)
+	}
+
+	enum PreflightFailure { case exclusionUnavailable, rootReplaced }
+
+	@Test(arguments: [PreflightFailure.exclusionUnavailable, .rootReplaced])
+	func finalExclusionLookupFailureAllowsReviewedRetry(_ failure: PreflightFailure) async throws {
+		let model = try await loaded()
+		model.clearSelection()
+		model.toggle(try #require(model.visible.first { $0.id == 1 }))
+		let form = try await settings(for: model)
+		model.beginReview(.add)
+		await transport.onFinalCheck { [transport] in
+			#expect(form.submitting)
+			#expect(form.folder != nil)
+			switch failure {
+			case .exclusionUnavailable:
+				throw URLError(.timedOut)
+			case .rootReplaced:
+				await transport.replaceRoot()
+				await model.session.rootFolders.refresh()
+				#expect(form.folder == nil)
+			}
+		}
+		await model.submit(.add, settings: form)
+		#expect(await transport.exclusionReads == 2)
+		#expect(await transport.writes.isEmpty)
+		#expect(model.session.additions[1] == nil)
+		#expect(model.results[1] == .failed)
+		#expect(model.problem == (failure == .rootReplaced ? .settings : .partial))
+		#expect(model.actionable.map(\.id) == [1])
+		#expect(model.ready && model.review == nil)
+
+		let retry = try await settings(for: model)
+		await model.submit(.add, settings: retry)
+		#expect(await transport.writes.isEmpty)
+		model.beginReview(.add)
+		await model.submit(.add, settings: retry)
+		#expect(await transport.writes == [1])
+		#expect(model.results[1] == .owned)
+		#expect(model.selected.isEmpty)
 	}
 
 	@Test func additionSkipsMovieExcludedAfterFirstWrite() async throws {
