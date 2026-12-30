@@ -16,6 +16,7 @@ private actor EditTransport: RadarrTransport {
 		self.mode = mode
 		if mode == .downloaded {
 			movie = #"{"id":9,"monitored":true,"movieFileId":31,"movieFile":{"movieId":9,"#
+				+ #""relativePath":"Original.mkv","#
 				+ #""customFormats":[{"name":"HDR"}],"customFormatScore":75}}"#
 		}
 	}
@@ -42,6 +43,7 @@ private actor EditTransport: RadarrTransport {
 			if mode == .downloaded {
 				#expect(payload == ["movieIds": [9], "monitored": false] as NSDictionary)
 				body = #"[{"id":9,"monitored":false,"movieFileId":31,"movieFile":{"movieId":9,"#
+					+ #""relativePath":"Renamed.mkv","#
 					+ #""customFormats":[],"customFormatScore":0}}]"#
 				break
 			}
@@ -86,7 +88,7 @@ private actor EditTransport: RadarrTransport {
 		return (list, detail)
 	}
 
-	@Test func unmonitorKeepsCalculatedFormatsEvenWhenNextRefreshFails() async throws {
+	@Test func unmonitorKeepsSameFileRenameAndCalculatedFormatsWhenRefreshFails() async throws {
 		let transport = EditTransport(.downloaded)
 		let (list, detail) = try await screens(transport)
 		await list.edits.save(9, change: .monitored(false))
@@ -98,6 +100,7 @@ private actor EditTransport: RadarrTransport {
 		#expect(list.movies?.first?.monitored == false)
 		#expect(detail.movie.value?.summary.monitored == false)
 		let file = try #require(detail.fileSnapshot.rows?.first)
+		#expect(file.relativePath == "Renamed.mkv")
 		#expect(file.customFormats?.first?.name == "HDR")
 		#expect(file.customFormatScore == 75)
 		#expect(await transport.operations == ["movie", "9", "9", "editor", "9"])

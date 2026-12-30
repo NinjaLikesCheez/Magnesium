@@ -57,6 +57,31 @@ private func client(_ spy: Spy) throws -> RadarrClient {
 		#expect(payload == ["movieIds": [9], "monitored": false] as NSDictionary)
 	}
 
+	@Test func sameFileKeepsConcurrentQualityAndMetadataCorrections() async throws {
+		let spy = Spy { request in
+			let url = try #require(request.url)
+			let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+			let fresh = #"""
+				{"id":9,"monitored":true,"movieFileId":31,"movieFile":{
+				"quality":{"quality":{"name":"HDTV"}},"edition":"Extended","mediaInfo":{"videoCodec":"AVC"},
+				"customFormats":[{"name":"HDR"}],"customFormatScore":75}}
+				"""#
+			let edited = #"""
+				[{"id":9,"monitored":false,"movieFileId":31,"movieFile":{
+				"quality":{"quality":{"name":"Bluray"}},"edition":null,"mediaInfo":{"videoCodec":"HEVC"},
+				"customFormats":[],"customFormatScore":0}}]
+				"""#
+			return (Data((request.httpMethod == "GET" ? fresh : edited).utf8), response)
+		}
+		let result = try await client(spy).updateMovie(9, change: .monitored(false))
+		let file = try #require(result.metadata.movieFile)
+		#expect(file.quality?.quality?.name == "Bluray")
+		#expect(file.edition == nil)
+		#expect(file.mediaInfo?.videoCodec == "HEVC")
+		#expect(file.customFormats?.first?.name == "HDR")
+		#expect(file.customFormatScore == 75)
+	}
+
 	@Test func replacementFileDoesNotInheritPreviousFormats() async throws {
 		let spy = Spy { request in
 			let url = try #require(request.url)
