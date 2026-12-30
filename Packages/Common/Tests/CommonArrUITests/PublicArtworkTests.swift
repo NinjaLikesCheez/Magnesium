@@ -3,9 +3,19 @@ import ImageIO
 import Synchronization
 import Testing
 
-@testable import SonarrUI
+@testable import CommonArrUI
 
 struct PublicArtworkTests {
+	@Test func anonymousArtworkRejectsRelativeAndCredentialBearingURLs() throws {
+		let base = try #require(URL(string: "https://example.invalid/"))
+		let relative = try #require(URL(string: "poster.jpg", relativeTo: base))
+		#expect(!PublicArtworkCache.accepts(relative))
+		for address in ["http://example.invalid", "https://user@example.invalid", "https://example.invalid/#fragment"] {
+			let url = try #require(URL(string: address))
+			#expect(!PublicArtworkCache.accepts(url))
+		}
+	}
+
 	@Test func rejectsPrivateURLsBeforeFetching() async throws {
 		let cache = PublicArtworkCache { _ in
 			Issue.record("Unexpected network request")
@@ -17,15 +27,7 @@ struct PublicArtworkTests {
 
 	@Test func sharesDownsampledImages() async throws {
 		let url = try #require(URL(string: "https://example.invalid/poster"))
-		let context = try #require(
-			CGContext(
-				data: nil, width: 800, height: 1200, bitsPerComponent: 8, bytesPerRow: 0,
-				space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
-		let bytes = NSMutableData()
-		let destination = try #require(CGImageDestinationCreateWithData(bytes, "public.jpeg" as CFString, 1, nil))
-		CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
-		try #require(CGImageDestinationFinalize(destination))
-		let jpeg = bytes as Data
+		let jpeg = try artworkFixture()
 		let calls = Mutex(0)
 		let cache = PublicArtworkCache { request in
 			calls.withLock { $0 += 1 }
@@ -50,9 +52,12 @@ struct PublicArtworkTests {
 		let (started, signal) = AsyncStream<Void>.makeStream()
 		let cancelled = Mutex(false)
 		let cache = PublicArtworkCache { _ in
-			signal.finish()
-			defer { cancelled.withLock { $0 = Task.isCancelled } }
-			try await Task.sleep(for: .seconds(2))
+			try await withTaskCancellationHandler {
+				signal.finish()
+				try await Task.sleep(for: .seconds(2))
+			} onCancel: {
+				cancelled.withLock { $0 = true }
+			}
 			throw URLError(.timedOut)
 		}
 		let reader = Task { await cache.image(url, maxPixels: 400) }

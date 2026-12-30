@@ -22,6 +22,7 @@ let package = Package(
 				"MagnesiumModule", "SonarrAPI", "Common",
 				.product(name: "SwiftUINavigation", package: "swift-navigation"),
 				.product(name: "CommonUI", package: "Common"),
+				.product(name: "CommonArrUI", package: "Common"),
 			],
 			resources: [.process("Resources")]
 		),

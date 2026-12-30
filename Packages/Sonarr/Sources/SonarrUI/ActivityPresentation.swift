@@ -1,3 +1,4 @@
+import CommonArrUI
 import SonarrAPI
 import SwiftUI
 
@@ -96,7 +97,7 @@ struct ActivityHeader: View {
 	@Environment(\.scenePhase) private var phase
 	var body: some View {
 		Section {
-			SeriesHero(title: title, facts: facts, overview: overview) {
+			MediaHero(title: title, facts: facts, overview: overview) {
 				if let artwork { Image(decorative: artwork, scale: 1).resizable().scaledToFill() }
 			} poster: {
 				ActivityCover(id: id, library: library)
