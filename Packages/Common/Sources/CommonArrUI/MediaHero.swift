@@ -160,6 +160,8 @@ public struct MediaHero<Backdrop: View, Cover: View>: View {
 			.foregroundStyle(.white)
 			.padding(20)
 			.padding(.top, max(minimumInset, artwork?.barHeight ?? 0))
+			// Keep the stacked poster and its clearance together under a tight list-row proposal.
+			.fixedSize(horizontal: false, vertical: size.isAccessibilitySize)
 			.frame(maxWidth: .infinity, minHeight: 350, alignment: .bottomLeading)
 			.background {
 				if !pinned {
@@ -181,6 +183,7 @@ public struct MediaHero<Backdrop: View, Cover: View>: View {
 			if let overview, !overview.isEmpty {
 				VStack(alignment: .leading, spacing: 0) {
 					Text(overview).font(.subheadline).lineLimit(expanded || size.isAccessibilitySize ? nil : 3)
+						.fixedSize(horizontal: false, vertical: size.isAccessibilitySize)
 						.frame(maxWidth: .infinity, alignment: .leading)
 						.background {
 							Text(overview).font(.subheadline).fixedSize(horizontal: false, vertical: true)
