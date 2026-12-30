@@ -7,7 +7,8 @@ import Testing
 
 private actor CommandSpy: RadarrTransport {
 	enum Reply: Sendable {
-		case status(String, result: String = "unknown"), http(Int), timeout, emptyPage
+		case status(String, result: String = "unknown", movieIDs: [Int] = [5])
+		case http(Int), timeout, emptyPage
 	}
 
 	private var replies: [Reply]
@@ -40,9 +41,11 @@ private actor CommandSpy: RadarrTransport {
 		case .http(let value):
 			code = value
 			body = ""
-		case .status(let status, let result):
+		case .status(let status, let result, let movieIDs):
 			code = request.httpMethod == "POST" ? 201 : 200
-			body = #"{"name":"MoviesSearch","id":7,"status":"\#(status)","result":"\#(result)","body":{"movieIds":[5]}}"#
+			body = #"""
+			{"name":"MoviesSearch","id":7,"status":"\#(status)","result":"\#(result)","body":{"movieIds":\#(movieIDs)}}
+			"""#
 		}
 		let response = try #require(HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: nil))
 		return (Data(body.utf8), response)
@@ -95,7 +98,7 @@ private struct ManualTick: Sendable {
 	}
 
 	@Test func sameTitleSearchKeepsYearAndRadarrIDThroughCancellationPreview() async throws {
-		let spy = CommandSpy([.timeout])
+		let spy = CommandSpy([.status("queued", movieIDs: [4, 9])])
 		let session = try await configured(spy)
 		let data = Data(#"[{"id":4,"title":"Orbit","year":1980},{"id":9,"title":"Orbit","year":2024}]"#.utf8)
 		let movies = try JSONDecoder().decode([MovieSummary].self, from: data)
@@ -103,6 +106,7 @@ private struct ManualTick: Sendable {
 		#expect(search.movies == ["Orbit (1980) · Movie #4", "Orbit (2024) · Movie #9"])
 		await search.confirm()
 		let job = try #require(session.commands.jobs[search.request])
+		#expect(job.canCancel)
 		#expect(job.movies == search.movies)
 		#expect(job.cancellationScope == "2 movies: Orbit (1980) · Movie #4, Orbit (2024) · Movie #9")
 		let missing = try #require(AutomaticSearch(.movies([5]), commands: session.commands, movies: movies))
