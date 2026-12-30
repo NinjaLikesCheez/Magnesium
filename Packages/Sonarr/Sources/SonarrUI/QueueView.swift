@@ -214,21 +214,12 @@ private struct QueueInformation: View {
 		let retry: UUID
 	}
 	@State private var details = Details()
-	@State private var artwork = SeriesArtwork()
 	var body: some View {
-		List {
-			Section {
-				SeriesArtworkHero(
-					id: row.artworkID, library: library, title: row.heading, facts: row.downloadFacts, artwork: artwork
-				)
-				.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
-				#if !os(tvOS)
-					.listRowSeparator(.hidden)
-				#endif
-			}
-			#if os(iOS)
-				.listSectionMargins(.horizontal, 0)
-			#endif
+		ArtworkDetailList(title: row.heading, fallback: "Download") { artwork in
+			SeriesArtworkHero(
+				id: row.artworkID, library: library, title: row.heading, facts: row.downloadFacts, artwork: artwork
+			)
+		} content: {
 			Section { DownloadStatus(row: row) }
 			if row.needsAttention { attention }
 			actions
@@ -245,7 +236,6 @@ private struct QueueInformation: View {
 				Section("Source") { sourceFields }
 			}
 		}
-		.seriesArtworkList(artwork, title: row.heading, fallback: "Download")
 		.task(id: EpisodeRequest(series: row.artworkID, download: row.downloadId, retry: retry)) {
 			related = []
 			episodeProblem = nil

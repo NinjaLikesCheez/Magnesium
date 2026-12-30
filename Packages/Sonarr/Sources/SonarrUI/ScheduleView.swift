@@ -198,7 +198,7 @@ private struct CalendarEpisode: View {
 	var body: some View {
 		EpisodeDetails(
 			episode: airing.episode, type: airing.series.seriesType, model: details, client: library.client,
-			seriesID: airing.series.id, library: library
+			seriesID: airing.series.id, library: library, seriesTitle: airing.series.title
 		)
 		.toolbar {
 			NavigationLink {

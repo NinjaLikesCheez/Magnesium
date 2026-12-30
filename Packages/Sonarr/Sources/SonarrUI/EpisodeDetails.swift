@@ -2,6 +2,20 @@ import CommonUI
 import SonarrAPI
 import SwiftUI
 
+struct EpisodeHeaderInfo {
+	let title: String
+	let facts: [String]
+	let still: URL?
+
+	init(episode: Episode, series: String?, type: String?) {
+		let name = episode.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+		let number = episode.numbering(type: type)
+		title = name.isEmpty ? number : name
+		facts = [series, title == number ? nil : number].compactMap { $0 }.filter { !$0.isEmpty }
+		still = episode.images?.lazy.compactMap(\.address).first(where: PublicArtworkCache.accepts)
+	}
+}
+
 struct EpisodeDetails: View {
 	let episode: Episode
 	let type: String?
@@ -10,6 +24,7 @@ struct EpisodeDetails: View {
 	let seriesID: Int
 	let library: Library
 	var activitySeries: Series?
+	var seriesTitle: String?
 	private var monitored: Bool { model.episodes?.first { $0.id == episode.id }?.monitored ?? episode.monitored }
 	private func toggle() {
 		Task { await library.apply(.episodes([episode.id], !monitored), to: seriesID, details: model) }
@@ -18,38 +33,38 @@ struct EpisodeDetails: View {
 	@Environment(\.scenePhase) private var phase
 
 	var body: some View {
-		List {
-			if let show = activitySeries {
-				ActivityHeader(
-					id: seriesID, library: library, title: show.title,
-					facts: [episode.numbering(type: type), episode.title, episode.airDate], overview: episode.overview)
-				Section {
-					EpisodeSearchButton(jobs: library.jobs, id: episode.id).buttonStyle(.borderedProminent).controlSize(.large)
+		let info = EpisodeHeaderInfo(episode: episode, series: activitySeries?.title ?? seriesTitle, type: type)
+		let busy = library.isMonitoring(seriesID, .episodes([episode.id], !monitored))
+		return ArtworkDetailList(title: info.title, fallback: "Episode") { artwork in
+			SeriesArtworkHero(
+				id: seriesID, library: library, title: info.title, facts: info.facts,
+				overview: episode.overview, still: info.still, artwork: artwork)
+		} content: {
+			Section {
+				ViewThatFits(in: .horizontal) {
+					HStack { availability }
+					VStack(alignment: .leading, spacing: 6) { availability }
+				}.padding(.vertical, 4).accessibilityElement(children: .combine)
+					.monitorSwipe(monitored, enabled: !busy, action: toggle)
+			}
+			Section {
+				EpisodeSearchButton(jobs: library.jobs, id: episode.id)
+				InteractiveButton(library: library, scope: .episode(seriesID, episode.id))
+			}
+			Section {
+				NavigationLink {
+					HistoryView(library: library, scope: .episode(episode.id))
+				} label: {
+					Label("Episode History", systemImage: "clock.arrow.circlepath")
+				}
+				if let show = activitySeries {
 					NavigationLink {
 						SeriesDetails(show: show, library: library)
 					} label: {
-						Label("View Series", systemImage: "tv").frame(minHeight: 44)
+						Label("View Series", systemImage: "tv")
 					}
 				}
 			}
-			Section(episode.numbering(type: type)) {
-				if activitySeries == nil, let url = episode.images?.first?.address { Still(url: url) }
-				if let date = episode.airtime {
-					Text(date.formatted(date: .long, time: .shortened))
-				} else if let date = episode.airDate {
-					Text(date)
-				}
-				EpisodeStatus(episode: episode)
-				InteractiveButton(library: library, scope: .episode(seriesID, episode.id))
-				if activitySeries == nil { EpisodeSearchButton(jobs: library.jobs, id: episode.id) }
-				let busy = library.isMonitoring(seriesID, .episodes([episode.id], !monitored))
-				Button(action: toggle) {
-					Label(monitored ? "Monitored" : "Unmonitored", systemImage: monitored ? "bookmark.fill" : "bookmark")
-				}.disabled(busy).actionProgress(busy, "Updating monitoring")
-					.monitorSwipe(monitored, enabled: !busy, action: toggle)
-				if activitySeries == nil, let overview = episode.overview, !overview.isEmpty { Text(overview) }
-			}
-			NavigationLink("Episode History") { HistoryView(library: library, scope: .episode(episode.id)) }
 			Section("Episode file") {
 				if let file = model.files?.file(for: episode) {
 					fileInfo(file)
@@ -64,14 +79,23 @@ struct EpisodeDetails: View {
 				}
 			}
 		}
-		.navigationTitle(activitySeries == nil ? (episode.title ?? "Episode") : "Episode")
-		#if os(iOS)
-			.navigationBarTitleDisplayMode(.inline)
-			.contentMargins(.top, activitySeries == nil ? nil : 0, for: .scrollContent)
-			.ignoresSafeArea(.container, edges: activitySeries == nil ? [] : .top)
-		#endif
+		.toolbar {
+			ToolbarItem(placement: .primaryAction) {
+				Bookmark(busy: busy, monitored: monitored, subject: "episode", action: toggle)
+			}
+		}
 		.task(id: phase == .active ? retry : nil) {
 			if phase == .active, episode.hasFile, model.files == nil { await model.loadFiles(seriesID, client: client) }
+		}
+	}
+
+	@ViewBuilder private var availability: some View {
+		EpisodeStatus(episode: episode).fontWeight(.semibold)
+		if let date = episode.airtime {
+			Text(date.formatted(date: .abbreviated, time: .shortened))
+				.font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .trailing)
+		} else if let date = episode.airDate, type != "daily" {
+			Text(date).font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .trailing)
 		}
 	}
 

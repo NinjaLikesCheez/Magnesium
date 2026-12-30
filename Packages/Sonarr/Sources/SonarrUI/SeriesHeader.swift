@@ -23,16 +23,23 @@ struct SeriesHeader: View {
 	}
 }
 
+struct BackdropRequest: Equatable {
+	let series: Int?
+	let still: URL?
+}
+
 struct SeriesArtworkHero: View {
 	let id: Int?
 	let library: Library
 	let title: String
 	let facts: [String?]
 	var overview: String?
+	var still: URL?
 	let artwork: SeriesArtwork
 	@Environment(\.scenePhase) private var phase
 
 	var body: some View {
+		let request = BackdropRequest(series: id, still: still)
 		SeriesHero(title: title, facts: facts, overview: overview, artwork: artwork) {
 			if let backdrop = artwork.backdrop { Image(decorative: backdrop, scale: 1).resizable().scaledToFill() }
 		} poster: {
@@ -48,8 +55,17 @@ struct SeriesArtworkHero: View {
 					.accessibilityHidden(true)
 			}
 		}
-		.task(id: phase == .active ? id : nil) {
-			guard phase == .active, let id else { return }
+		.task(id: phase == .active ? request : nil) {
+			guard phase == .active, !Task.isCancelled else { return }
+			if artwork.request != request {
+				artwork.request = request
+				artwork.backdrop = nil
+			}
+			if let still, let image = await PublicArtworkCache.shared.image(still, maxPixels: 1440) {
+				if !Task.isCancelled { artwork.backdrop = image }
+				return
+			}
+			guard let id, !Task.isCancelled else { return }
 			let image = try? await library.covers.image(id, client: library.client, kind: .fanart)
 			if !Task.isCancelled { artwork.backdrop = image }
 		}
@@ -61,38 +77,56 @@ struct SeriesArtworkHero: View {
 	}
 }
 
-extension View {
-	func seriesArtworkList(_ artwork: SeriesArtwork, title: String, fallback: LocalizedStringKey) -> some View {
-		@Bindable var artwork = artwork
-		return self
+struct ArtworkDetailList<Header: View, Content: View>: View {
+	let title: String
+	let fallback: LocalizedStringKey
+	@ViewBuilder let header: (SeriesArtwork) -> Header
+	@ViewBuilder let content: () -> Content
+	@State private var artwork = SeriesArtwork()
+
+	var body: some View {
+		List {
+			Section {
+				header(artwork)
+					.listRowInsets(EdgeInsets())
+					.listRowBackground(Color.clear)
+					#if !os(tvOS)
+						.listRowSeparator(.hidden)
+					#endif
+			}
 			#if os(iOS)
-				.navigationTitle(artwork.collapsed ? title : "")
-				.toolbarBackground(.hidden, for: .navigationBar)
-				.scrollEdgeEffectHidden(true, for: .top)
-				.navigationBarTitleDisplayMode(.inline)
-				.listStyle(.insetGrouped)
-				.listSectionSpacing(10)
-				.contentMargins(.top, 0, for: .scrollContent)
-				.scrollContentBackground(.hidden)
-				.frame(maxHeight: .infinity)
-				.background(alignment: .top) { SeriesBackdrop(artwork: artwork) }
-				.background(Color(uiColor: .systemGroupedBackground))
-				.overlay(alignment: .top) { SeriesBarFade(artwork: artwork) }
-				.coordinateSpace(name: SeriesArtwork.space)
-				.ignoresSafeArea(.container, edges: .top)
-				.onGeometryChange(for: CGFloat.self) {
-					$0.safeAreaInsets.top
-				} action: {
-					artwork.barHeight = $0
-				}
-			#else
-				.navigationTitle(fallback)
+				.listSectionMargins(.horizontal, 0)
 			#endif
-			#if os(macOS)
-				.sheet(item: $artwork.selection) { SeriesArtworkViewer(selection: $0).frame(minWidth: 480, minHeight: 540) }
-			#else
-				.fullScreenCover(item: $artwork.selection) { SeriesArtworkViewer(selection: $0) }
-			#endif
+			content()
+		}
+		#if os(iOS)
+			.navigationTitle(artwork.collapsed ? title : "")
+			.toolbarBackground(.hidden, for: .navigationBar)
+			.scrollEdgeEffectHidden(true, for: .top)
+			.navigationBarTitleDisplayMode(.inline)
+			.listStyle(.insetGrouped)
+			.listSectionSpacing(10)
+			.contentMargins(.top, 0, for: .scrollContent)
+			.scrollContentBackground(.hidden)
+			.frame(maxHeight: .infinity)
+			.background(alignment: .top) { SeriesBackdrop(artwork: artwork) }
+			.background(Color(uiColor: .systemGroupedBackground))
+			.overlay(alignment: .top) { SeriesBarFade(artwork: artwork) }
+			.coordinateSpace(name: SeriesArtwork.space)
+			.ignoresSafeArea(.container, edges: .top)
+			.onGeometryChange(for: CGFloat.self) {
+				$0.safeAreaInsets.top
+			} action: {
+				artwork.barHeight = $0
+			}
+		#else
+			.navigationTitle(fallback)
+		#endif
+		#if os(macOS)
+			.sheet(item: $artwork.selection) { SeriesArtworkViewer(selection: $0).frame(minWidth: 480, minHeight: 540) }
+		#else
+			.fullScreenCover(item: $artwork.selection) { SeriesArtworkViewer(selection: $0) }
+		#endif
 	}
 }
 
@@ -183,7 +217,7 @@ struct SeriesHero<Backdrop: View, Cover: View>: View {
 				HeroFade(captionHeight: captionHeight)
 				if let artwork, let image = artwork.backdrop {
 					Button {
-						artwork.selection = .init(image: image, label: "Series artwork")
+						artwork.selection = .init(image: image, label: "Header artwork")
 					} label: {
 						Color.clear.contentShape(Rectangle())
 					}.buttonStyle(.plain).accessibilityLabel("View header artwork full screen")
@@ -290,6 +324,7 @@ struct HeroFade: View {
 		collapsed = bottom <= barHeight
 	}
 
+	var request: BackdropRequest?
 	var backdrop: CGImage?
 	var poster: CGImage?
 	var selection: Selection?

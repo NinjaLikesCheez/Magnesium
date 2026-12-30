@@ -160,7 +160,7 @@ struct SeasonDetails: View {
 				NavigationLink {
 					EpisodeDetails(
 						episode: episode, type: current.seriesType, model: details, client: library.client, seriesID: show.id,
-						library: library)
+						library: library, seriesTitle: current.title)
 				} label: {
 					row
 				}
