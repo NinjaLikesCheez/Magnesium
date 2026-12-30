@@ -1,0 +1,16 @@
+GET /api/v3/system/status
+GET /api/v3/movie
+GET /api/v3/mediacover/7/poster.jpg
+GET /api/v3/movie/7
+GET /api/v3/moviefile
+GET /api/v3/credit
+GET /api/v3/extrafile
+GET /api/v3/mediacover/7/fanart.jpg
+GET /api/v3/movie
+GET /api/v3/movie
+GET /api/v3/mediacover/7/poster.jpg
+GET /api/v3/extrafile
+GET /api/v3/credit
+GET /api/v3/moviefile
+GET /api/v3/movie/7
+GET /api/v3/mediacover/7/fanart.jpg
