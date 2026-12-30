@@ -29,11 +29,17 @@ extension MovieQueue {
 		private let generation: UUID
 		private let pageSize: Int
 		private var request: UUID?
+		private var rewindLimit: Int?
 		private(set) var items: [QueueItem]?
 		private(set) var nextPage: Int?
 		private(set) var failedPage: Int?
 		var loading: Bool { request != nil }
-		var selected: Int?
+		private(set) var selectedItem: QueueItem?
+		var selected: Int? {
+			didSet {
+				if selected != oldValue { selectedItem = items?.first { $0.id == selected } }
+			}
+		}
 		var options = Options()
 		var problem: ConnectionForm.Model.Problem?
 		var covers: MovieCovers? { generation == session.generation ? session.covers : nil }
@@ -67,10 +73,19 @@ extension MovieQueue {
 						rows.append(item)
 					}
 				}
-				// Totals race the download client. Stop at a short, repeated or rewound page.
-				let more = result.page == page && result.records.count == pageSize && rows.count > previous
-				nextPage = more ? page + 1 : nil
+				// Totals can be stale. After a rewind, revisit skipped pages once, never the failed probe.
+				if page == 1 { rewindLimit = nil }
+				let rewound = result.page < page
+				let repeatedRewind = rewound && rewindLimit != nil
+				if rewound { rewindLimit = page }
+				let more = result.records.count == pageSize && rows.count > previous
+					&& !repeatedRewind && result.page + 1 < (rewindLimit ?? Int.max)
+				nextPage = more ? result.page + 1 : nil
 				items = rows
+				// A partial refresh cannot establish that the inspected download disappeared.
+				if let selected {
+					selectedItem = rows.first { $0.id == selected } ?? (more ? selectedItem : nil)
+				}
 				failedPage = nil
 				problem = nil
 			} catch {

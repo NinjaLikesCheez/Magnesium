@@ -62,7 +62,7 @@ struct MovieQueue: View {
 			if !Task.isCancelled { self.requestedPage = nil }
 		}
 		.navigationDestination(item: $model.selected) { id in
-			if let row = model.items?.first(where: { $0.id == id }) {
+			if let row = model.selectedItem, row.id == id {
 				QueueInspection(item: row, session: model.session, covers: model.covers)
 			} else {
 				ContentUnavailableView("No longer in the queue", systemImage: "tray")

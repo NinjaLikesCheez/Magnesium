@@ -7,7 +7,14 @@ import Testing
 private actor QueueTransport: RadarrTransport {
 	var pages: [String?]
 	private(set) var requests: [String] = []
+	private var pause: AsyncStream<CheckedContinuation<Void, Never>>.Continuation?
 	init(_ pages: [String?]) { self.pages = pages }
+
+	func suspendNextResponse() -> AsyncStream<CheckedContinuation<Void, Never>> {
+		let (stream, continuation) = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
+		pause = continuation
+		return stream
+	}
 
 	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
 		let url = try #require(request.url)
@@ -15,6 +22,13 @@ private actor QueueTransport: RadarrTransport {
 		#expect(url.lastPathComponent == "queue")
 		requests.append(url.query ?? "")
 		guard !pages.isEmpty, let body = pages.removeFirst() else { throw URLError(.notConnectedToInternet) }
+		if let pause {
+			self.pause = nil
+			await withCheckedContinuation { continuation in
+				pause.yield(continuation)
+				pause.finish()
+			}
+		}
 		let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
 		return (Data(body.utf8), response)
 	}
@@ -89,6 +103,56 @@ private actor QueueTransport: RadarrTransport {
 		#expect(rows.map(\.matchedID) == [nil, nil, 3])
 		let options = MovieQueue.Options(filter: .unmatched, byTitle: true)
 		#expect(options.visible(rows).map(\.heading) == ["Harbor", "Wind"])
+	}
+
+	@Test @MainActor func fullRewindRecoversTheShortTailWithoutRevisitingTheProbe() async throws {
+		let first = #"{"page":1,"pageSize":2,"totalRecords":4,"records":[{"id":1},{"id":2}]}"#
+		let second = #"{"page":2,"pageSize":2,"totalRecords":4,"records":[{"id":3},{"id":4}]}"#
+		let rewind = #"{"page":1,"pageSize":2,"totalRecords":3,"records":[{"id":2},{"id":3}]}"#
+		let tail = #"{"page":2,"pageSize":2,"totalRecords":3,"records":[{"id":4}]}"#
+		for continuation in [tail, second, rewind] {
+			let transport = QueueTransport([first, second, rewind, continuation])
+			let queue = try await model(transport)
+			await queue.load()
+			await queue.load(page: 2)
+			try #require(queue.nextPage == 3)
+			var pending = await transport.suspendNextResponse().makeAsyncIterator()
+			let probe = Task { await queue.load(page: 3) }
+			let response = try #require(await pending.next())
+			#expect(queue.items?.map(\.id) == [1, 2, 3, 4])
+			response.resume()
+			await probe.value
+			#expect(queue.nextPage == 2)
+			await queue.load(page: 2)
+			let expected = continuation == rewind ? [2, 3] : [2, 3, 4]
+			#expect(queue.items?.map(\.id) == expected)
+			#expect(queue.nextPage == nil)
+			#expect(await transport.requests.count == 4)
+		}
+	}
+
+	@Test @MainActor func selectionMadeDuringRefreshSurvivesUntilItsPageReturns() async throws {
+		let first = #"{"page":1,"pageSize":2,"totalRecords":3,"records":[{"id":1},{"id":2}]}"#
+		let last = #"{"page":2,"pageSize":2,"totalRecords":3,"records":[{"id":3,"title":"Harbor"}]}"#
+		let updated = #"{"page":2,"pageSize":2,"totalRecords":3,"records":[{"id":3,"title":"Port"}]}"#
+		let empty = #"{"page":1,"pageSize":2,"totalRecords":0,"records":[]}"#
+		let transport = QueueTransport([first, last, first, updated, empty])
+		let queue = try await model(transport)
+		await queue.load()
+		await queue.load(page: 2)
+		var pending = await transport.suspendNextResponse().makeAsyncIterator()
+		let refresh = Task { await queue.load() }
+		let response = try #require(await pending.next())
+		queue.selected = 3
+		response.resume()
+		await refresh.value
+		#expect(queue.items?.map(\.id) == [1, 2])
+		#expect(queue.selectedItem?.heading == "Harbor")
+		await queue.load(page: 2)
+		#expect(queue.selectedItem?.heading == "Port")
+		await queue.load()
+		#expect(queue.selected == 3)
+		#expect(queue.selectedItem == nil)
 	}
 
 	@Test @MainActor func exactMultipleStopsAtServerRewindWithoutLosingLoadedPages() async throws {
