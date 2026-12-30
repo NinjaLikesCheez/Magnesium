@@ -23,6 +23,11 @@ struct SeriesHeader: View {
 	}
 }
 
+struct BackdropRequest: Equatable {
+	let series: Int?
+	let still: URL?
+}
+
 struct SeriesArtworkHero: View {
 	let id: Int?
 	let library: Library
@@ -34,6 +39,7 @@ struct SeriesArtworkHero: View {
 	@Environment(\.scenePhase) private var phase
 
 	var body: some View {
+		let request = BackdropRequest(series: id, still: still)
 		SeriesHero(title: title, facts: facts, overview: overview, artwork: artwork) {
 			if let backdrop = artwork.backdrop { Image(decorative: backdrop, scale: 1).resizable().scaledToFill() }
 		} poster: {
@@ -49,12 +55,17 @@ struct SeriesArtworkHero: View {
 					.accessibilityHidden(true)
 			}
 		}
-		.task(id: phase == .active ? id : nil) {
-			guard phase == .active, let id else { return }
+		.task(id: phase == .active ? request : nil) {
+			guard phase == .active, !Task.isCancelled else { return }
+			if artwork.request != request {
+				artwork.request = request
+				artwork.backdrop = nil
+			}
 			if let still, let image = await PublicArtworkCache.shared.image(still, maxPixels: 1440) {
 				if !Task.isCancelled { artwork.backdrop = image }
 				return
 			}
+			guard let id, !Task.isCancelled else { return }
 			let image = try? await library.covers.image(id, client: library.client, kind: .fanart)
 			if !Task.isCancelled { artwork.backdrop = image }
 		}
@@ -313,6 +324,7 @@ struct HeroFade: View {
 		collapsed = bottom <= barHeight
 	}
 
+	var request: BackdropRequest?
 	var backdrop: CGImage?
 	var poster: CGImage?
 	var selection: Selection?

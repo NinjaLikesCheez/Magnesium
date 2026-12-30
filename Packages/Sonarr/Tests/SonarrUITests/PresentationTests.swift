@@ -73,6 +73,15 @@ import Testing
 	#expect(!artwork.collapsed)
 }
 
+@Test func backdropRequestTracksChangesWithinOneSeries() throws {
+	let first = try #require(URL(string: "https://example.invalid/first.jpg"))
+	let second = try #require(URL(string: "https://example.invalid/second.jpg"))
+	let request = BackdropRequest(series: 7, still: first)
+	#expect(request != BackdropRequest(series: 7, still: second))
+	#expect(request != BackdropRequest(series: 7, still: nil))
+	#expect(request != BackdropRequest(series: 8, still: first))
+}
+
 @Test func episodeHeaderFallsBackToNumberingWithoutRepeatingIt() throws {
 	let raw = #"{"id":1,"seasonNumber":0,"episodeNumber":3,"monitored":true,"hasFile":false,"title":"  "}"#
 	let episode = try JSONDecoder().decode(Episode.self, from: Data(raw.utf8))
