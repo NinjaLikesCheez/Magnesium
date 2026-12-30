@@ -133,6 +133,11 @@ struct MovieDetail: View {
 		} label: {
 			Label("Interactive Search", systemImage: "magnifyingglass")
 		}
+		NavigationLink {
+			ReleasePush(session: session, movie: summary).id(id)
+		} label: {
+			Label("External Release", systemImage: "square.and.arrow.up")
+		}
 		Section("Release dates") {
 			if movie.releases.isEmpty { Text("No announced dates").foregroundStyle(.secondary) }
 			ForEach(movie.releases, id: \.label) { release in
