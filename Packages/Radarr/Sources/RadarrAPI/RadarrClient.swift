@@ -6,6 +6,9 @@ public enum RadarrError: Error, Equatable {
 	case http(Int)
 }
 
+/// A request may have reached Radarr. Reconcile with reads; do not replay it.
+public enum RadarrWriteError: Error, Equatable { case uncertain }
+
 public struct RadarrClient: Sendable, CustomStringConvertible {
 	private let base: URL
 	private let apiKey: @Sendable () async throws -> String
@@ -70,7 +73,37 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 		return result
 	}
 
-	private func request(_ url: URL, accept: String, limit: Int? = nil) async throws -> Data {
+	// Keep arbitrary write paths internal. Feature extensions expose only typed operations.
+	func post<Body: Encodable & Sendable, Value: Decodable & Sendable>(
+		_ path: String, query: [URLQueryItem] = [], body: Body
+	) async throws -> Value {
+		try await write(.post, path, query, body)
+	}
+
+	func put<Body: Encodable & Sendable, Value: Decodable & Sendable>(
+		_ path: String, query: [URLQueryItem] = [], body: Body
+	) async throws -> Value {
+		try await write(.put, path, query, body)
+	}
+
+	func delete(_ path: String, query: [URLQueryItem] = []) async throws {
+		_ = try await request(endpoint(path, query: query), accept: "application/json", method: .delete)
+	}
+
+	private enum Method: String { case get = "GET", post = "POST", put = "PUT", delete = "DELETE" }
+
+	private func write<Body: Encodable, Value: Decodable>(
+		_ method: Method, _ path: String, _ query: [URLQueryItem], _ body: Body
+	) async throws -> Value {
+		guard let json = try? JSONEncoder().encode(body) else { throw RadarrError.validation }
+		let data = try await request(endpoint(path, query: query), accept: "application/json", method: method, body: json)
+		guard let value = try? JSONDecoder().decode(Value.self, from: data) else { throw RadarrWriteError.uncertain }
+		return value
+	}
+
+	private func request(
+		_ url: URL, accept: String, limit: Int? = nil, method: Method = .get, body: Data? = nil
+	) async throws -> Data {
 		try Task.checkCancellation()
 		let key: String
 		do { key = try await apiKey() } catch {
@@ -80,10 +113,16 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 		try Task.checkCancellation()
 		guard !key.isEmpty, key.utf8.allSatisfy({ (33...126).contains($0) }) else { throw RadarrError.invalidKey }
 		var request = URLRequest(url: url)
+		request.httpMethod = method.rawValue
+		if let body {
+			request.httpBody = body
+			request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+		}
 		request.setValue(key, forHTTPHeaderField: "X-Api-Key")
 		request.setValue(accept, forHTTPHeaderField: "Accept")
 		let data: Data
 		let response: URLResponse
+		try Task.checkCancellation()
 		do {
 			if let limit {
 				(data, response) = try await transport.send(request, limit: limit)
@@ -91,9 +130,21 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 				(data, response) = try await transport.send(request)
 			}
 		} catch {
+			if method != .get { throw RadarrWriteError.uncertain }
 			try Self.checkCancellation(error)
 			if (error as? URLError)?.code == .dataLengthExceedsMaximum { throw RadarrError.invalidResponse }
 			throw RadarrError.transport
+		}
+		if method != .get {
+			// Preserve an authoritative reply even if the caller cancelled after dispatch.
+			do {
+				return try Self.validate(data, response: response, url: url, binary: false)
+			} catch let error as RadarrError {
+				switch error {
+				case .validation, .unauthorized, .http(404), .http(405), .http(409), .http(429): throw error
+				default: throw RadarrWriteError.uncertain
+				}
+			}
 		}
 		try Task.checkCancellation()
 		if let limit, data.count > limit { throw RadarrError.invalidResponse }

@@ -1,0 +1,208 @@
+import Common
+import Foundation
+import RadarrAPI
+import Testing
+
+@testable import RadarrUI
+
+private actor CommandSpy: RadarrTransport {
+	enum Reply: Sendable {
+		case status(String), http(Int), timeout
+	}
+
+	private var replies: [Reply]
+	private(set) var calls: [String] = []
+	private let pause: (@Sendable () async -> Void)?
+
+	init(_ replies: [Reply], pauseFirst: (@Sendable () async -> Void)? = nil) {
+		self.replies = replies
+		pause = pauseFirst
+	}
+
+	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+		let url = try #require(request.url)
+		if url.lastPathComponent == "status" { return try await Probe().send(request) }
+		calls.append("\(request.httpMethod ?? "") \(url.lastPathComponent)")
+		try #require(!replies.isEmpty)
+		let reply = replies.removeFirst()
+		if calls.count == 1 { await pause?() }
+		let code: Int
+		let body: String
+		switch reply {
+		case .timeout: throw URLError(.timedOut)
+		case .http(let value):
+			code = value
+			body = ""
+		case .status(let status):
+			code = request.httpMethod == "POST" ? 201 : 200
+			body = #"{"name":"MoviesSearch","id":7,"status":"\#(status)","body":{"movieIds":[5]}}"#
+		}
+		let response = try #require(HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: nil))
+		return (Data(body.utf8), response)
+	}
+}
+
+private struct ManualTick: Sendable {
+	let ticks = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
+
+	func wait() async {
+		await withCheckedContinuation { ticks.continuation.yield($0) }
+	}
+
+	func next() async throws -> CheckedContinuation<Void, Never> {
+		var iterator = ticks.stream.makeAsyncIterator()
+		return try #require(await iterator.next())
+	}
+}
+
+@Suite @MainActor struct CommandJobsTests {
+	private let request = CommandRequest.moviesSearch([5])
+
+	private func configured(_ spy: CommandSpy) async throws -> RadarrSession {
+		let session = RadarrSession(installationID: UUID(), store: InMemoryKeychain(), transport: spy)
+		let editor = ConnectionForm.Model(session: session)
+		editor.address = "https://server.invalid/movies"
+		editor.secret = UUID().uuidString
+		await editor.test()
+		try #require(editor.save())
+		return session
+	}
+
+	@Test func duplicateTapAndCancellationDuringSubmissionNeverIssueAnotherWrite() async throws {
+		let tick = ManualTick()
+		let spy = CommandSpy([.status("queued")], pauseFirst: tick.wait)
+		let session = try await configured(spy)
+		let jobs = session.commands
+		let start = Task { await jobs.submit(request) }
+		let release = try await tick.next()
+		let pending = try #require(jobs.jobs[request])
+		#expect(!pending.canCancel)
+		await jobs.cancel(pending)
+		await jobs.submit(request)
+		start.cancel()
+		release.resume()
+		await start.value
+		#expect(jobs.jobs[request]?.state == .queued)
+		#expect(await spy.calls == ["POST command"])
+	}
+
+	@Test func observationStopsLocallyAndResumeReconcilesByID() async throws {
+		let tick = ManualTick()
+		let spy = CommandSpy([.status("queued"), .status("started"), .status("completed")])
+		let session = try await configured(spy)
+		let jobs = session.commands
+		let original = jobs.refreshID
+		await jobs.submit(request)
+		let observer = Task { await jobs.observe(sleep: tick.wait) }
+		let release = try await tick.next()
+		let running = try #require(jobs.jobs[request])
+		#expect(running.state == .running)
+		#expect(!running.canCancel)
+		await jobs.cancel(running)
+		observer.cancel()
+		release.resume()
+		await observer.value
+		#expect(jobs.refreshID == original)
+		await jobs.observe(sleep: tick.wait)
+		#expect(jobs.jobs[request]?.state == .completed)
+		#expect(jobs.refreshID != original)
+		#expect(await spy.calls == ["POST command", "GET 7", "GET 7"])
+	}
+
+	@Test func queuedCancellationLosesRaceToStart() async throws {
+		let spy = CommandSpy([.status("queued"), .http(409), .status("started")])
+		let session = try await configured(spy)
+		let jobs = session.commands
+		await jobs.submit(request)
+		let queued = try #require(jobs.jobs[request])
+		#expect(queued.canCancel)
+		await jobs.cancel(queued)
+		await jobs.cancel(queued)
+		#expect(jobs.jobs[request]?.state == .running)
+		#expect(await spy.calls == ["POST command", "DELETE 7", "GET 7"])
+	}
+
+	@Test func timeoutAfterAcceptanceIsNotReplayedOrGuessedByName() async throws {
+		let spy = CommandSpy([.timeout])
+		let session = try await configured(spy)
+		let jobs = session.commands
+		await jobs.submit(request)
+		await jobs.observe(sleep: ManualTick().wait)
+		await jobs.submit(request)
+		#expect(jobs.jobs[request]?.state == .submissionUncertain)
+		#expect(await spy.calls == ["POST command"])
+	}
+
+	@Test func lostReadRetainsIDAndVanishedIsNotCompletion() async throws {
+		let tick = ManualTick()
+		let spy = CommandSpy([.status("queued"), .timeout, .http(404)])
+		let session = try await configured(spy)
+		let jobs = session.commands
+		let original = jobs.refreshID
+		await jobs.submit(request)
+		let observer = Task { await jobs.observe(sleep: tick.wait) }
+		let release = try await tick.next()
+		#expect(jobs.jobs[request]?.state == .unavailable)
+		release.resume()
+		await observer.value
+		#expect(jobs.jobs[request]?.state == .vanished)
+		#expect(jobs.refreshID == original)
+		await jobs.submit(request)
+		#expect(await spy.calls == ["POST command", "GET 7", "GET 7"])
+	}
+
+	@Test func ambiguousCancellationOnlyRetriesReads() async throws {
+		let spy = CommandSpy([.status("queued"), .timeout, .status("queued"), .status("cancelled")])
+		let session = try await configured(spy)
+		let jobs = session.commands
+		await jobs.submit(request)
+		let queued = try #require(jobs.jobs[request])
+		await jobs.cancel(queued)
+		let uncertain = try #require(jobs.jobs[request])
+		#expect(uncertain.state == .cancellationUncertain)
+		#expect(!uncertain.canCancel)
+		await jobs.cancel(uncertain)
+		await jobs.reconcile(uncertain)
+		#expect(jobs.jobs[request]?.state == .cancelled)
+		#expect(await spy.calls == ["POST command", "DELETE 7", "GET 7", "GET 7"])
+	}
+
+	@Test(arguments: ["failed", "aborted", "orphaned"])
+	func failureDoesNotPublishCompletion(_ status: String) async throws {
+		let spy = CommandSpy([.status(status), .http(422)])
+		let session = try await configured(spy)
+		let jobs = session.commands
+		let original = jobs.refreshID
+		await jobs.submit(request)
+		let failed = try #require(jobs.jobs[request])
+		#expect(failed.state == .failed)
+		#expect(jobs.refreshID == original)
+		await jobs.submit(request)
+		#expect(await spy.calls.count == 1)
+		jobs.dismiss(failed)
+		await jobs.submit(request)
+		#expect(jobs.jobs[request]?.state == .rejected(.validation))
+	}
+
+	@Test func identicalIDsCannotCancelAcrossInstallationsOrAfterForget() async throws {
+		let first = CommandSpy([.status("queued"), .http(200)])
+		let second = CommandSpy([.status("queued")])
+		let left = try await configured(first)
+		let right = try await configured(second)
+		await left.commands.submit(request)
+		await right.commands.submit(request)
+		let job = try #require(left.commands.jobs[request])
+		await right.commands.cancel(job)
+		await left.commands.cancel(job)
+		#expect(left.commands.jobs[request]?.state == .cancelled)
+		#expect(right.commands.jobs[request]?.state == .queued)
+		let old = right.commands
+		let stale = try #require(old.jobs[request])
+		try #require(ConnectionForm.Model(session: right).forget())
+		await old.cancel(stale)
+		await old.submit(request)
+		#expect(old.jobs.isEmpty)
+		#expect(await first.calls == ["POST command", "DELETE 7"])
+		#expect(await second.calls == ["POST command"])
+	}
+}
