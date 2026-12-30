@@ -146,6 +146,7 @@ extension MovieHistory {
 			}
 			guard generation == session.generation else { return }
 			changes.revision = UUID()
+			session.blocklistChanges.revision = UUID()
 			// An unopened queue has no cache and loads on its first appearance.
 			let activeQueue = changes.queue
 			async let queue: Void? = activeQueue?.load()

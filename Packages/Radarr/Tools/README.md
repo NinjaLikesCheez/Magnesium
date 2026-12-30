@@ -67,6 +67,24 @@ the Radarr test bundles and the integrated iPhone plan. Do not relax the
 read-only hosted journey's request allowlist. Inspect captures for private
 content; never attach setup, request logs, or a real installation.
 
+## Blocklist (#246) · synthetic iPhone capture
+
+Use the DEBUG `HistoryCapture` preview above on both revisions. Match the
+History toolbar and Solar Orchard’s Library section before opening Blocklist.
+On head, capture History → Blocklist and Movies → Solar Orchard → Movie
+blocklist. Only the global list includes Harbor and offers a full clear.
+Follow the Solar Orchard link, then return and filter for “Solar”. Review
+one entry, both selected entries and the entire list separately. Cancel each
+review and check the installation name, count and future-grab warning.
+In **Blocklist · partial removal**, confirm the two selected Solar releases:
+SD remains after a lost reply. Refresh without submitting another DELETE.
+Check VoiceOver, accessibility text, regular width, dark mode and Reduce Motion.
+
+Run `BlocklistClientTests` and `BlocklistTests` alongside the history suites.
+The pinned controller exposes `DELETE blocklist/{id}` and `DELETE blocklist/bulk`
+with `ids`. Clear uses all reviewed IDs after a complete global recheck rather
+than scheduling `ClearBlocklist`, which would purge later additions too.
+
 ## Reviewing a release update (manual, online)
 
 Resolve the chosen release tag to a commit and download the public files into

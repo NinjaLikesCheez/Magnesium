@@ -34,6 +34,47 @@ private func client(_ spy: Spy) throws -> RadarrClient {
 		apiKey: { "synthetic" }, transport: spy)
 }
 
+@Suite struct BlocklistClientTests {
+	@Test func globalAndMovieReadsUseDifferentEnvelopes() async throws {
+		let item = #"{"id":91,"movieId":7,"sourceTitle":"Dawn","message":"Failed","indexer":"Atlas"}"#
+		let page = """
+			{"page":1,"pageSize":50,"totalRecords":1,"records":[\(item)]}
+			"""
+		let spy = Spy(Data(page.utf8))
+		let rows = try await client(spy).blocklist()
+		#expect(rows.first?.message == "Failed")
+		#expect(rows.first?.indexer == "Atlas")
+		#expect(await spy.requests.first?.url?.query == "sortKey=date&sortDirection=descending&page=1&pageSize=50")
+		let scoped = Spy(Data("[\(item)]".utf8))
+		let api = try client(scoped)
+		let movie = try await api.blocklist(movieID: 7)
+		#expect(movie == rows)
+		let url = try #require(await scoped.requests.first?.url)
+		#expect(url.path.hasSuffix("/api/v3/blocklist/movie"))
+		#expect(url.query == "movieId=7")
+		await #expect(throws: RadarrError.invalidResponse) { try await api.blocklist(movieID: 8) }
+	}
+
+	@Test func deletesOnlyReviewedIDs() async throws {
+		let spy = Spy(Data("{}".utf8))
+		let api = try client(spy)
+		try await api.removeBlocklistEntry(7)
+		try await api.removeBlocklistEntries([9, 3])
+		await #expect(throws: RadarrError.validation) { try await api.removeBlocklistEntries([]) }
+		await #expect(throws: RadarrError.validation) { try await api.removeBlocklistEntry(-1) }
+		let requests = await spy.requests
+		try #require(requests.count == 2)
+		#expect(requests.allSatisfy { $0.httpMethod == "DELETE" })
+		#expect(requests[0].url?.path.hasSuffix("/api/v3/blocklist/7") == true)
+		#expect(requests[0].httpBody == nil)
+		#expect(requests[1].url?.path.hasSuffix("/api/v3/blocklist/bulk") == true)
+		let body = try #require(requests[1].httpBody)
+		#expect(try JSONDecoder().decode([String: [Int]].self, from: body) == ["ids": [3, 9]])
+		let pending = try client(Spy(Data(), status: 202))
+		await #expect(throws: RadarrWriteError.uncertain) { try await pending.removeBlocklistEntries([1]) }
+	}
+}
+
 @Suite struct HistoryClientTests {
 	@Test func pagesBothScopesWithMovieContext() async throws {
 		let body = """

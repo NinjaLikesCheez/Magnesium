@@ -20,6 +20,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	private(set) var generation = UUID()
 	private(set) var covers: MovieCovers?
 	private(set) var historyChanges = HistoryChanges()
+	private(set) var blocklistChanges = BlocklistChanges()
 	@ObservationIgnored private(set) lazy var commands = CommandJobs(session: self)
 	private enum Storage { case ready, locked, malformed, removalFailed, removed }
 	private var storage = Storage.locked
@@ -84,6 +85,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	private func apply(_ record: Connection?, storage: Storage = .ready) {
 		commands.invalidate()
 		historyChanges = HistoryChanges()
+		blocklistChanges = BlocklistChanges()
 		commands = CommandJobs(session: self)
 		self.storage = storage
 		for cancel in cancellations.values { cancel() }

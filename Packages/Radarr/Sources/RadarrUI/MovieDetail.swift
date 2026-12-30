@@ -120,6 +120,11 @@ struct MovieDetail: View {
 			} label: {
 				Label("Movie history", systemImage: "clock.arrow.circlepath")
 			}
+			NavigationLink {
+				MovieBlocklist(session: session, movieID: id)
+			} label: {
+				Label("Movie blocklist", systemImage: "nosign")
+			}
 			if let collection = movie.metadata.collection {
 				if let title = collection.title, !title.isEmpty {
 					LabeledContent("Collection", value: title)
