@@ -72,6 +72,7 @@ struct Movies: View {
 					Text("Largest First").tag(MovieChoices.Order.size)
 				}
 				Button("Refresh", systemImage: "arrow.clockwise") { retry = UUID() }
+				NavigationLink("Recent RSS Releases") { ReleaseBrowser(session: model.session, scope: .rss) }
 				NavigationLink("Connection Settings") { ConnectionForm(session: model.session, name: name) }
 			}
 		}

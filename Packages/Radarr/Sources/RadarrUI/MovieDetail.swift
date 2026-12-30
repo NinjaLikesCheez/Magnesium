@@ -123,6 +123,11 @@ struct MovieDetail: View {
 				}
 			}
 		}
+		NavigationLink {
+			ReleaseBrowser(session: session, scope: .movie(id), movieTitle: summary.displayTitle).id(id)
+		} label: {
+			Label("Interactive Search", systemImage: "magnifyingglass")
+		}
 		Section("Release dates") {
 			if movie.releases.isEmpty { Text("No announced dates").foregroundStyle(.secondary) }
 			ForEach(movie.releases, id: \.label) { release in

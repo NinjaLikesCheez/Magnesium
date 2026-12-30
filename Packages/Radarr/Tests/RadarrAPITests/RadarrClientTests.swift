@@ -35,6 +35,43 @@ private func client(_ spy: Spy) throws -> RadarrClient {
 }
 
 @Suite struct RadarrClientTests {
+	@Test func releasesUseSeparateReadScopesAndIndexerQualifiedIdentity() async throws {
+		let raw = """
+			[{"guid":"shared","indexerId":1,"indexer":"North","title":"Orbit","quality":{"quality":{"name":"HD"}},
+			 "size":5100000000,"ageMinutes":22.5,"protocol":"torrent","seeders":0,"leechers":null,
+			 "languages":[{"name":"English"}],"indexerFlags":["Freeleech"],"customFormatScore":-5,
+			 "customFormats":[{"name":"Stereo"}],"rejections":["Below cutoff"],"mappedMovieId":9},
+			 {"guid":"shared","indexerId":2,"title":"Orbit"},{"guid":"shared","indexerId":2}]
+			"""
+		let spy = Spy(Data(raw.utf8))
+		let api = try client(spy)
+		let rows = try await api.releases(.movie(9))
+		let feed = try await api.releases(.rss)
+		#expect(rows.map(\.id) == feed.map(\.id))
+		#expect(Set(rows.map(\.id)).count == 2)
+		#expect(rows.count == 2)
+		let row = try #require(rows.first)
+		#expect(row.quality?.quality?.name == "HD")
+		#expect(row.languages?.first?.name == "English")
+		#expect(row.indexerFlags == ["Freeleech"])
+		#expect(row.customFormats?.first?.name == "Stereo")
+		#expect(row.customFormatScore == -5)
+		#expect(row.size == 5_100_000_000)
+		#expect(row.seeders == 0 && row.leechers == nil)
+		#expect(row.mappedMovieId == 9)
+		#expect(!String(reflecting: row.id).contains("shared"))
+		for id in [0, -1, Int.max] {
+			await #expect(throws: RadarrError.invalidURL) { try await api.releases(.movie(id)) }
+		}
+		let requests = await spy.requests
+		#expect(requests.map { $0.url?.query } == ["movieId=9", nil])
+		for request in requests {
+			#expect(request.httpMethod == "GET")
+			#expect(request.httpBody == nil)
+			#expect(request.url?.path.hasSuffix("/radarr/api/v3/release") == true)
+		}
+	}
+
 	@Test func queueIncludesPendingAndUnknownMovieItems() async throws {
 		let raw = """
 			{"page":2,"pageSize":20,"totalRecords":22,"records":[
