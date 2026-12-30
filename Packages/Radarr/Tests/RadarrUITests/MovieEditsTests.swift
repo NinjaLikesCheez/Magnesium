@@ -1,0 +1,141 @@
+import Foundation
+import RadarrAPI
+import Testing
+
+@testable import RadarrUI
+
+private actor EditTransport: RadarrTransport {
+	enum Mode { case success, conflict, rejected, lost, suspended, wrongMovie }
+	let mode: Mode
+	let started = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
+	private(set) var operations: [String] = []
+	private var movie = #"{"id":9,"monitored":true,"status":"announced","minimumAvailability":"released","#
+		+ #""isAvailable":false,"movieFileId":0}"#
+
+	init(_ mode: Mode) { self.mode = mode }
+
+	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+		let url = try #require(request.url)
+		if url.lastPathComponent == "status" { return try await Probe().send(request) }
+		operations.append(url.lastPathComponent)
+		var status = 200
+		let body: String
+		switch url.lastPathComponent {
+		case "movie": body = "[\(movie)]"
+		case "9":
+			if operations.count == 3 {
+				// Another user changed monitoring after the initial list and detail reads.
+				movie = movie.replacingOccurrences(of: "true", with: "false")
+				if mode == .conflict { movie = movie.replacingOccurrences(of: "released", with: "inCinemas") }
+			}
+			body = movie
+		case "editor":
+			#expect(request.httpMethod == "PUT")
+			let payload = try JSONSerialization.jsonObject(with: #require(request.httpBody)) as? NSDictionary
+			#expect(payload == ["movieIds": [9], "minimumAvailability": "announced"] as NSDictionary)
+			if mode == .suspended, operations.count == 4 {
+				await withCheckedContinuation { started.continuation.yield($0) }
+			}
+			if mode == .rejected {
+				status = 400
+				body = "private validation details"
+			} else if mode == .wrongMovie {
+				body = #"[{"id":99,"minimumAvailability":"announced"}]"#
+			} else {
+				movie = movie.replacingOccurrences(of: "released", with: "announced")
+					.replacingOccurrences(of: #""isAvailable":false"#, with: #""isAvailable":true"#)
+				if mode == .lost { throw URLError(.timedOut) }
+				body = "[\(movie)]"
+			}
+		default: throw RadarrError.invalidURL
+		}
+		let response = try #require(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil))
+		return (Data(body.utf8), response)
+	}
+}
+
+@MainActor @Suite struct MovieEditsTests {
+	private let change = MovieMonitoringChange.availability(from: .released, to: .announced)
+
+	private func screens(_ transport: EditTransport) async throws -> (Movies.Model, MovieDetail.Model) {
+		let session = RadarrSession(installationID: UUID(), store: VaultDouble(), transport: transport)
+		let editor = ConnectionForm.Model(session: session)
+		editor.address = "https://server.invalid/movies"
+		editor.secret = UUID().uuidString
+		await editor.test()
+		try #require(editor.save())
+		let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+		let list = Movies.Model(session: session, defaults: defaults)
+		await list.refresh()
+		list.selected = 9
+		let detail = MovieDetail.Model(id: 9, session: session)
+		await detail.loadMovie()
+		return (list, detail)
+	}
+
+	@Test(arguments: [EditTransport.Mode.success, .lost])
+	fileprivate func futureMovieUsesServerAvailabilityWithoutReplaying(_ mode: EditTransport.Mode) async throws {
+		let transport = EditTransport(mode)
+		let (list, detail) = try await screens(transport)
+		let revision = list.revision
+		await detail.edits.save(9, change: change)
+		#expect(list.edits.problems[9] == nil)
+		#expect(list.revision != revision)
+		#expect(list.selected == 9)
+		for summary in [list.movies?.first, detail.movie.value?.summary] {
+			#expect(summary?.monitored == false)
+			#expect(summary?.minimumAvailability == "announced")
+			#expect(summary?.releaseStatus == "Announced")
+			#expect(summary?.filePresent == false)
+			#expect(summary?.isAvailable == true)
+		}
+		let expected = ["movie", "9", "9", "editor"] + (mode == .lost ? ["9"] : [])
+		#expect(await transport.operations == expected)
+	}
+
+	@Test(arguments: [EditTransport.Mode.rejected, .conflict, .wrongMovie])
+	fileprivate func rejectedOrConcurrentChangeReconcilesWithoutPopping(_ mode: EditTransport.Mode) async throws {
+		let transport = EditTransport(mode)
+		let (list, detail) = try await screens(transport)
+		await list.edits.save(9, change: change)
+		#expect(list.selected == 9)
+		let expected: MovieEdits.Problem = switch mode {
+		case .conflict: .conflict
+		case .wrongMovie: .uncertain
+		default: .rejected
+		}
+		#expect(list.edits.problems[9] == expected)
+		#expect(list.movies?.first?.monitored == false)
+		#expect(detail.movie.value?.summary.minimumAvailability == (mode == .conflict ? "inCinemas" : "released"))
+		#expect(await transport.operations.filter { $0 == "editor" }.count == (mode == .conflict ? 0 : 1))
+		await detail.edits.check(9)
+		#expect(list.edits.problems[9] == nil)
+		#expect(await transport.operations.last == "9")
+	}
+
+	@Test func switchDuringSaveDiscardsLateReplyAndBlocksDuplicate() async throws {
+		let replacement = EditTransport(.success)
+		let (other, otherDetail) = try await screens(replacement)
+		let transport = EditTransport(.suspended)
+		let (list, detail) = try await screens(transport)
+		let task = Task {
+			await list.edits.save(9, change: change)
+			transport.started.continuation.finish()
+		}
+		var iterator = transport.started.stream.makeAsyncIterator()
+		let reply = try #require(await iterator.next())
+		await detail.edits.save(9, change: change)
+		#expect(other.edits.saving.isEmpty)
+		#expect(ConnectionForm.Model(session: list.session).forget())
+		reply.resume()
+		await task.value
+		#expect(other.movies?.first?.monitored == true)
+		#expect(otherDetail.movie.value?.summary.minimumAvailability == "released")
+		#expect(await replacement.operations == ["movie", "9"])
+		#expect(list.movies?.first?.minimumAvailability == "released")
+		#expect(detail.movie.value?.summary.monitored == true)
+		#expect(list.session.edits !== list.edits)
+		#expect(list.session.edits.problems.isEmpty)
+		#expect(await transport.operations == ["movie", "9", "9", "editor"])
+	}
+}

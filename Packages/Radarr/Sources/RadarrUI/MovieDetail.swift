@@ -110,9 +110,10 @@ struct MovieDetail: View {
 	@ViewBuilder private func information(_ movie: MovieDetails) -> some View {
 		let summary = movie.summary
 		Section("Library") {
-			LabeledContent("Monitoring", value: summary.monitored.map { $0 ? "Monitored" : "Unmonitored" } ?? "Unknown")
+			MovieMonitoringControls(movie: summary, edits: model.edits)
+			LabeledContent("Release status", value: summary.releaseStatus ?? "Unknown")
 			let availability = summary.isAvailable.map { $0 ? "Available" : "Not yet available" }
-			LabeledContent("Availability", value: availability ?? "Unknown")
+			LabeledContent("Radarr availability", value: availability ?? "Unknown")
 			let present = model.fileSnapshot.present
 			LabeledContent("Movie file", value: present.map { $0 ? "On disk" : "Missing file" } ?? "Unknown")
 			if let collection = movie.metadata.collection {

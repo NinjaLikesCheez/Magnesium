@@ -110,6 +110,14 @@ struct Movies: View {
 			ContentUnavailableView("No movies in this library", systemImage: "film")
 		} else if let results, let covers = model.covers {
 			controls(count: results.count)
+			ForEach(model.edits.problems.keys.sorted(), id: \.self) { id in
+				VStack {
+					if let movie = model.movies?.first(where: { $0.id == id }) {
+						Text(movie.displayTitle).font(.headline).privacySensitive()
+					}
+					MovieEditError(id: id, edits: model.edits)
+				}.padding(.horizontal)
+			}
 			if results.isEmpty {
 				ContentUnavailableView {
 					Label("No matching movies", systemImage: "magnifyingglass")
@@ -124,16 +132,7 @@ struct Movies: View {
 			} else {
 				LazyVGrid(columns: columns, spacing: grid ? 22 : 12) {
 					ForEach(results) { movie in
-						let row = MovieRow(movie: movie, covers: covers, grid: grid)
-						if detail != nil {
-							Button {
-								if model.movies?.contains(where: { $0.id == movie.id }) == true { model.selected = movie.id }
-							} label: {
-								row
-							}.buttonStyle(.plain)
-						} else {
-							row
-						}
+						cell(movie, covers: covers)
 					}
 				}.padding(.horizontal).padding(.bottom)
 			}
@@ -158,6 +157,25 @@ struct Movies: View {
 				.accessibilityElement(children: .ignore).accessibilityLabel("Loading movies")
 		} else {
 			LoadingRows("Loading movies", layout: .poster, count: 5).padding(.horizontal).padding(.top, 44)
+		}
+	}
+
+	private func cell(_ movie: MovieSummary, covers: MovieCovers) -> some View {
+		let layout = grid || size.isAccessibilitySize
+			? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+			: AnyLayout(HStackLayout())
+		return layout {
+			let row = MovieRow(movie: movie, covers: covers, grid: grid)
+			if detail != nil {
+				Button {
+					if model.movies?.contains(where: { $0.id == movie.id }) == true { model.selected = movie.id }
+				} label: {
+					row
+				}.buttonStyle(.plain)
+			} else {
+				row
+			}
+			MonitoringButton(movie: movie, edits: model.edits, compact: !grid && !size.isAccessibilitySize)
 		}
 	}
 
