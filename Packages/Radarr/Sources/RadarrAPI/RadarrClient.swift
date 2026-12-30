@@ -32,6 +32,15 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 		try await get("system/status")
 	}
 
+	public enum CoverKind: String, Sendable { case poster, fanart }
+
+	/// Never accept an artwork URL, filename or revision as an authenticated destination.
+	public func cover(_ movieID: Int, kind: CoverKind) async throws -> Data {
+		guard movieID > 0, Int32(exactly: movieID) != nil else { throw RadarrError.invalidURL }
+		let url = try endpoint("mediacover/\(movieID)/\(kind.rawValue).jpg", query: [])
+		return try await request(url, accept: "*/*", limit: 8 * 1024 * 1024)
+	}
+
 	/// Routes are relative to api/v3, never absolute URLs or pre-encoded paths.
 	private func endpoint(_ path: String, query: [URLQueryItem]) throws -> URL {
 		let segments = path.split(separator: "/", omittingEmptySubsequences: false)
@@ -61,7 +70,7 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 		return result
 	}
 
-	private func request(_ url: URL, accept: String) async throws -> Data {
+	private func request(_ url: URL, accept: String, limit: Int? = nil) async throws -> Data {
 		try Task.checkCancellation()
 		let key: String
 		do { key = try await apiKey() } catch {
@@ -75,11 +84,19 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 		request.setValue(accept, forHTTPHeaderField: "Accept")
 		let data: Data
 		let response: URLResponse
-		do { (data, response) = try await transport.send(request) } catch {
+		do {
+			if let limit {
+				(data, response) = try await transport.send(request, limit: limit)
+			} else {
+				(data, response) = try await transport.send(request)
+			}
+		} catch {
 			try Self.checkCancellation(error)
+			if (error as? URLError)?.code == .dataLengthExceedsMaximum { throw RadarrError.invalidResponse }
 			throw RadarrError.transport
 		}
 		try Task.checkCancellation()
+		if let limit, data.count > limit { throw RadarrError.invalidResponse }
 		return try Self.validate(data, response: response, url: url, binary: accept == "*/*")
 	}
 
@@ -88,6 +105,10 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 		guard http.url == url else { throw RadarrError.redirect }
 		switch http.statusCode {
 		case 200..<300:
+			// These requests never ask for ranges, even when downloading artwork.
+			guard http.statusCode != 206, http.value(forHTTPHeaderField: "Content-Range") == nil else {
+				throw RadarrError.invalidResponse
+			}
 			let content = data.dropFirst(data.starts(with: [0xEF, 0xBB, 0xBF]) ? 3 : 0)
 			let first = content.first { ![9, 10, 13, 32].contains($0) }
 			guard http.mimeType != "text/html", http.mimeType != "application/xhtml+xml", first != UInt8(ascii: "<")

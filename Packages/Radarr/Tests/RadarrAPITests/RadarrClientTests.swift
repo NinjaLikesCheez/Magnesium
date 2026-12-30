@@ -35,6 +35,21 @@ private func client(_ spy: Spy) throws -> RadarrClient {
 }
 
 @Suite struct RadarrClientTests {
+	@Test func movieCoverRejectsInvalidIDsAndOversizedData() async throws {
+		let spy = Spy(Data(repeating: 1, count: 8 * 1024 * 1024 + 1), type: "image/jpeg")
+		let api = try client(spy)
+		await #expect(throws: RadarrError.invalidURL) { try await api.cover(0, kind: .poster) }
+		#expect(await spy.requests.isEmpty)
+		await #expect(throws: RadarrError.invalidResponse) { try await api.cover(1, kind: .poster) }
+	}
+
+	@Test func coverRedirectNeverRequestsThePublicHost() async throws {
+		let spy = Spy(Data(), status: 302)
+		let api = try client(spy)
+		await #expect(throws: RadarrError.redirect) { try await api.cover(1, kind: .fanart) }
+		#expect(await spy.requests.map { $0.url?.host } == ["local.invalid"])
+	}
+
 	@Test func statusPreservesBaseAndUsesHeaderOnly() async throws {
 		let spy = Spy(Data(#"{"appName":"Radarr","version":"7.1.2.11103","authentication":"future"}"#.utf8))
 		let api = try client(spy)
@@ -119,6 +134,30 @@ private func client(_ spy: Spy) throws -> RadarrClient {
 		await #expect(throws: CancellationError.self) { try await task.value }
 	}
 
+	// Stop at the URLSession boundary, before either method can start a network task.
+	private struct OfflineSession: RadarrSession {
+		enum Blocked: Error, Equatable { case data, bytes }
+
+		func data(for request: URLRequest, delegate: (any URLSessionTaskDelegate)?) async throws -> (Data, URLResponse) {
+			try #require(delegate is RedirectBlocker)
+			throw Blocked.data
+		}
+
+		func bytes(
+			for request: URLRequest, delegate: (any URLSessionTaskDelegate)?
+		) async throws -> (URLSession.AsyncBytes, URLResponse) {
+			try #require(delegate is RedirectBlocker)
+			throw Blocked.bytes
+		}
+	}
+
+	@Test func sessionTransportBlocksRedirectsForDataAndLimitedStreams() async throws {
+		let transport = SessionTransport(session: OfflineSession())
+		let request = URLRequest(url: try #require(URL(string: "fixture://local.invalid/cover")))
+		await #expect(throws: OfflineSession.Blocked.data) { try await transport.send(request) }
+		await #expect(throws: OfflineSession.Blocked.bytes) { try await transport.send(request, limit: 16) }
+	}
+
 	@Test func redirectDelegateRefusesCredentialForwarding() async throws {
 		let origin = try #require(URL(string: "https://local.invalid"))
 		let response = try #require(HTTPURLResponse(url: origin, statusCode: 302, httpVersion: nil, headerFields: nil))
@@ -147,6 +186,25 @@ private func client(_ spy: Spy) throws -> RadarrClient {
 		let task = Task { try await api.systemStatus() }
 		await #expect(throws: CancellationError.self) { try await task.value }
 		#expect(await spy.requests.isEmpty)
+	}
+
+	@Test(arguments: [206, 200])
+	func rejectsUnsolicitedPartialResponses(status: Int) async throws {
+		// Independently exercise a bare 206 and a 200 carrying only the range header.
+		let spy = Spy { request in
+			let url = try #require(request.url)
+			let headers = status == 200 ? ["content-range": "bytes 0-1/10"] : [:]
+			let response = try #require(
+				HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: headers))
+			let json = request.value(forHTTPHeaderField: "Accept") == "application/json"
+			return (json ? Data("[]".utf8) : Data([0xFF, 0xD8]), response)
+		}
+		let api = try client(spy)
+		await #expect(throws: RadarrError.invalidResponse) { try await api.binary("file") }
+		await #expect(throws: RadarrError.invalidResponse) { try await api.cover(1, kind: .poster) }
+		await #expect(throws: RadarrError.invalidResponse) {
+			let _: [Entry] = try await api.get("movie")
+		}
 	}
 
 	@Test func binaryPreservesBytesAndRejectsLogin() async throws {

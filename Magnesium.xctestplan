@@ -20,6 +20,13 @@
   "testTargets" : [
     {
       "target" : {
+        "containerPath" : "container:Packages/Radarr",
+        "identifier" : "RadarrAPITests",
+        "name" : "RadarrAPITests"
+      }
+    },
+    {
+      "target" : {
         "containerPath" : "container:Packages/Sonarr",
         "identifier" : "SonarrUITests",
         "name" : "SonarrUITests"
