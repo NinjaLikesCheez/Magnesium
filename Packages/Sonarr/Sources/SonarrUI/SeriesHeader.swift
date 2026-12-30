@@ -185,6 +185,8 @@ struct SeriesHero<Backdrop: View, Cover: View>: View {
 
 	var body: some View {
 		let pinned = artwork?.pinned == true
+		// A pushed list can report only the status bar inset while the navigation bar floats over it.
+		let minimumInset: CGFloat = pinned && size.isAccessibilitySize ? 100 : 0
 		VStack(alignment: .leading, spacing: 16) {
 			let layout =
 				size.isAccessibilitySize
@@ -208,7 +210,7 @@ struct SeriesHero<Backdrop: View, Cover: View>: View {
 			}
 			.foregroundStyle(.white)
 			.padding(20)
-			.padding(.top, artwork?.barHeight ?? 0)
+			.padding(.top, max(minimumInset, artwork?.barHeight ?? 0))
 			.frame(maxWidth: .infinity, minHeight: 350, alignment: .bottomLeading)
 			.background {
 				if !pinned {

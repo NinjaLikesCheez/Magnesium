@@ -4,6 +4,20 @@ import Testing
 
 @testable import SonarrUI
 
+@Test func grabbedDetailsSeparateReleaseFactsFromPrivateAndEmptyFields() throws {
+	let raw = """
+		{"id":1,"seriesId":7,"episodeId":9,"eventType":"grabbed","date":"2026-03-05T12:00:00Z",
+		"sourceTitle":"magnet:example","languages":[],"customFormatScore":0,
+		"data":{"indexer":"Example","downloadUrl":"private","note":"  ","releaseGroup":"Group"}}
+		"""
+	let event = try JSONDecoder().decode(HistoryEvent.self, from: Data(raw.utf8))
+	let info = HistoryDetailInfo(event: event)
+	#expect(info.source == "Hidden for privacy")
+	#expect(info.release.map(\.value) == ["0"])
+	#expect(info.details.map(\.label) == ["Indexer", "Release group"])
+	#expect(info.details.map(\.value) == ["Example", "Group"])
+}
+
 @Test func seasonGroupsKeepSpecialsEmptySeasonsAndEpisodeOnlyRows() throws {
 	let raw = """
 		{"id":7,"title":"Sky","monitored":true,"seasons":[
