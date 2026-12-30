@@ -49,7 +49,7 @@ struct CollectionEditor: View {
 						Button("Review Changes") { reviewing = true }
 							.disabled(!options.permits(plan) || plan.matches(snapshot))
 					}
-				}.disabled(store.saving || store.pending != nil || store.stale)
+				}.disabled(!store.canChangeCollections)
 			} else {
 				ProgressView("Loading options…")
 			}
@@ -139,6 +139,7 @@ struct CollectionEffects: View {
 			Text("This changes future additions. Use Refresh All Collections to check for movies now.")
 		} else {
 			Text("Radarr will refresh all collections, including those outside your selection.")
+			Text("Radarr may remove collections no longer on TMDB and their policies. It won’t delete movie files.")
 		}
 		if let monitor = plan?.changes.monitorMovies {
 			Text(monitor ? "Monitor existing movies in the selection." : "Stop monitoring existing movies in the selection.")

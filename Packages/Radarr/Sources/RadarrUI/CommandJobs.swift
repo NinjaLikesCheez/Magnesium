@@ -49,6 +49,7 @@ struct CommandJob: Identifiable, Equatable {
 
 	func submit(_ request: CommandRequest) async {
 		guard let session, session.isConfigured, !Task.isCancelled, jobs[request] == nil else { return }
+		if request == .refreshCollections && !session.collections.canChangeCollections { return }
 		let job = CommandJob(request: request)
 		jobs[request] = job
 		do {

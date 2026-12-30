@@ -22,7 +22,7 @@ struct CollectionPlan: Sendable {
 			if let value = changes.rootFolderPath, item.rootFolderPath?.utf8.elementsEqual(value.utf8) != true { return false }
 			if let value = changes.tags, item.tags != value { return false }
 			if let value = changes.monitorMovies {
-				guard let movies = old.movies, !movies.isEmpty else { return false }
+				guard let movies = old.movies else { return false }
 				for movie in movies where movie.isExisting != false || snapshot.library[movie.tmdbId ?? 0] != nil {
 					guard let id = movie.tmdbId, snapshot.library[id]?.monitored == value else { return false }
 				}

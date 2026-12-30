@@ -71,8 +71,18 @@ extension CollectionsScreen {
 
 		func dismissPending() { if !saving { pending = nil } }
 
+		// Reserve either operation on the main actor before its first suspension.
+		var canChangeCollections: Bool {
+			guard let session, !saving, pending == nil, !stale else { return false }
+			guard let refresh = session.commands.jobs[.refreshCollections] else { return true }
+			switch refresh.state {
+			case .completed, .failed, .cancelled, .rejected: return true
+			default: return false
+			}
+		}
+
 		func save(_ plan: CollectionPlan) async {
-			guard let session, !Task.isCancelled, !saving, !stale, pending == nil, let snapshot,
+			guard let session, !Task.isCancelled, canChangeCollections, let snapshot,
 				!plan.matches(snapshot) else { return }
 			read = nil
 			saving = true

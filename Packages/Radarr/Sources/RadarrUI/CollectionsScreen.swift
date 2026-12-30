@@ -38,7 +38,7 @@ struct CollectionsScreen: View {
 						if selecting {
 							NavigationLink("Edit Policy (\(items.count))") {
 								CollectionEditor(session: session, name: name, items: items)
-							}.disabled(items.isEmpty || store.stale || store.saving || store.pending != nil)
+							}.disabled(items.isEmpty || !store.canChangeCollections)
 						}
 					}
 					ForEach(snapshot.items) { item in
@@ -87,7 +87,7 @@ struct CollectionsScreen: View {
 				Button("Refresh All Collections") {
 					reviewing = false
 					Task { await commands.submit(.refreshCollections) }
-				}.disabled(session.collections.stale || session.collections.saving || session.collections.pending != nil)
+				}.disabled(!session.collections.canChangeCollections)
 				Button("Cancel", role: .cancel) { reviewing = false }
 			} else {
 				Button("Review Collection Refresh", systemImage: "arrow.clockwise") { reviewing = true }

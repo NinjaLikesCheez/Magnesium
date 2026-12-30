@@ -56,7 +56,7 @@ struct CollectionMembers: View {
 					LabeledContent("Monitoring", value: item.monitored.map { $0 ? "On" : "Off" } ?? "Unknown")
 					NavigationLink("Edit Collection Policy") {
 						CollectionEditor(session: session, name: name, items: [item])
-					}.disabled(store.stale || store.saving || store.pending != nil)
+					}.disabled(!store.canChangeCollections)
 				}
 				if let problem = model.problem {
 					ErrorPanelCard(error: problem) { model.problem = nil }
