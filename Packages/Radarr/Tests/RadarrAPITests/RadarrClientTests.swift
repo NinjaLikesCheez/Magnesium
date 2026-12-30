@@ -130,6 +130,77 @@ private func client(_ spy: Spy) throws -> RadarrClient {
 	}
 }
 
+@Suite struct MovieLookupClientTests {
+	@Test func titlePreservesPunctuationAndRemakes() async throws {
+		let spy = Spy(Data("""
+			[{"tmdbId":42,"title":"Harbor","year":1984,"originalTitle":"Port","collection":{"tmdbId":9}},
+			 {"tmdbId":43,"title":"Harbor","year":2025},{"tmdbId":42}]
+			""".utf8))
+		let term = "C++ & Café? #1 / 50%"
+		let query = try #require(MovieLookupQuery(.title, "  \(term)\n"))
+		let movies = try await client(spy).lookupMovies(query)
+		#expect(movies.map(\.tmdbId) == [42, 43])
+		#expect(movies.first?.originalTitle == "Port")
+		#expect(movies.first?.collection?.tmdbId == 9)
+		let requests = await spy.requests
+		let request = try #require(requests.first)
+		let url = try #require(request.url)
+		#expect(request.httpMethod == "GET")
+		#expect(request.value(forHTTPHeaderField: "X-Api-Key") == "synthetic")
+		#expect(url.path.hasSuffix("/radarr/api/v3/movie/lookup"))
+		#expect(url.query?.contains("%2B%2B") == true)
+		let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+		#expect(items == [URLQueryItem(name: "term", value: term)])
+	}
+
+	@Test func identifiersUseSingleResourceRoutes() async throws {
+		let spy = Spy(Data(#"{"id":0,"tmdbId":42,"imdbId":"tt0000042"}"#.utf8))
+		let api = try client(spy)
+		let tmdb = try #require(MovieLookupQuery(.tmdb, " 42 "))
+		let imdb = try #require(MovieLookupQuery(.imdb, "TT0000042"))
+		#expect(try await api.lookupMovies(tmdb).first?.tmdbId == 42)
+		#expect(try await api.lookupMovies(imdb).first?.tmdbId == 42)
+		let urls = await spy.requests.compactMap(\.url)
+		#expect(urls.map(\.lastPathComponent) == ["tmdb", "imdb"])
+		#expect(urls.compactMap(\.query) == ["tmdbId=42", "imdbId=tt0000042"])
+		let wrong = try #require(MovieLookupQuery(.tmdb, "43"))
+		await #expect(throws: RadarrError.invalidResponse) { try await api.lookupMovies(wrong) }
+	}
+
+	@Test func malformedIDsAreNotQueries() {
+		for value in ["", "-1", "+1", "0", "2147483648", "2.5", "1&x=3", "４"] {
+			#expect(MovieLookupQuery(.tmdb, value) == nil)
+		}
+		for value in ["1234567", "tt0000000", "tt123", "tt12x4567", "tt123456789", "tt1234567?"] {
+			#expect(MovieLookupQuery(.imdb, value) == nil)
+		}
+		#expect(MovieLookupQuery(.title, " \n") == nil)
+	}
+
+	@Test func missingIdentifierIsEmptyButFailedLibraryCheckIsNot() async throws {
+		let api = try client(Spy(Data(), status: 404))
+		let query = try #require(MovieLookupQuery(.imdb, "tt12345678"))
+		let matches = try await api.lookupMovies(query)
+		#expect(matches.isEmpty)
+		await #expect(throws: RadarrError.http(404)) { try await api.libraryMovie(tmdbId: 42) }
+	}
+
+	@Test func libraryMatchRequiresOneVerifiedIdentityOrEmptyArray() async throws {
+		let spy = Spy(Data(#"[{"id":9,"tmdbId":42}]"#.utf8))
+		let api = try client(spy)
+		#expect(try await api.libraryMovie(tmdbId: 42)?.id == 9)
+		let url = await spy.requests.first?.url
+		#expect(url?.lastPathComponent == "movie")
+		#expect(url?.query == "tmdbId=42")
+		await #expect(throws: RadarrError.invalidResponse) { try await api.libraryMovie(tmdbId: 43) }
+		#expect(try await client(Spy(Data("[]".utf8))).libraryMovie(tmdbId: 42) == nil)
+		for body in [#"[{"id":0,"tmdbId":42}]"#, #"[{"id":9,"tmdbId":42},{"id":10,"tmdbId":42}]"#] {
+			let invalid = try client(Spy(Data(body.utf8)))
+			await #expect(throws: RadarrError.invalidResponse) { try await invalid.libraryMovie(tmdbId: 42) }
+		}
+	}
+}
+
 @Suite struct RadarrClientTests {
 	@Test func detailReadsOnlyTheRequestedMovie() async throws {
 		let spy = Spy { request in
