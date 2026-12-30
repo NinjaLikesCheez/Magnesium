@@ -17,8 +17,15 @@ struct SeriesHeader: View {
 				overview: show.overview, artwork: artwork
 			)
 			ViewThatFits(in: .horizontal) {
-				HStack { controls }
-				VStack(alignment: .leading) { controls }
+				HStack {
+					monitorButton
+					Spacer(minLength: 8)
+					informationButton
+				}
+				VStack(alignment: .leading, spacing: 8) {
+					monitorButton
+					informationButton
+				}
 			}.padding(.horizontal, 20)
 		}.labelStyle(.titleAndIcon)
 	}
@@ -90,13 +97,15 @@ struct ArtworkDetailList<Header: View, Content: View>: View {
 }
 
 extension SeriesHeader {
-	@ViewBuilder private var controls: some View {
+	@ViewBuilder private var monitorButton: some View {
 		let busy = library.isMonitoring(show.id, .series(!show.monitored))
 		Button(action: toggle) {
 			Label(show.monitored ? "Monitored" : "Unmonitored", systemImage: show.monitored ? "bookmark.fill" : "bookmark")
 				.font(.subheadline).frame(minHeight: 44)
 		}.buttonStyle(.borderless).disabled(busy).actionProgress(busy, "Updating monitoring")
-		Spacer(minLength: 8)
+	}
+
+	private var informationButton: some View {
 		Button(action: information) {
 			Label("More Info", systemImage: "info.circle").font(.subheadline).frame(minHeight: 44)
 		}.buttonStyle(.borderless)

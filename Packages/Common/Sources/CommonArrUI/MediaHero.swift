@@ -161,6 +161,8 @@ public struct MediaHero<Backdrop: View, Cover: View>: View {
 			.padding(20)
 			.padding(.top, max(minimumInset, artwork?.barHeight ?? 0))
 			.frame(maxWidth: .infinity, minHeight: 350, alignment: .bottomLeading)
+			// Preserve the entire frame, including bar clearance, under a tight list-row proposal.
+			.fixedSize(horizontal: false, vertical: size.isAccessibilitySize)
 			.background {
 				if !pinned {
 					Color(white: 0.18).overlay { backdrop() }.clipped().accessibilityHidden(true)
@@ -181,6 +183,7 @@ public struct MediaHero<Backdrop: View, Cover: View>: View {
 			if let overview, !overview.isEmpty {
 				VStack(alignment: .leading, spacing: 0) {
 					Text(overview).font(.subheadline).lineLimit(expanded || size.isAccessibilitySize ? nil : 3)
+						.fixedSize(horizontal: false, vertical: size.isAccessibilitySize)
 						.frame(maxWidth: .infinity, alignment: .leading)
 						.background {
 							Text(overview).font(.subheadline).fixedSize(horizontal: false, vertical: true)
