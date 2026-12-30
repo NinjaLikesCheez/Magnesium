@@ -7,6 +7,7 @@ struct MovieLookup: View {
 	@Environment(\.scenePhase) private var phase
 	@Environment(\.dynamicTypeSize) private var size
 	@State private var model: Model
+	@FocusState private var searchFocused: Bool
 	private let covers: MovieCovers
 	private let name: String
 	private let detail: Movies.Detail
@@ -26,9 +27,31 @@ struct MovieLookup: View {
 				Text("TMDB ID").tag(MovieLookupQuery.Scope.tmdb)
 				Text("IMDb ID").tag(MovieLookupQuery.Scope.imdb)
 			}
+			.accessibilityIdentifier("movieLookup.scope")
 			#if os(iOS)
 				.pickerStyle(.menu)
 			#endif
+			// Movies already owns the navigation search field. Keep lookup input in the list.
+			HStack {
+				Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+				TextField(prompt, text: $model.text)
+					.accessibilityIdentifier("movieLookup.query")
+					.focused($searchFocused)
+					.autocorrectionDisabled()
+					#if os(iOS)
+						.textInputAutocapitalization(.never)
+						.keyboardType(model.scope == .tmdb ? .numbersAndPunctuation : .default)
+					#endif
+					.submitLabel(.search)
+					.onSubmit { searchFocused = false }
+				if !model.text.isEmpty {
+					Button("Clear search", systemImage: "xmark.circle.fill") {
+						model.text = ""
+						searchFocused = true
+					}
+					.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
+				}
+			}
 			#if !os(iOS)
 				if let problem = model.problem { errorCard(problem) }
 			#endif
@@ -50,7 +73,6 @@ struct MovieLookup: View {
 			}
 		}
 		.navigationTitle("Find a Movie")
-		.searchable(text: $model.text, prompt: "Title or ID")
 		.task(id: token) { await model.run(token) }
 		.navigationDestination(item: $model.destination) { destination in
 			switch destination {
@@ -64,6 +86,14 @@ struct MovieLookup: View {
 		#if os(iOS)
 			.panel(item: $model.problem) { errorCard($0) }
 		#endif
+	}
+
+	private var prompt: LocalizedStringKey {
+		switch model.scope {
+		case .title: "Movie title"
+		case .tmdb: "TMDB ID"
+		case .imdb: "IMDb ID"
+		}
 	}
 
 	private var guidance: Text {
