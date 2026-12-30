@@ -17,6 +17,25 @@ def check(*args):
 
 
 class ContractTests(unittest.TestCase):
+    def test_queue_read_contract(self):
+        spec = json.loads(SPEC.read_bytes())
+        queue = spec["paths"]["/api/v3/queue"]["get"]
+        params = {p["name"]: p["schema"] for p in queue["parameters"] if p["in"] == "query"}
+        for name in ("page", "pageSize"):
+            self.assertEqual(params[name]["type"], "integer")
+        for name in ("includeUnknownMovieItems", "includeMovie"):
+            self.assertEqual(params[name]["type"], "boolean")
+        response = queue["responses"]["200"]["content"]["application/json"]["schema"]
+        schemas = spec["components"]["schemas"]
+        page = schemas[response["$ref"].split("/")[-1]]["properties"]
+        self.assertEqual(page["records"]["items"]["$ref"], "#/components/schemas/QueueResource")
+        fields = schemas["QueueResource"]["properties"]
+        self.assertTrue(fields["movieId"]["nullable"])
+        self.assertEqual(fields["sizeleft"]["type"], "number")
+        self.assertEqual(fields["timeleft"]["format"], "date-span")
+        self.assertIn("delay", schemas["QueueStatus"]["enum"])
+        self.assertIn("importBlocked", schemas["TrackedDownloadState"]["enum"])
+
     def test_vendored_schema_matches_pin(self):
         result = check()
         self.assertEqual(result.returncode, 0, result.stderr)
