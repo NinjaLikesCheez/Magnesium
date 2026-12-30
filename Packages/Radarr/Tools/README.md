@@ -23,7 +23,8 @@ failures disclose neither the input nor its path.
 
 This detects changes to the pinned document, not new upstream releases or drift
 in handwritten Swift. The tests also check the API key header, system status
-and movie list response shapes. Pair new client mappings with synthetic Swift
+and movie list/detail response shapes, including the movie-scoped file, credit
+and extra queries. Pair new client mappings with synthetic Swift
 request and decoding tests. Use `X-Api-Key` only, not the query alternative
 advertised by the schema. Never use daemon exports or captured traffic here.
 
