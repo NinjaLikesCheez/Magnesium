@@ -127,7 +127,7 @@ import Testing
 	}
 
 	@Test func layoutRepairsInvalidOrderAndKeepsOneAvailableTab() throws {
-		#expect(RadarrTab.allCases == [.movies])
+		#expect(RadarrTab.allCases == [.movies, .calendar, .queue])
 		var layout = TabLayout(order: ["queue", "movies", "movies", "removed"], hidden: ["calendar"])
 		let data = try JSONEncoder().encode(layout)
 		layout = TabLayout.read(data, available: ["movies", "calendar", "queue"])
@@ -137,8 +137,11 @@ import Testing
 		layout.toggle("queue")
 		#expect(layout.visible == ["queue"])
 		let saved = try JSONEncoder().encode(layout)
-		#expect(TabLayout.read(saved).visible == ["movies"])
-		#expect(TabLayout.read(Data()).visible == ["movies"])
+		#expect(TabLayout.read(saved, available: ["movies"]).visible == ["movies"])
+		#expect(TabLayout.read(saved).visible == ["queue"])
+		#expect(TabLayout.read(Data()).visible == ["movies", "calendar", "queue"])
+		let legacy = try JSONEncoder().encode(TabLayout(order: ["movies"], hidden: []))
+		#expect(TabLayout.read(legacy).visible == ["movies", "calendar", "queue"])
 	}
 
 	private func configure(_ session: RadarrSession) async throws {

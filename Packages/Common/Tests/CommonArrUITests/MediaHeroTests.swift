@@ -11,6 +11,29 @@ import Testing
 	#expect(HeroFade.fadeStart(height: 0, caption: 500) == 0)
 }
 
+#if os(iOS)
+	@MainActor @Test func accessibilityHeroResistsRowCompressionAndReservesTheBar() throws {
+		let artwork = MediaHeroState()
+		artwork.barHeight = 120
+		let hero = MediaHero(
+			title: "The Tidal Atlas", facts: ["2013", "Ended", "Beacon", "48 min", "TV-PG"],
+			overview: "Two cartographers follow the winter tides to chart an island that appears for one night each year.",
+			artwork: artwork
+		) { Color.clear } poster: { Color.blue }
+		func height(proposed: CGFloat?) throws -> Int {
+			let renderer = ImageRenderer(content: hero.dynamicTypeSize(.accessibility2))
+			renderer.proposedSize = ProposedViewSize(width: 390, height: proposed)
+			return try #require(renderer.cgImage?.height)
+		}
+		let ideal = try height(proposed: nil)
+		let constrained = try height(proposed: 350)
+		#expect(constrained == ideal)
+		artwork.barHeight = 160
+		let tallerBar = try height(proposed: 350)
+		#expect(tallerBar == ideal + 40)
+	}
+#endif
+
 @MainActor @Test func heroCollapsesAtTheCurrentBarHeightAndReopensOnPull() {
 	let artwork = MediaHeroState()
 	artwork.barHeight = 110
