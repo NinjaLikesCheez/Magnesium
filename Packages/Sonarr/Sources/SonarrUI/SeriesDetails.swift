@@ -67,7 +67,6 @@ struct SeriesDetails: View {
 	private var client: Client { library.client }
 	@State private var search: SearchTarget?
 	@State private var navigation = Model()
-	@State private var artwork = SeriesArtwork()
 
 	@Observable @MainActor final class Model {
 		@CasePathable enum Destination: Hashable, Identifiable {
@@ -84,26 +83,15 @@ struct SeriesDetails: View {
 	private var current: Series { model.metadata ?? show }
 	var body: some View {
 		let groups = SeasonGroup.groups(show: current, episodes: model.episodes ?? [])
-		return List {
-			Section {
-				SeriesHeader(
-					show: current, library: library, toggle: { update(.series(!current.monitored)) },
-					information: { navigation.destination = .information }, artwork: artwork
-				)
-				.monitorSwipe(current.monitored, enabled: !library.isMonitoring(show.id, .series(!current.monitored))) {
-					update(.series(!current.monitored))
-				}
-				.listRowInsets(EdgeInsets())
-				.listRowBackground(Color.clear)
-
-				#if !os(tvOS)
-					.listRowSeparator(.hidden)
-				#endif
-
+		return ArtworkDetailList(title: current.title, fallback: "Series Details") { artwork in
+			SeriesHeader(
+				show: current, library: library, toggle: { update(.series(!current.monitored)) },
+				information: { navigation.destination = .information }, artwork: artwork
+			)
+			.monitorSwipe(current.monitored, enabled: !library.isMonitoring(show.id, .series(!current.monitored))) {
+				update(.series(!current.monitored))
 			}
-			#if os(iOS)
-				.listSectionMargins(.horizontal, 0)
-			#endif
+		} content: {
 			if let issue = model.metadataProblem { ProblemView(problem: issue) { retry = UUID() } }
 			if let issue = model.fileProblem { Section("Files") { ProblemView(problem: issue) { retry = UUID() } } }
 			if let issue = model.episodeProblem { Section("Episodes") { ProblemView(problem: issue) { retry = UUID() } } }
@@ -131,7 +119,6 @@ struct SeriesDetails: View {
 				LoadingRows("Loading episodes")
 			}
 		}
-		.seriesArtworkList(artwork, title: current.title, fallback: "Series Details")
 		.confirmSearch($search, library: library)
 		.navigationDestination(item: $navigation.destination) { destination in
 			switch destination {
@@ -257,17 +244,5 @@ struct SeriesDetails: View {
 
 	private func update(_ change: MonitorChange) {
 		Task { await library.apply(change, to: show.id, details: model) }
-	}
-}
-
-struct Still: View {
-	let url: URL
-	var body: some View {
-		PublicArtwork(url: url, maxPixels: 1080) { image in
-			image.resizable().scaledToFit()
-		} placeholder: {
-			Image(systemName: "photo")
-		}
-		.frame(maxHeight: 200).accessibilityHidden(true)
 	}
 }

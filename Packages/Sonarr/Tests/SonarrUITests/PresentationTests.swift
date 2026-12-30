@@ -72,3 +72,24 @@ import Testing
 	artwork.bottom = 460
 	#expect(!artwork.collapsed)
 }
+
+@Test func episodeHeaderFallsBackToNumberingWithoutRepeatingIt() throws {
+	let raw = #"{"id":1,"seasonNumber":0,"episodeNumber":3,"monitored":true,"hasFile":false,"title":"  "}"#
+	let episode = try JSONDecoder().decode(Episode.self, from: Data(raw.utf8))
+	let header = EpisodeHeaderInfo(episode: episode, series: "Sky", type: nil)
+	#expect(header.title == "S0E3")
+	#expect(header.facts == ["Sky"])
+	#expect(header.still == nil)
+}
+
+@Test func episodeHeaderPreservesDailyNumberingAndSkipsInvalidArtwork() throws {
+	let raw = """
+		{"id":2,"seasonNumber":1,"episodeNumber":4,"monitored":true,"hasFile":true,"title":"North",
+		"airDate":"2026-03-05","images":[{"url":"/local.jpg"},{"remoteUrl":"https://example.invalid/still.jpg"}]}
+		"""
+	let episode = try JSONDecoder().decode(Episode.self, from: Data(raw.utf8))
+	let header = EpisodeHeaderInfo(episode: episode, series: nil, type: "daily")
+	#expect(header.title == "North")
+	#expect(header.facts == ["S1E4 · 2026-03-05"])
+	#expect(header.still?.absoluteString == "https://example.invalid/still.jpg")
+}
