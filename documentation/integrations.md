@@ -29,6 +29,37 @@ Existing `radarr` previews retain their installation IDs and open setup. The roo
 
 Movies is the first tab. Add a `RadarrTab` case only with a working destination. The tab editor appears when there is more than one choice.
 
+### Read-only iPhone gate (#229)
+
+Run the Debug `MagnesiumTests/RadarrJourneyTests` suite before enabling writes. It is part of the Magnesium plan, not a standalone package test. The [hosted test](../Tests/RadarrJourneyTests.swift) mounts `AppView` in its own iPhone window and drives the installed SwiftUI models, not simulated taps. A Debug-only environment callback observes the models created by the real Radarr factory. The [test transport](../Tests/RadarrJourneyTransport.swift) owns the synthetic responses and generates the artwork. Neither fixture ships in the app.
+
+1. Use a disposable working copy with an unused simulator bundle ID and telemetry disabled as in [factory/check.sh](../factory/check.sh). Include uncommitted tests. Use an empty iPhone 17 simulator with iOS 26, no saved connections, English and standard text size. Never point the test host at a personal installation.
+2. From that copy, generate the project and run the focused gate. Use a fresh result path for each run. To run the integrated plan including the package suites, repeat without `-only-testing` and with a different result path.
+
+```sh
+xcodegen generate --spec project.yml
+xcodebuild test -project Magnesium.xcodeproj -scheme Magnesium -testPlan Magnesium \
+  -configuration Debug -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' \
+  -jobs 2 -parallel-testing-enabled NO -onlyUsePackageVersionsFromResolvedFile \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+  -only-testing:MagnesiumTests/RadarrJourneyTests -resultBundlePath Journey.xcresult
+xcrun xcresulttool export attachments --path Journey.xcresult --output-path JourneyAttachments
+```
+
+3. Inspect the numbered window captures in the test report. Both setups must be blank before credential entry. Amber shows **Solar Orchard** with an orange poster; Blue shows **Lunar Harbour** with a blue poster. Both use movie 7 and the same unversioned artwork routes. Amber retains its library offline, recovers on refresh and retries a single failed extras read. A suspended Amber detail request finishes only after switching to Blue and observing cancellation. Blue must still show its own detail. Sonarr opens its unconfigured root using its own vault account, then switching back restores Amber. Relaunch here means rebuilding the store, factories, sessions and window content against the same isolated defaults and in-memory Keychain, not restarting the OS process. Blue must reopen first, then Amber; check both details again.
+4. Inspect `amber.txt` and `blue.txt`. Each records accepted requests in arrival order, including retries. The required set below is an allowlist, **not** evidence of a run. Concurrent section order may vary. The transport checks the installation's generated credential, exact endpoint, query, headers and empty body before recording only the method and canonical path. Any rejection fails the test even if the UI recovers. No network fallback. Review only synthetic PNGs and these two text attachments for sharing, never the whole result bundle.
+
+```text
+GET /api/v3/system/status
+GET /api/v3/movie
+GET /api/v3/movie/7
+GET /api/v3/moviefile
+GET /api/v3/credit
+GET /api/v3/extrafile
+GET /api/v3/mediacover/7/poster.jpg
+GET /api/v3/mediacover/7/fanart.jpg
+```
+
 ## Integration artwork
 
 Each UI package bundles its own original PNGs. The images are unmodified copies from the upstream projects, linked here at the exact revisions used. Radarr supplies separate artwork for dark backgrounds. Torrents uses Deluge’s logo while Deluge is the supported client.

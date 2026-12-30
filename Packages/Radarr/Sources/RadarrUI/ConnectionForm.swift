@@ -4,6 +4,9 @@ import RadarrAPI
 import SwiftUI
 
 struct ConnectionForm: View {
+	#if DEBUG
+		@Environment(\.radarrScreen) private var screen
+	#endif
 	@State private var model: Model
 	@State private var confirming = false
 	let name: String
@@ -45,6 +48,9 @@ struct ConnectionForm: View {
 			#endif
 		}
 		.navigationTitle(name)
+		#if DEBUG
+			.onAppear { screen(.setup(model)) }
+		#endif
 		.confirmationDialog("Forget \(name)?", isPresented: $confirming, titleVisibility: .visible) {
 			Button("Forget", role: .destructive) { if model.forget() { changed() } }
 		} message: {

@@ -2,6 +2,19 @@ import Common
 import MagnesiumModule
 import SwiftUI
 
+#if DEBUG
+	// Hosted tests drive the same models installed by SwiftUI, including navigation and view-bound tasks.
+	enum RadarrScreen {
+		case setup(ConnectionForm.Model)
+		case movies(Movies.Model)
+		case detail(MovieDetail.Model)
+	}
+
+	extension EnvironmentValues {
+		@Entry var radarrScreen: @MainActor @Sendable (RadarrScreen) -> Void = { _ in }
+	}
+#endif
+
 extension ModuleDefinition {
 	public static var radarr: Self { radarr(defaults: .standard) }
 
@@ -29,6 +42,7 @@ extension ModuleDefinition {
 				}
 				invalidations.removeValue(forKey: id)?(true)
 				defaults.removeObject(forKey: TabLayout.key(id))
+				defaults.removeObject(forKey: MovieChoices.key(id))
 			},
 			make: { id in
 				let session = makeSession(id, store)
@@ -50,7 +64,11 @@ struct RadarrModule: MagnesiumFeatureModule {
 			case .setup:
 				ModuleStack(menu: menu) { ConnectionForm(session: session, name: name) }
 			case .tabs:
-				RadarrTabs(session: session, name: name, menu: menu, defaults: defaults)
+				RadarrTabs(id: session.installationID, menu: menu, defaults: defaults) {
+					Movies(session: session, name: name, defaults: defaults) { id, covers in
+						AnyView(MovieDetail(id: id, session: session, covers: covers).id(id))
+					}
+				}
 			}
 		}
 		.id(session.generation)

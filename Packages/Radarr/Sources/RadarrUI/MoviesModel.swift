@@ -1,0 +1,58 @@
+import Foundation
+import Observation
+import RadarrAPI
+
+extension Movies {
+	@Observable @MainActor final class Model {
+		let session: RadarrSession
+		private let generation: UUID
+		private let defaults: UserDefaults
+		private let key: String
+		private var request: UUID?
+		private(set) var movies: [MovieSummary]?
+		var covers: MovieCovers? { generation == session.generation ? session.covers : nil }
+		private(set) var revision = UUID()
+		private(set) var failed = false
+		var isStale: Bool { failed && movies != nil }
+		var problem: ConnectionForm.Model.Problem?
+		var selected: Int?
+		var search = ""
+		var choices: MovieChoices {
+			didSet {
+				guard generation == session.generation else { return }
+				defaults.set(try? JSONEncoder().encode(choices), forKey: key)
+			}
+		}
+
+		init(session: RadarrSession, defaults: UserDefaults) {
+			self.session = session
+			generation = session.generation
+			self.defaults = defaults
+			let key = MovieChoices.key(session.installationID)
+			self.key = key
+			choices =
+				defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(MovieChoices.self, from: $0) }
+				?? MovieChoices()
+		}
+
+		func refresh() async {
+			guard generation == session.generation, !Task.isCancelled else { return }
+			let token = UUID()
+			request = token
+			defer { if request == token { request = nil } }
+			do {
+				let snapshot = try await session.withClient { try await $0.movies() }
+				guard request == token, !Task.isCancelled, generation == session.generation else { return }
+				movies = snapshot
+				revision = UUID()
+				if let selected, !snapshot.contains(where: { $0.id == selected }) { self.selected = nil }
+				failed = false
+				problem = nil
+			} catch {
+				guard request == token, !Task.isCancelled, generation == session.generation else { return }
+				failed = true
+				problem = ConnectionForm.Model.Problem(error)
+			}
+		}
+	}
+}

@@ -80,18 +80,16 @@ struct TabEditor: View {
 	private func save(_ layout: TabLayout) { data = (try? JSONEncoder().encode(layout)) ?? Data() }
 }
 
-struct RadarrTabs: View {
-	let session: RadarrSession
-	let name: String
+struct RadarrTabs<Content: View>: View {
+	let movies: () -> Content
 	let menu: AnyView
 	@AppStorage private var data: Data
 	@State private var selected: RadarrTab
 
-	init(session: RadarrSession, name: String, menu: AnyView, defaults: UserDefaults) {
-		self.session = session
-		self.name = name
+	init(id: UUID, menu: AnyView, defaults: UserDefaults, @ViewBuilder movies: @escaping () -> Content) {
+		self.movies = movies
 		self.menu = menu
-		let key = TabLayout.key(session.installationID)
+		let key = TabLayout.key(id)
 		_data = AppStorage(wrappedValue: Data(), key, store: defaults)
 		let layout = TabLayout.read(defaults.data(forKey: key) ?? Data())
 		_selected = State(initialValue: layout.visible.first.flatMap(RadarrTab.init(rawValue:)) ?? .movies)
@@ -104,15 +102,7 @@ struct RadarrTabs: View {
 				Tab(tab.rawValue.capitalized, systemImage: tab.icon, value: tab) {
 					ModuleStack(menu: menu) {
 						switch tab {
-						case .movies:
-							ContentUnavailableView {
-								Label("Connection Saved", systemImage: "checkmark.circle")
-							} description: {
-								Text("Movie browsing isn’t available in this version.")
-							} actions: {
-								NavigationLink("Connection Settings") { ConnectionForm(session: session, name: name) }
-							}
-							.navigationTitle(name)
+						case .movies: movies()
 						}
 					}
 				}

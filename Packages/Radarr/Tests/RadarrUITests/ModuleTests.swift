@@ -51,16 +51,20 @@ import Testing
 			let session = RadarrSession(installationID: item.id, store: vault, transport: Probe())
 			try await configure(session)
 			defaults.set(Data([1]), forKey: TabLayout.key(item.id))
+			defaults.set(Data([1]), forKey: MovieChoices.key(item.id))
 		}
 		vault.locked = true
 		#expect(!host.remove(active.id))
 		#expect(host.selected === active)
 		#expect(defaults.data(forKey: TabLayout.key(active.id)) != nil)
+		#expect(defaults.data(forKey: MovieChoices.key(active.id)) != nil)
 		vault.locked = false
 		#expect(host.remove(active.id))
 		#expect(host.selected === other)
 		#expect(defaults.data(forKey: TabLayout.key(active.id)) == nil)
 		#expect(defaults.data(forKey: TabLayout.key(other.id)) != nil)
+		#expect(defaults.data(forKey: MovieChoices.key(active.id)) == nil)
+		#expect(defaults.data(forKey: MovieChoices.key(other.id)) != nil)
 		#expect(!RadarrSession(installationID: active.id, store: vault).isConfigured)
 		#expect(RadarrSession(installationID: other.id, store: vault).isConfigured)
 	}
