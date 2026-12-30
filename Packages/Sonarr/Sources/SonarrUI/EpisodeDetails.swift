@@ -34,6 +34,7 @@ struct EpisodeDetails: View {
 
 	var body: some View {
 		let info = EpisodeHeaderInfo(episode: episode, series: activitySeries?.title ?? seriesTitle, type: type)
+		let busy = library.isMonitoring(seriesID, .episodes([episode.id], !monitored))
 		return ArtworkDetailList(title: info.title, fallback: "Episode") { artwork in
 			SeriesArtworkHero(
 				id: seriesID, library: library, title: info.title, facts: info.facts,
@@ -44,10 +45,6 @@ struct EpisodeDetails: View {
 					HStack { availability }
 					VStack(alignment: .leading, spacing: 6) { availability }
 				}.padding(.vertical, 4).accessibilityElement(children: .combine)
-				let busy = library.isMonitoring(seriesID, .episodes([episode.id], !monitored))
-				Button(action: toggle) {
-					Label(monitored ? "Monitored" : "Unmonitored", systemImage: monitored ? "bookmark.fill" : "bookmark")
-				}.disabled(busy).actionProgress(busy, "Updating monitoring")
 					.monitorSwipe(monitored, enabled: !busy, action: toggle)
 			}
 			Section {
@@ -80,6 +77,11 @@ struct EpisodeDetails: View {
 				} else {
 					Text("Referenced file not found")
 				}
+			}
+		}
+		.toolbar {
+			ToolbarItem(placement: .primaryAction) {
+				Bookmark(busy: busy, monitored: monitored, subject: "episode", action: toggle)
 			}
 		}
 		.task(id: phase == .active ? retry : nil) {
