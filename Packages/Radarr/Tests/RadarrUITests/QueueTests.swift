@@ -155,20 +155,24 @@ private actor QueueTransport: RadarrTransport {
 		#expect(queue.selectedItem == nil)
 	}
 
-	@Test @MainActor func rewindToMiddleRebuildsThePrefixAndClearsRemovedInspection() async throws {
+	@Test(arguments: [false, true]) @MainActor
+	func rewindToMiddleRebuildsThePrefixAndClearsRemovedInspection(exactMultiple: Bool) async throws {
 		let first = #"{"page":1,"pageSize":2,"totalRecords":6,"records":[{"id":1},{"id":2}]}"#
 		let second = #"{"page":2,"pageSize":2,"totalRecords":6,"records":[{"id":3},{"id":4}]}"#
 		let third = #"{"page":3,"pageSize":2,"totalRecords":6,"records":[{"id":5},{"id":6}]}"#
 		let shifted = #"{"page":1,"pageSize":2,"totalRecords":5,"records":[{"id":2},{"id":3}]}"#
 		let rewind = #"{"page":2,"pageSize":2,"totalRecords":5,"records":[{"id":4},{"id":5}]}"#
 		let tail = #"{"page":3,"pageSize":2,"totalRecords":5,"records":[{"id":6}]}"#
-		let transport = QueueTransport([first, second, third, rewind, shifted, rewind, tail])
+		// Removing 1 and 6 leaves two full pages, even if the total still says five.
+		let transport = QueueTransport([first, second, third, rewind, shifted, rewind, exactMultiple ? rewind : tail])
 		let queue = try await model(transport)
 		for page in 1...3 { await queue.load(page: page) }
 		queue.selected = 1
 		try #require(queue.selectedItem?.id == 1)
 		await queue.load(page: 4)
-		#expect(queue.items?.map(\.id) == [2, 3, 4, 5, 6])
+		let expected = exactMultiple ? [2, 3, 4, 5] : [2, 3, 4, 5, 6]
+		#expect(queue.items?.map(\.id) == expected)
+		#expect(queue.failedPage == nil)
 		#expect(queue.selected == 1)
 		#expect(queue.selectedItem == nil)
 		#expect(queue.nextPage == nil)

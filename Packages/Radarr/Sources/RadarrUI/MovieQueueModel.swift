@@ -60,6 +60,7 @@ extension MovieQueue {
 				var rows = page == 1 ? [] : (items ?? [])
 				var indices = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($0.element.id, $0.offset) })
 				var more = false
+				var lastRebuiltIDs: [Int] = []
 				while true {
 					let result = try await session.withClient { [pageSize, number] client in
 						try await client.queue(page: number, pageSize: pageSize)
@@ -67,7 +68,13 @@ extension MovieQueue {
 					guard request == token, generation == session.generation, !Task.isCancelled else { return }
 					// A deletion can shift every page. Rebuild once, never probing the same boundary again.
 					if result.page < number {
-						guard !rebuilding || result.page == 1 else { throw RadarrError.invalidResponse }
+						if rebuilding, result.page != 1 {
+							// A full final page can be returned again for the next probe.
+							guard result.page == number - 1, result.records.map(\.id) == lastRebuiltIDs else {
+								throw RadarrError.invalidResponse
+							}
+							break
+						}
 						rows.removeAll()
 						indices.removeAll()
 						if !rebuilding { number = 1 }
@@ -86,6 +93,7 @@ extension MovieQueue {
 					let advanced = result.records.count == pageSize && rows.count > previous
 					more = !rebuilding && advanced
 					guard rebuilding, advanced, result.page == number, number + 1 < page else { break }
+					lastRebuiltIDs = result.records.map(\.id)
 					number += 1
 				}
 				nextPage = more ? page + 1 : nil
