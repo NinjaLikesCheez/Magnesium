@@ -11,15 +11,30 @@ extension RadarrClient {
 		case .movie(let id): try movieQuery(id)
 		case .rss: []
 		}
-		let rows: [ReleaseResult] = try await get("release", query: query)
+		let rows: [ReleaseRow] = try await get("release", query: query)
 		var seen = Set<ReleaseResult.ID>()
 		// Preserve Radarr's priority order if an indexer repeats a report.
-		return try rows.filter { row in
-			guard !row.guid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-				throw RadarrError.invalidResponse
-			}
-			return seen.insert(row.id).inserted
+		return rows.compactMap { row in
+			guard let result = row.result, seen.insert(result.id).inserted else { return nil }
+			return result
 		}
+	}
+}
+
+// Skip unidentified rows without inventing a cache key or suppressing other decoding errors.
+private struct ReleaseRow: Decodable, Sendable {
+	private enum CodingKeys: String, CodingKey { case guid }
+	let result: ReleaseResult?
+
+	init(from decoder: Decoder) throws {
+		let fields = try decoder.container(keyedBy: CodingKeys.self)
+		guard let guid = try fields.decodeIfPresent(String.self, forKey: .guid),
+			!guid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+		else {
+			result = nil
+			return
+		}
+		result = try ReleaseResult(from: decoder)
 	}
 }
 
