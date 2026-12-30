@@ -5,11 +5,13 @@ import SwiftUI
 enum RadarrTab: String, CaseIterable {
 	case movies
 	case queue
+	case history
 
 	var icon: String {
 		switch self {
 		case .movies: "film"
 		case .queue: "tray.and.arrow.down"
+		case .history: "clock.arrow.circlepath"
 		}
 	}
 }
@@ -108,6 +110,7 @@ struct RadarrTabs<Content: View>: View {
 						switch tab {
 						case .movies: movies()
 						case .queue: MovieQueue(session: session)
+						case .history: MovieHistory(session: session)
 						}
 					}
 				}

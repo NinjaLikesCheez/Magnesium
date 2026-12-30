@@ -42,6 +42,31 @@ outcome uncertain on such reads. Offer explicit local dismissal with a warning
 that the command may still run. Dismissal neither confirms cancellation nor
 replays a write; a new submission requires a separate action.
 
+## History (#245) · synthetic iPhone capture
+
+Use the DEBUG `HistoryCapture` preview in RadarrUI. Its in-memory Keychain
+and closed transport never contact Radarr. For the comparison, copy just
+`HistoryCapture.swift` into a disposable queue-only base checkout and use
+the same preview host, iPhone, locale, time zone, appearance and text size.
+Capture Movies and the pushed **Solar Orchard** Library section at the same
+scroll positions on both revisions. Label the base/head revisions and preview
+host. The following head-only states illustrate the journey, not a comparison:
+
+1. Open Queue once, then History. Capture the orphan Harbor and upgrade
+   alongside the grab. Compare Movies → Solar Orchard → Movie history: no
+   Harbor. Check the labels in VoiceOver and at accessibility text sizes.
+2. Inspect Grabbed → Mark download failed. Capture the Blue Cinema warning,
+   cancel and check nothing changed. Confirm once in the fixture, inspect
+   the linked failure, then return to the tab and refresh Queue and History.
+3. Repeat with **History · lost reply**. The report remains unconfirmed even
+   though the failure appears. Refresh and switch timelines: no second POST.
+   Check regular width, Reduce Motion and dark appearance separately.
+
+Run `HistoryClientTests`, `HistoryTests`, `QueueTests` and `ModuleTests` in
+the Radarr test bundles and the integrated iPhone plan. Do not relax the
+read-only hosted journey's request allowlist. Inspect captures for private
+content; never attach setup, request logs, or a real installation.
+
 ## Reviewing a release update (manual, online)
 
 Resolve the chosen release tag to a commit and download the public files into

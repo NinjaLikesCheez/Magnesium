@@ -1,0 +1,156 @@
+import Foundation
+import RadarrAPI
+import Testing
+
+@testable import RadarrUI
+
+private actor HistoryTransport: RadarrTransport {
+	var pages: [String?]
+	var status: Int
+	private(set) var writes: [String] = []
+	private(set) var queueReads = 0
+	init(_ pages: [String?], status: Int = 200) {
+		self.pages = pages
+		self.status = status
+	}
+
+	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+		let url = try #require(request.url)
+		let body: String
+		var code = 200
+		switch url.lastPathComponent {
+		case "status": return try await Probe().send(request)
+		case "history":
+			#expect(request.httpMethod == "GET")
+			guard !pages.isEmpty, let page = pages.removeFirst() else { throw URLError(.timedOut) }
+			body = page
+		case "queue":
+			#expect(request.httpMethod == "GET")
+			queueReads += 1
+			body = #"{"page":1,"pageSize":50,"totalRecords":0,"records":[]}"#
+		default:
+			#expect(request.httpMethod == "POST")
+			writes.append(url.lastPathComponent)
+			if status == 0 { throw URLError(.timedOut) }
+			code = status
+			body = "{}"
+		}
+		let response = try #require(HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: nil))
+		return (Data(body.utf8), response)
+	}
+}
+
+@MainActor @Suite struct HistoryTests {
+	private let grab = #"{"id":9,"movieId":7,"movie":{"id":7,"title":"Dawn"},"downloadId":"A","eventType":"grabbed"}"#
+	private let failed = #"{"id":10,"movieId":7,"downloadId":"A","eventType":"downloadFailed"}"#
+	private let orphan = #"{"id":8,"sourceTitle":"Harbor","eventType":"future"}"#
+
+	private func page(_ records: [String], number: Int = 1, total: Int = 3) -> String {
+		let rows = records.joined(separator: ",")
+		return "{\"page\":\(number),\"pageSize\":2,\"totalRecords\":\(total),\"records\":[\(rows)]}"
+	}
+
+	private func model(_ transport: HistoryTransport) async throws -> MovieHistory.Model {
+		let session = RadarrSession(installationID: UUID(), store: VaultDouble(), transport: transport)
+		let editor = ConnectionForm.Model(session: session)
+		editor.address = "https://server.invalid/movies"
+		editor.secret = UUID().uuidString
+		await editor.test()
+		try #require(editor.save())
+		return MovieHistory.Model(session: session, pageSize: 2)
+	}
+
+	@Test func shiftedPagesRestartAtNewestAndPreserveOrphans() async throws {
+		let transport = HistoryTransport([
+			page([grab, orphan]), nil, page([orphan, #"{"id":6}"#], number: 2, total: 4),
+			page([failed, grab], total: 4), page([orphan], number: 2, total: 4),
+		])
+		let history = try await model(transport)
+		await history.load()
+		#expect(history.items?.last?.heading == "Harbor")
+		#expect(history.items?.last?.label == "Other activity")
+		#expect(history.canMark(9))
+		#expect(!history.canMark(8))
+		await history.load(page: 2)
+		#expect(history.failedPage == 2)
+		#expect(history.items?.map(\.id) == [9, 8])
+		#expect(!history.canMark(9))
+		await history.load(page: 2)
+		#expect(history.items?.map(\.id) == [10, 9])
+		#expect(history.related(to: 9).map(\.id) == [10])
+		#expect(!history.canMark(9))
+		await history.load(page: 2)
+		#expect(history.items?.map(\.id) == [10, 9, 8])
+		#expect(history.nextPage == nil)
+	}
+
+	@Test(arguments: [200, 0, 403]) func markingReconcilesWithoutReplay(status: Int) async throws {
+		let transport = HistoryTransport([page([grab]), page([grab]), page([failed, grab])], status: status)
+		let history = try await model(transport)
+		let queue = MovieQueue.Model(session: history.session)
+		await queue.load()
+		await history.load()
+		let event = try #require(history.items?.first)
+		await history.markFailed(event)
+		#expect(await transport.writes == ["9"])
+		if status == 403 {
+			#expect(history.problem == .key)
+			#expect(history.canMark(9))
+			#expect(history.outcome(9) == nil)
+			return
+		}
+		#expect(await transport.queueReads == 2)
+		#expect(history.outcome(9) == (status == 0 ? .uncertain : .accepted))
+		#expect(!history.canMark(9))
+		let other = MovieHistory.Model(session: history.session, movieID: 7, pageSize: 2)
+		await other.load()
+		#expect(other.outcome(9) == history.outcome(9))
+		#expect(other.related(to: 9).map(\.id) == [10])
+		await other.markFailed(event)
+		await history.markFailed(event)
+		#expect(await transport.writes == ["9"])
+	}
+
+	@Test func failedReconciliationKeepsSelectionAndRetryIsReadOnly() async throws {
+		let transport = HistoryTransport([page([grab]), nil, page([failed])], status: 0)
+		let history = try await model(transport)
+		await history.load()
+		history.selected = 9
+		let event = try #require(history.snapshot)
+		await history.markFailed(event)
+		#expect(history.stale)
+		#expect(history.failedPage == 1)
+		#expect(history.problem == .offline)
+		#expect(history.outcome(9) == .uncertain)
+		await history.load()
+		#expect(history.selected == 9)
+		#expect(history.snapshot?.id == 9)
+		#expect(history.related(to: 9).map(\.id) == [10])
+		#expect(!history.stale)
+		#expect(await transport.writes == ["9"])
+	}
+
+	@Test func cannotConfirmAfterConnectionReplacementOrAgainstAnOrphan() async throws {
+		let missing = #"{"id":11,"movieId":7,"eventType":"grabbed"}"#
+		let transport = HistoryTransport([page([grab, missing])])
+		let history = try await model(transport)
+		await history.load()
+		let events = try #require(history.items)
+		await history.markFailed(events[1])
+		history.session.invalidateForRemoval(removed: true)
+		await history.markFailed(events[0])
+		#expect(await transport.writes.isEmpty)
+	}
+
+	@Test func distinctEventsNeverCollapseByDownloadID() async throws {
+		let other = #"{"id":12,"movieId":4,"downloadId":"A","eventType":"downloadFailed"}"#
+		let upgrade = #"{"id":6,"movieId":7,"eventType":"movieFileDeleted","data":{"Reason":"Upgrade"}}"#
+		let history = try await model(HistoryTransport([page([other, grab]), page([upgrade], number: 2)]))
+		await history.load()
+		await history.load(page: 2)
+		#expect(history.items?.map(\.id) == [12, 9, 6])
+		#expect(history.related(to: 9).isEmpty)
+		#expect(history.canMark(9))
+		#expect(history.items?.last?.label == "File deleted for upgrade")
+	}
+}

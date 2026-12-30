@@ -15,6 +15,10 @@ import SwiftUI
 	}
 #endif
 
+extension EnvironmentValues {
+	@Entry var radarrInstallationName = "Radarr"
+}
+
 extension ModuleDefinition {
 	public static var radarr: Self { radarr(defaults: .standard) }
 
@@ -69,6 +73,7 @@ struct RadarrModule: MagnesiumFeatureModule {
 						AnyView(MovieDetail(id: id, session: session, covers: covers).id(id))
 					}
 				}
+				.environment(\.radarrInstallationName, name)
 				.modifier(CommandObservation(commands: session.commands))
 			}
 		}

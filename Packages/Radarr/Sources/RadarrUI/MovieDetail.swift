@@ -115,6 +115,11 @@ struct MovieDetail: View {
 			LabeledContent("Availability", value: availability ?? "Unknown")
 			let present = model.fileSnapshot.present
 			LabeledContent("Movie file", value: present.map { $0 ? "On disk" : "Missing file" } ?? "Unknown")
+			NavigationLink {
+				MovieHistory(session: session, movieID: id)
+			} label: {
+				Label("Movie history", systemImage: "clock.arrow.circlepath")
+			}
 			if let collection = movie.metadata.collection {
 				if let title = collection.title, !title.isEmpty {
 					LabeledContent("Collection", value: title)
