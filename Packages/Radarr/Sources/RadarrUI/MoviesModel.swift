@@ -5,6 +5,7 @@ import RadarrAPI
 extension Movies {
 	@Observable @MainActor final class Model {
 		let session: RadarrSession
+		let saved: SavedMovieFilters.Model
 		private let generation: UUID
 		private let defaults: UserDefaults
 		private let key: String
@@ -26,6 +27,7 @@ extension Movies {
 
 		init(session: RadarrSession, defaults: UserDefaults) {
 			self.session = session
+			saved = SavedMovieFilters.Model(session: session)
 			generation = session.generation
 			self.defaults = defaults
 			let key = MovieChoices.key(session.installationID)
@@ -53,6 +55,7 @@ extension Movies {
 				failed = true
 				problem = ConnectionForm.Model.Problem(error)
 			}
+			if saved.active != nil { await saved.refresh() }
 		}
 	}
 }

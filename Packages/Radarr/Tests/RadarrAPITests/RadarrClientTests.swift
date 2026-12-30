@@ -34,6 +34,84 @@ private func client(_ spy: Spy) throws -> RadarrClient {
 		apiKey: { "synthetic" }, transport: spy)
 }
 
+@Suite struct MovieFilterClientTests {
+	private let rules = #"[{"key":"monitored","type":"equal","value":[false]},"#
+		+ #"{"key":"year","type":"greaterThan","value":[2000]}]"#
+
+	@Test func movieScopeAndTypedWrites() async throws {
+		let resource = #"{"id":8,"type":"movieIndex","label":"Later","filters":\#(rules)}"#
+		let list = #"[{"id":9,"type":"discoverMovie","filters":null},\#(resource)]"#
+		let items = try await client(Spy(Data(list.utf8))).movieFilters()
+		#expect(items.map(\.id) == [8])
+		let filter = try #require(items.first)
+		let create = Spy(Data(resource.utf8), status: 201)
+		let saved = try await client(create).saveMovieFilter(label: "Later", rules: filter.filters, replacing: nil)
+		#expect(saved == filter)
+		let update = Spy(Data(resource.utf8), status: 202)
+		_ = try await client(update).saveMovieFilter(label: "Later", rules: filter.filters, replacing: filter)
+		let remove = Spy(Data())
+		try await client(remove).deleteMovieFilter(filter)
+		let created = await create.requests
+		let updated = await update.requests
+		let requests = await created + updated + remove.requests
+		#expect(requests.map(\.httpMethod) == ["POST", "PUT", "DELETE"])
+		for (index, request) in requests.enumerated() {
+			let path = "/radarr/api/v3/customfilter" + (index == 0 ? "" : "/8")
+			#expect(request.url?.path.hasSuffix(path) == true)
+			#expect(request.url?.query == nil)
+			if index == 2 { #expect(request.httpBody == nil); continue }
+			let body = try JSONSerialization.jsonObject(with: #require(request.httpBody)) as? NSDictionary
+			let expected = try JSONSerialization.jsonObject(with: Data(resource.utf8)) as? NSDictionary
+			let payload = try #require(expected?.mutableCopy() as? NSMutableDictionary)
+			if index == 0 { payload.removeObject(forKey: "id") }
+			#expect(body == payload)
+		}
+	}
+
+	@Test func unknownRootPropertiesAndMultipleValuesPreventLossyUpdates() async throws {
+		let list = """
+			[{"id":2,"type":"movieIndex","label":"Later","filters":\(rules),"future":true},
+			{"id":3,"type":"movieIndex","label":"Either","filters":[{"key":"year","type":"equal","value":[1999,2000]}]}]
+			"""
+		let items = try await client(Spy(Data(list.utf8))).movieFilters()
+		#expect(items.map(\.supported) == [false, false])
+	}
+
+	@Test func mismatchedIdentityIsUncertain() async throws {
+		let resource = #"{"id":8,"type":"movieIndex","label":"Later","filters":\#(rules)}"#
+		let items = try await client(Spy(Data("[\(resource)]".utf8))).movieFilters()
+		let original = try #require(items.first)
+		let spy = Spy(Data(resource.replacingOccurrences(of: "8", with: "9").utf8), status: 202)
+		let api = try client(spy)
+		await #expect(throws: RadarrWriteError.uncertain) {
+			try await api.saveMovieFilter(label: "Later", rules: original.filters, replacing: original)
+		}
+		#expect(await spy.requests.count == 1)
+	}
+
+	@Test(arguments: [#""future""#, #""equal""#])
+	func opaqueClausesCannotBeOverwritten(_ operation: String) async throws {
+		let body = """
+		[{"id":1,"type":"movieIndex","label":"Later","filters":[
+		{"key":"monitored","type":\(operation),"value":[true],"future":{"list":[null,1.25]}}]}]
+		"""
+		let spy = Spy(Data(body.utf8))
+		let api = try client(spy)
+		let items = try await api.movieFilters()
+		let original = try #require(items.first)
+		#expect(!original.supported)
+		let data = try JSONEncoder().encode(original.filters)
+		let roundTrip = try JSONSerialization.jsonObject(with: data) as? NSArray
+		let objects = try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [[String: Any]]
+		#expect(roundTrip == objects?.first?["filters"] as? NSArray)
+		let valid = try JSONDecoder().decode([MovieRule].self, from: Data(rules.utf8))
+		await #expect(throws: RadarrError.validation) {
+			try await api.saveMovieFilter(label: "New", rules: valid, replacing: original)
+		}
+		#expect(await spy.requests.count == 1)
+	}
+}
+
 @Suite struct CommandClientTests {
 	@Test func submitsOnlyExplicitSelectionAndReadsByID() async throws {
 		let body = #"{"name":"MoviesSearch","id":42,"status":"queued","body":{"movieIds":[9,3]}}"#
