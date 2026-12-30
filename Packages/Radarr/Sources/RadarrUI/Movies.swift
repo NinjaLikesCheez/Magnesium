@@ -62,6 +62,13 @@ struct Movies: View {
 		#endif
 		.searchable(text: $model.search, prompt: "Titles and aliases")
 		.toolbar {
+			if let detail, let covers = model.covers {
+				NavigationLink {
+					MovieLookup(session: model.session, name: name, covers: covers, detail: detail)
+				} label: {
+					Label("Find a Movie", systemImage: "magnifyingglass.circle")
+				}
+			}
 			if model.isStale {
 				Button("Showing cached movies. Retry", systemImage: "exclamationmark.triangle") { retry = UUID() }
 			}
@@ -72,6 +79,7 @@ struct Movies: View {
 					Text("Largest First").tag(MovieChoices.Order.size)
 				}
 				Button("Refresh", systemImage: "arrow.clockwise") { retry = UUID() }
+				NavigationLink("Root Folders") { RootFolders(model: model.session.rootFolders, name: name) }
 				NavigationLink("Connection Settings") { ConnectionForm(session: model.session, name: name) }
 			}
 		}

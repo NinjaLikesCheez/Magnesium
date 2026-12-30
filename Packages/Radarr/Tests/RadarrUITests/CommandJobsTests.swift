@@ -171,7 +171,7 @@ private struct ManualTick: Sendable {
 		#expect(await spy.calls == ["POST command", "GET 7", "DELETE 7"])
 	}
 
-	@Test(arguments: [CommandSpy.Reply.timeout, .http(202)])
+	@Test(arguments: [CommandSpy.Reply.timeout, .http(202), .http(409)])
 	private func staleQueueAllowsExplicitLocalDismissal(_ reply: CommandSpy.Reply) async throws {
 		let spy = CommandSpy([.status("queued"), reply, .status("queued"), .status("queued")])
 		let session = try await configured(spy)
@@ -182,9 +182,12 @@ private struct ManualTick: Sendable {
 		jobs.dismiss(queued)
 		await jobs.cancel(queued)
 		let uncertain = try #require(jobs.jobs[request])
+		#expect(uncertain.state == .cancellationUncertain)
+		#expect(uncertain.canDismiss && uncertain.needsObservation)
 		await jobs.reconcile(uncertain)
 		let stale = try #require(jobs.jobs[request])
 		#expect(stale.state == .cancellationUncertain)
+		#expect(stale.canDismiss && stale.needsObservation)
 		#expect(!stale.canCancel)
 		await jobs.cancel(stale)
 		await jobs.submit(request)
@@ -207,8 +210,9 @@ private struct ManualTick: Sendable {
 		#expect(jobs.refreshID == original)
 	}
 
-	@Test func ambiguousCancellationOnlyRetriesReads() async throws {
-		let spy = CommandSpy([.status("queued"), .timeout, .status("queued"), .status("cancelled")])
+	@Test(arguments: [CommandSpy.Reply.timeout, .http(409)])
+	private func ambiguousCancellationOnlyRetriesReads(_ reply: CommandSpy.Reply) async throws {
+		let spy = CommandSpy([.status("queued"), reply, .status("queued"), .status("cancelled")])
 		let session = try await configured(spy)
 		let jobs = session.commands
 		await jobs.submit(request)
@@ -220,6 +224,7 @@ private struct ManualTick: Sendable {
 		await jobs.cancel(uncertain)
 		await jobs.reconcile(uncertain)
 		#expect(jobs.jobs[request]?.state == .cancelled)
+		#expect(jobs.observationID == nil)
 		#expect(await spy.calls == ["POST command", "DELETE 7", "GET 7", "GET 7"])
 	}
 

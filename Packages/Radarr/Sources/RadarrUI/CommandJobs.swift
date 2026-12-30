@@ -92,7 +92,9 @@ struct CommandJob: Identifiable, Equatable {
 				wake = UUID()
 				return
 			}
-			jobs[job.request]?.state = error is RadarrWriteError ? .cancellationUncertain : .unavailable
+			// A conflict can race a start or removal. A stale queued row cannot resolve it.
+			let uncertain = error is RadarrWriteError || (error as? RadarrError) == .http(409)
+			jobs[job.request]?.state = uncertain ? .cancellationUncertain : .unavailable
 			if let current = jobs[job.request] { await reconcile(current) }
 			wake = UUID()
 		}

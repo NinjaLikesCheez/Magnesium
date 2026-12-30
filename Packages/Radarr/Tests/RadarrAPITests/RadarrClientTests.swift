@@ -34,6 +34,42 @@ private func client(_ spy: Spy) throws -> RadarrClient {
 		apiKey: { "synthetic" }, transport: spy)
 }
 
+@Suite struct RootClientTests {
+	@Test(arguments: [#"\\archive\A + B\"#, #"X:\Media\"#, "/media/A + B/#?&%/"])
+	func preservesOpaquePaths(_ path: String) async throws {
+		let body = #"{"parent":"","directories":[{"type":"drive","path":"X:\\"},{"type":"file","path":"x"}]}"#
+		let spy = Spy(Data(body.utf8))
+		let listing = try await client(spy).folders(at: path)
+		#expect(listing.parent == "")
+		#expect(listing.directories.map(\.path) == [#"X:\"#])
+		let url = try #require(await spy.requests.first?.url)
+		#expect(url.path.hasSuffix("/radarr/api/v3/filesystem"))
+		let items = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+		#expect(items.contains(URLQueryItem(name: "path", value: path)))
+		#expect(items.contains(URLQueryItem(name: "allowFoldersWithoutTrailingSlashes", value: "true")))
+		#expect(url.query?.contains("+") == false)
+	}
+
+	@Test func onlySendsPathAndDeletesConfigurationByID() async throws {
+		let body = #"{"id":9,"path":"/Movies","accessible":true,"unmappedFolders":[{"name":"Example"}]}"#
+		let spy = Spy(Data(body.utf8), status: 201)
+		let api = try client(spy)
+		let root = try await api.addRootFolder(path: "/Movies/")
+		#expect(root.freeSpace == nil)
+		#expect(root.unmappedFolders?.first?.name == "Example")
+		try await api.removeRootFolder(id: root.id)
+		await #expect(throws: RadarrError.validation) { try await api.removeRootFolder(id: -1) }
+		await #expect(throws: RadarrError.validation) { try await api.addRootFolder(path: "  ") }
+		let requests = await spy.requests
+		#expect(requests.map(\.httpMethod) == ["POST", "DELETE"])
+		let payload = try JSONDecoder().decode([String: String].self, from: #require(requests.first?.httpBody))
+		#expect(payload == ["path": "/Movies/"])
+		#expect(requests.last?.url?.path.hasSuffix("/rootfolder/9") == true)
+		#expect(requests.last?.url?.query == nil)
+		#expect(requests.last?.httpBody == nil)
+	}
+}
+
 @Suite struct MovieMonitoringClientTests {
 	@Test func unmonitorOnlyTouchesTheMovieAndKeepsTheFile() async throws {
 		let fresh = #"{"id":9,"monitored":true,"minimumAvailability":"inCinemas","movieFileId":31,"tags":[7]}"#
@@ -199,7 +235,175 @@ private func client(_ spy: Spy) throws -> RadarrClient {
 	}
 }
 
+@Suite struct MovieAddClientTests {
+	private func add(_ spy: Spy, monitor: MovieMonitor = .movieOnly, search: Bool = false) async throws -> MovieSummary {
+		let source = #"{"id":91,"tmdbId":42,"title":"Harbor","year":1984,"collection":{"tmdbId":2},"path":"ignore"}"#
+		let movie = try JSONDecoder().decode(LookupMovie.self, from: Data(source.utf8))
+		let root = try JSONDecoder().decode(RootFolder.self, from: Data(#"{"id":3,"path":"/A + B","accessible":true}"#.utf8))
+		return try await client(spy).addMovie(movie, root: root, profile: 4, tags: [8, 3],
+			options: .init(availability: .inCinemas, monitor: monitor, searchForMovie: search))
+	}
+
+	@Test(arguments: MovieMonitor.allCases, [true, false])
+	func oneExplicitPayload(_ monitor: MovieMonitor, _ search: Bool) async throws {
+		let spy = Spy(Data(#"{"id":9,"tmdbId":42}"#.utf8), status: 201)
+		let result = try await add(spy, monitor: monitor, search: search)
+		#expect(result.id == 9)
+		let calls = await spy.requests
+		#expect(calls.map(\.httpMethod) == ["POST"])
+		let request = try #require(calls.first)
+		#expect(request.url?.path.hasSuffix("/radarr/api/v3/movie") == true)
+		#expect(request.url?.query == nil)
+		let body = try JSONSerialization.jsonObject(with: #require(request.httpBody)) as? NSDictionary
+		let expected: NSDictionary = [
+			"tmdbId": 42, "title": "Harbor", "year": 1984, "rootFolderPath": "/A + B",
+			"qualityProfileId": 4, "tags": [3, 8], "monitored": monitor != .none, "minimumAvailability": "inCinemas",
+			"addOptions": ["monitor": monitor.rawValue, "searchForMovie": search] as [String: Any],
+		]
+		#expect(body == expected)
+	}
+
+	@Test(arguments: [201, 202, 404, 500])
+	func wrongIdentityOrUnexpectedStatusIsUncertain(_ status: Int) async throws {
+		let body = status == 201 ? #"{"id":9,"tmdbId":43}"# : #"{"id":9,"tmdbId":42}"#
+		let spy = Spy(Data(body.utf8), status: status)
+		await #expect(throws: RadarrWriteError.uncertain) { try await add(spy) }
+		#expect(await spy.requests.count == 1)
+	}
+}
+
+@Suite struct MovieLookupClientTests {
+	@Test func titlePreservesPunctuationAndRemakes() async throws {
+		let spy = Spy(Data("""
+			[{"tmdbId":42,"title":"Harbor","year":1984,"originalTitle":"Port","collection":{"tmdbId":9}},
+			 {"tmdbId":43,"title":"Harbor","year":2025},{"tmdbId":42}]
+			""".utf8))
+		let term = "C++ & Café? #1 / 50%"
+		let query = try #require(MovieLookupQuery(.title, "  \(term)\n"))
+		let movies = try await client(spy).lookupMovies(query)
+		#expect(movies.map(\.tmdbId) == [42, 43])
+		#expect(movies.first?.originalTitle == "Port")
+		#expect(movies.first?.collection?.tmdbId == 9)
+		let requests = await spy.requests
+		let request = try #require(requests.first)
+		let url = try #require(request.url)
+		#expect(request.httpMethod == "GET")
+		#expect(request.value(forHTTPHeaderField: "X-Api-Key") == "synthetic")
+		#expect(url.path.hasSuffix("/radarr/api/v3/movie/lookup"))
+		#expect(url.query?.contains("%2B%2B") == true)
+		let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+		#expect(items == [URLQueryItem(name: "term", value: term)])
+	}
+
+	@Test func identifiersUseSingleResourceRoutes() async throws {
+		let spy = Spy(Data(#"{"id":0,"tmdbId":42,"imdbId":"tt0000042"}"#.utf8))
+		let api = try client(spy)
+		let tmdb = try #require(MovieLookupQuery(.tmdb, " 42 "))
+		let imdb = try #require(MovieLookupQuery(.imdb, "TT0000042"))
+		#expect(try await api.lookupMovies(tmdb).first?.tmdbId == 42)
+		#expect(try await api.lookupMovies(imdb).first?.tmdbId == 42)
+		let urls = await spy.requests.compactMap(\.url)
+		#expect(urls.map(\.lastPathComponent) == ["tmdb", "imdb"])
+		#expect(urls.compactMap(\.query) == ["tmdbId=42", "imdbId=tt0000042"])
+		let wrong = try #require(MovieLookupQuery(.tmdb, "43"))
+		await #expect(throws: RadarrError.invalidResponse) { try await api.lookupMovies(wrong) }
+	}
+
+	@Test func malformedIDsAreNotQueries() {
+		for value in ["", "-1", "+1", "0", "2147483648", "2.5", "1&x=3", "４"] {
+			#expect(MovieLookupQuery(.tmdb, value) == nil)
+		}
+		for value in ["1234567", "tt0000000", "tt123", "tt12x4567", "tt123456789", "tt1234567?"] {
+			#expect(MovieLookupQuery(.imdb, value) == nil)
+		}
+		#expect(MovieLookupQuery(.title, " \n") == nil)
+	}
+
+	@Test func missingIdentifierIsEmptyButFailedLibraryCheckIsNot() async throws {
+		let api = try client(Spy(Data(), status: 404))
+		let query = try #require(MovieLookupQuery(.imdb, "tt12345678"))
+		let matches = try await api.lookupMovies(query)
+		#expect(matches.isEmpty)
+		await #expect(throws: RadarrError.http(404)) { try await api.libraryMovie(tmdbId: 42) }
+	}
+
+	@Test func libraryMatchRequiresOneVerifiedIdentityOrEmptyArray() async throws {
+		let spy = Spy(Data(#"[{"id":9,"tmdbId":42}]"#.utf8))
+		let api = try client(spy)
+		#expect(try await api.libraryMovie(tmdbId: 42)?.id == 9)
+		let url = await spy.requests.first?.url
+		#expect(url?.lastPathComponent == "movie")
+		#expect(url?.query == "tmdbId=42")
+		await #expect(throws: RadarrError.invalidResponse) { try await api.libraryMovie(tmdbId: 43) }
+		#expect(try await client(Spy(Data("[]".utf8))).libraryMovie(tmdbId: 42) == nil)
+		for body in [#"[{"id":0,"tmdbId":42}]"#, #"[{"id":9,"tmdbId":42},{"id":10,"tmdbId":42}]"#] {
+			let invalid = try client(Spy(Data(body.utf8)))
+			await #expect(throws: RadarrError.invalidResponse) { try await invalid.libraryMovie(tmdbId: 42) }
+		}
+	}
+}
+
+@Suite struct ReleaseCalendarClientTests {
+	@Test func usesCivilBoundsAndHeaderOnly() async throws {
+		let spy = Spy(Data(#"[{"id":9,"digitalRelease":"2026-03-08T00:00:00Z","tags":[3]}]"#.utf8))
+		let start = try Date("2026-03-08T08:00:00Z", strategy: .iso8601)
+		let end = try Date("2026-03-09T07:00:00Z", strategy: .iso8601)
+		let zone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+		let rows = try await client(spy).calendar(start..<end, timeZone: zone)
+		#expect(rows.first?.digitalRelease == "2026-03-08T00:00:00Z")
+		#expect(rows.first?.tags == [3])
+		let requests = await spy.requests
+		let request = try #require(requests.first)
+		#expect(request.httpMethod == "GET")
+		#expect(request.value(forHTTPHeaderField: "X-Api-Key") == "synthetic")
+		let url = try #require(request.url)
+		#expect(url.path == "/media box/radarr/api/v3/calendar")
+		#expect(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems == [
+			URLQueryItem(name: "start", value: "2026-03-08T00:00:00Z"),
+			URLQueryItem(name: "end", value: "2026-03-09T00:00:00Z"),
+			URLQueryItem(name: "unmonitored", value: "true"),
+		])
+	}
+
+	@Test(arguments: [#"[{"id":0}]"#, #"[{"id":1},{"id":1}]"#, #"[{"id":2147483648}]"#])
+	func rejectsAmbiguousMovieIDs(_ body: String) async throws {
+		let api = try client(Spy(Data(body.utf8)))
+		let start = Date(timeIntervalSince1970: 0)
+		await #expect(throws: RadarrError.invalidResponse) {
+			try await api.calendar(start..<start.addingTimeInterval(86400), timeZone: .gmt)
+		}
+	}
+
+	@Test func tagLookup() async throws {
+		let spy = Spy(Data(#"[{"id":3,"label":"Festival"}]"#.utf8))
+		let tags = try await client(spy).calendarTags()
+		#expect(tags.first?.label == "Festival")
+		let requests = await spy.requests
+		#expect(requests.first?.url?.path == "/media box/radarr/api/v3/tag")
+	}
+}
+
 @Suite struct RadarrClientTests {
+	@Test func queueIncludesPendingAndUnknownMovieItems() async throws {
+		let raw = """
+			{"page":2,"pageSize":20,"totalRecords":22,"records":[
+			{"id":-5,"movieId":7,"movie":{"id":7,"title":"Harbor"},"status":"delay","timeleft":"00:12:00"},
+			{"id":8,"movieId":null,"sizeleft":2.5,"statusMessages":[{"messages":["Check match"]}]}]}
+			"""
+		let spy = Spy(Data(raw.utf8))
+		let page = try await client(spy).queue(page: 2, pageSize: 20)
+		#expect(page.records.map(\.id) == [-5, 8])
+		#expect(page.records.first?.movie?.title == "Harbor")
+		#expect(page.records.last?.sizeleft == 2.5)
+		#expect(page.records.last?.statusMessages?.first?.messages == ["Check match"])
+		let requests = await spy.requests
+		#expect(requests.count == 1)
+		let request = try #require(requests.first)
+		#expect(request.httpMethod == "GET")
+		#expect(request.url?.path.hasSuffix("/radarr/api/v3/queue") == true)
+		#expect(request.url?.query == "includeUnknownMovieItems=true&includeMovie=true&page=2&pageSize=20")
+	}
+
 	@Test func detailReadsOnlyTheRequestedMovie() async throws {
 		let spy = Spy { request in
 			let url = try #require(request.url)
