@@ -18,7 +18,7 @@ extension RootFolders {
 		private(set) var busy = false
 		private(set) var stale = false
 		var problem: Problem?
-		private var pending: Change?
+		private var pending: (change: Change, accepted: Bool)?
 		var unresolved: Bool { pending != nil }
 		var ready: Bool { items != nil && !busy && !stale && !unresolved && session != nil }
 
@@ -61,11 +61,12 @@ extension RootFolders {
 		}
 
 		private enum Change: Sendable {
-			case add(String), remove(Int)
+			case add(String, id: Int? = nil), remove(Int)
 
 			func confirmed(by roots: [RootFolder]) -> Bool {
 				switch self {
-				case .add(let path): roots.contains { $0.path.utf8.elementsEqual(path.utf8) }
+				case .add(let path, let id):
+					roots.contains { (id == nil || $0.id == id) && $0.path.utf8.elementsEqual(path.utf8) }
 				case .remove(let id): !roots.contains { $0.id == id }
 				}
 			}
@@ -77,8 +78,9 @@ extension RootFolders {
 				let roots = try await session.withClient { try await $0.rootFolders() }
 				guard self.session != nil else { return }
 				items = roots
-				stale = false
-				if pending?.confirmed(by: roots) == true { pending = nil }
+				if pending?.change.confirmed(by: roots) == true { pending = nil }
+				// A list contradicting an accepted write isn't fresh enough to acknowledge or pick from.
+				stale = pending?.accepted == true
 				problem = unresolved ? .uncertain : nil
 			} catch {
 				guard self.session != nil else { return }
@@ -117,17 +119,22 @@ extension RootFolders {
 			problem = nil
 			defer { busy = false }
 			do {
-				try await session.withMutation { client in
+				let accepted: Change = try await session.withMutation { client in
 					switch change {
-					case .add(let path):
+					case .add(let path, _):
 						try await client.checkFolder(path: path)
-						_ = try await client.addRootFolder(path: path)
-					case .remove(let id): try await client.removeRootFolder(id: id)
+						let added = try await client.addRootFolder(path: path)
+						return .add(path, id: added.id)
+					case .remove(let id):
+						try await client.removeRootFolder(id: id)
+						return change
 					}
 				}
+				guard self.session != nil else { return }
+				pending = (accepted, true)
 			} catch RadarrWriteError.uncertain {
 				guard self.session != nil else { return }
-				pending = change
+				pending = (change, false)
 			} catch {
 				guard self.session != nil, !(error is CancellationError) else { return }
 				let rejected = error as? RadarrError

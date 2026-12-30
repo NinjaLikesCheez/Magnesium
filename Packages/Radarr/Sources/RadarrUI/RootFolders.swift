@@ -120,37 +120,60 @@ struct RootFolders: View {
 	}
 }
 
+extension RootFolders {
+	struct BrowserState {
+		var draft = ""
+		private(set) var path = ""
+		private(set) var request = UUID()
+		private(set) var loading = true
+		private var result: DirectoryListing?
+
+		var matchesDraft: Bool { draft.utf8.elementsEqual(path.utf8) }
+		var listing: DirectoryListing? { matchesDraft ? result : nil }
+
+		mutating func browse(_ target: String) {
+			draft = target
+			path = target
+			result = nil
+			loading = true
+			request = UUID()
+		}
+
+		mutating func finish(_ listing: DirectoryListing?, for request: UUID) {
+			guard request == self.request else { return }
+			result = listing
+			loading = false
+		}
+	}
+}
+
 private struct FolderBrowser: View {
 	let model: RootFolders.Model
 	let add: (String) -> Void
-	@State private var draft = ""
-	@State private var path = ""
-	@State private var request = UUID()
-	@State private var listing: DirectoryListing?
-	@State private var loading = true
+	@State private var browser = RootFolders.BrowserState()
 
 	var body: some View {
 		Section {
-			TextField("Server path", text: $draft).autocorrectionDisabled()
+			TextField("Server path", text: $browser.draft).autocorrectionDisabled()
 				#if os(iOS) || os(visionOS)
 					.textInputAutocapitalization(.never)
 				#endif
-				.onSubmit { browse(draft) }
-			Button("Browse", systemImage: "folder") { browse(draft) }
-			if loading {
+				.onSubmit { browser.browse(browser.draft) }
+			Button("Browse", systemImage: "folder") { browser.browse(browser.draft) }
+			if browser.loading && browser.matchesDraft {
 				ProgressView("Browsing…")
-			} else if let listing {
+			} else if let listing = browser.listing {
 				if let parent = listing.parent {
-					Button("Parent Folder", systemImage: "arrow.up") { browse(parent) }
-				} else if !path.isEmpty {
-					Button("Server Folders", systemImage: "server.rack") { browse("") }
+					Button("Parent Folder", systemImage: "arrow.up") { browser.browse(parent) }
+				} else if !browser.path.isEmpty {
+					Button("Server Folders", systemImage: "server.rack") { browser.browse("") }
 				}
-				if !path.isEmpty {
-					Button("Add \(path)", systemImage: "plus") { add(path) }
-						.disabled(!model.ready || !draft.utf8.elementsEqual(path.utf8))
+				if !browser.path.isEmpty {
+					Button("Add \(browser.path)", systemImage: "plus") { add(browser.path) }
+						.disabled(!model.ready)
 				}
 				ForEach(listing.directories) { entry in
-					Button(entry.name ?? entry.path, systemImage: "folder") { browse(entry.path) }
+					Button(entry.name ?? entry.path, systemImage: "folder") { browser.browse(entry.path) }
 				}
 				if listing.directories.isEmpty { Text("No visible folders. This location may be empty or inaccessible.") }
 			}
@@ -160,24 +183,16 @@ private struct FolderBrowser: View {
 			Text("Browse a server path, then add it. Radarr checks that the folder exists and is writable.")
 		}
 		.disabled(model.busy)
-		.task(id: request) { [request, path] in
+		.task(id: browser.request) { [request = browser.request, path = browser.path] in
 			do {
 				let result = try await model.folders(at: path)
-				guard !Task.isCancelled, request == self.request else { return }
-				listing = result
+				guard !Task.isCancelled else { return }
+				browser.finish(result, for: request)
 			} catch {
-				guard !Task.isCancelled, request == self.request else { return }
-				model.problem = .browse
+				guard !Task.isCancelled, request == browser.request else { return }
+				browser.finish(nil, for: request)
+				if browser.matchesDraft { model.problem = .browse }
 			}
-			loading = false
 		}
-	}
-
-	private func browse(_ target: String) {
-		draft = target
-		path = target
-		listing = nil
-		loading = true
-		request = UUID()
 	}
 }
