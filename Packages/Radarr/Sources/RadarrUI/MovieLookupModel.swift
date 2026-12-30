@@ -61,6 +61,9 @@ extension MovieLookup {
 					let match = try await session.withClient { try await $0.libraryMovie(tmdbId: selection.tmdbId) }
 					guard current(token) else { return }
 					self.selection = nil
+					if match != nil, session.additions[selection.tmdbId] == .uncertain {
+						session.additions[selection.tmdbId] = nil
+					}
 					destination = match.map { .detail($0.id) } ?? .preview(selection)
 				} else {
 					// A partially typed TMDB number can also be a valid ID.

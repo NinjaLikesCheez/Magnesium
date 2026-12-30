@@ -64,7 +64,7 @@ struct Movies: View {
 		.toolbar {
 			if let detail, let covers = model.covers {
 				NavigationLink {
-					MovieLookup(session: model.session, covers: covers, detail: detail)
+					MovieLookup(session: model.session, name: name, covers: covers, detail: detail)
 				} label: {
 					Label("Find a Movie", systemImage: "magnifyingglass.circle")
 				}

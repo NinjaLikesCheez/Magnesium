@@ -166,6 +166,43 @@ private func client(_ spy: Spy) throws -> RadarrClient {
 	}
 }
 
+@Suite struct MovieAddClientTests {
+	private func add(_ spy: Spy, monitor: MovieMonitor = .movieOnly, search: Bool = false) async throws -> MovieSummary {
+		let source = #"{"id":91,"tmdbId":42,"title":"Harbor","year":1984,"collection":{"tmdbId":2},"path":"ignore"}"#
+		let movie = try JSONDecoder().decode(LookupMovie.self, from: Data(source.utf8))
+		let root = try JSONDecoder().decode(RootFolder.self, from: Data(#"{"id":3,"path":"/A + B","accessible":true}"#.utf8))
+		return try await client(spy).addMovie(movie, root: root, profile: 4, tags: [8, 3],
+			options: .init(availability: .inCinemas, monitor: monitor, searchForMovie: search))
+	}
+
+	@Test(arguments: MovieMonitor.allCases, [true, false])
+	func oneExplicitPayload(_ monitor: MovieMonitor, _ search: Bool) async throws {
+		let spy = Spy(Data(#"{"id":9,"tmdbId":42}"#.utf8), status: 201)
+		let result = try await add(spy, monitor: monitor, search: search)
+		#expect(result.id == 9)
+		let calls = await spy.requests
+		#expect(calls.map(\.httpMethod) == ["POST"])
+		let request = try #require(calls.first)
+		#expect(request.url?.path.hasSuffix("/radarr/api/v3/movie") == true)
+		#expect(request.url?.query == nil)
+		let body = try JSONSerialization.jsonObject(with: #require(request.httpBody)) as? NSDictionary
+		let expected: NSDictionary = [
+			"tmdbId": 42, "title": "Harbor", "year": 1984, "rootFolderPath": "/A + B",
+			"qualityProfileId": 4, "tags": [3, 8], "monitored": monitor != .none, "minimumAvailability": "inCinemas",
+			"addOptions": ["monitor": monitor.rawValue, "searchForMovie": search] as [String: Any],
+		]
+		#expect(body == expected)
+	}
+
+	@Test(arguments: [201, 202, 404, 500])
+	func wrongIdentityOrUnexpectedStatusIsUncertain(_ status: Int) async throws {
+		let body = status == 201 ? #"{"id":9,"tmdbId":43}"# : #"{"id":9,"tmdbId":42}"#
+		let spy = Spy(Data(body.utf8), status: status)
+		await #expect(throws: RadarrWriteError.uncertain) { try await add(spy) }
+		#expect(await spy.requests.count == 1)
+	}
+}
+
 @Suite struct MovieLookupClientTests {
 	@Test func titlePreservesPunctuationAndRemakes() async throws {
 		let spy = Spy(Data("""

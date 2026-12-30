@@ -75,9 +75,9 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 
 	// Keep arbitrary write paths internal. Feature extensions expose only typed operations.
 	func post<Body: Encodable & Sendable, Value: Decodable & Sendable>(
-		_ path: String, query: [URLQueryItem] = [], body: Body
+		_ path: String, query: [URLQueryItem] = [], body: Body, expectedStatus: Int? = nil
 	) async throws -> Value {
-		try await write(.post, path, query, body)
+		try await write(.post, path, query, body, expectedStatus: expectedStatus)
 	}
 
 	func put<Body: Encodable & Sendable, Value: Decodable & Sendable>(
@@ -94,10 +94,11 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 	private enum Method: String { case get = "GET", post = "POST", put = "PUT", delete = "DELETE" }
 
 	private func write<Body: Encodable, Value: Decodable>(
-		_ method: Method, _ path: String, _ query: [URLQueryItem], _ body: Body
+		_ method: Method, _ path: String, _ query: [URLQueryItem], _ body: Body, expectedStatus: Int? = nil
 	) async throws -> Value {
 		guard let json = try? JSONEncoder().encode(body) else { throw RadarrError.validation }
-		let data = try await request(endpoint(path, query: query), accept: "application/json", method: method, body: json)
+		let data = try await request(endpoint(path, query: query), accept: "application/json", method: method, body: json,
+			expectedStatus: expectedStatus)
 		guard let value = try? JSONDecoder().decode(Value.self, from: data) else { throw RadarrWriteError.uncertain }
 		return value
 	}

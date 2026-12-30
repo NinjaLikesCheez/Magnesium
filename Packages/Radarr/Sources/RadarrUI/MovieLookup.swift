@@ -8,9 +8,11 @@ struct MovieLookup: View {
 	@Environment(\.dynamicTypeSize) private var size
 	@State private var model: Model
 	private let covers: MovieCovers
+	private let name: String
 	private let detail: Movies.Detail
 
-	init(session: RadarrSession, covers: MovieCovers, detail: @escaping Movies.Detail) {
+	init(session: RadarrSession, name: String, covers: MovieCovers, detail: @escaping Movies.Detail) {
+		self.name = name
 		_model = State(initialValue: Model(session: session))
 		self.covers = covers
 		self.detail = detail
@@ -53,7 +55,10 @@ struct MovieLookup: View {
 		.navigationDestination(item: $model.destination) { destination in
 			switch destination {
 			case .detail(let id): detail(id, covers)
-			case .preview(let movie): MovieLookupPreview(movie: movie).id(movie.tmdbId)
+			case .preview(let movie):
+				MovieLookupPreview(movie: movie, session: model.session, name: name) { id in
+					if model.destination == .preview(movie) { model.destination = .detail(id) }
+				}.id(movie.tmdbId)
 			}
 		}
 		#if os(iOS)

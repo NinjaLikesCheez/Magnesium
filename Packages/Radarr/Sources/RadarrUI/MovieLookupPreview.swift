@@ -31,6 +31,9 @@ extension LookupMovie {
 
 struct MovieLookupPreview: View {
 	let movie: LookupMovie
+	let session: RadarrSession
+	let name: String
+	let openMovie: (Int) -> Void
 	@State private var artwork = MediaHeroState(backdropLabel: "Movie backdrop")
 	@State private var poster: CGImage?
 
@@ -42,6 +45,11 @@ struct MovieLookupPreview: View {
 				artwork: artwork, poster: poster, posterLabel: "Movie poster", placeholder: "film"
 			)
 		} content: {
+			NavigationLink {
+				MovieAdd(session: session, movie: movie, name: name, openMovie: openMovie)
+			} label: {
+				Label("Add Movie", systemImage: "plus.circle")
+			}
 			Section("Movie Preview") {
 				if let original = movie.distinctOriginal { LabeledContent("Original title", value: original) }
 				if let title = movie.collection?.title, !title.isEmpty { LabeledContent("Collection", value: title) }
