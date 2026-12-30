@@ -206,77 +206,129 @@ private struct QueueInformation: View {
 	let row: QueueEntry
 	let library: Library
 	@State private var related: [QueueEntry] = []
+	@State private var episodeProblem: Problem?
+	@State private var retry = UUID()
+	private struct EpisodeRequest: Equatable {
+		let series: Int?
+		let download: String?
+		let retry: UUID
+	}
 	@State private var details = Details()
+	@State private var artwork = SeriesArtwork()
 	var body: some View {
 		List {
-			ActivityHeader(
-				id: row.artworkID, library: library, title: row.heading,
-				facts: [row.context, row.quality?.quality?.name, row.downloadClient])
-			Section { QueueProgress(row: row) }
-			if let issue = row.errorMessage { Text(issue).foregroundStyle(.red) }
-			if row.errorMessage != nil || row.trackedDownloadStatus == "warning" || row.statusMessages?.isEmpty == false {
-				NavigationLink("Remote Path Mappings") { RemotePaths(client: library.client, server: library.serverName) }
+			Section {
+				SeriesArtworkHero(
+					id: row.artworkID, library: library, title: row.heading, facts: row.downloadFacts, artwork: artwork
+				)
+				.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+				#if !os(tvOS)
+					.listRowSeparator(.hidden)
+				#endif
 			}
-			ForEach(Array((row.statusMessages ?? []).enumerated()), id: \.offset) { _, notice in
-				Text(([notice.title].compactMap { $0 } + (notice.messages ?? [])).joined(separator: "\n"))
-			}
-			if let series = row.series {
-				Section {
-					NavigationLink {
-						SeriesDetails(show: series, library: library)
-					} label: {
-						Label("View Series", systemImage: "tv").frame(maxWidth: .infinity, minHeight: 44)
-					}.buttonStyle(.borderedProminent).listRowBackground(Color.clear)
+			#if os(iOS)
+				.listSectionMargins(.horizontal, 0)
+			#endif
+			Section { DownloadStatus(row: row) }
+			if row.needsAttention { attention }
+			actions
+			episodes
+			if row.title != nil || row.quality?.quality?.name != nil || row.languages?.isEmpty == false
+				|| row.customFormats?.isEmpty == false || row.customFormatScore != nil {
+				Section("Release") {
+					if let title = row.title {
+						Text(title).font(.subheadline).fixedSize(horizontal: false, vertical: true).selectableText()
+					}
+					releaseFields
 				}
 			}
-			if let id = row.artworkID, row.episode != nil || !related.isEmpty {
-				Section("Episodes") {
-					ForEach(related.isEmpty ? [row] : related) { item in
-						if let episode = item.episode {
-							NavigationLink(episode.activityTitle(type: row.series?.seriesType)) {
-								EpisodeDetails(
-									episode: episode, type: row.series?.seriesType, model: details, client: library.client, seriesID: id,
-									library: library, activitySeries: row.series)
-							}
+			if [row.trackedDownloadState, row.downloadClient, row.protocol, row.indexer, row.outputPath]
+				.contains(where: { $0?.isEmpty == false }) {
+				Section("Source") { sourceFields }
+			}
+		}
+		.seriesArtworkList(artwork, title: row.heading, fallback: "Download")
+		.task(id: EpisodeRequest(series: row.artworkID, download: row.downloadId, retry: retry)) {
+			related = []
+			episodeProblem = nil
+			guard let id = row.artworkID, let download = row.downloadId, !download.isEmpty else { return }
+			do {
+				let items = try await library.client.queueDetails(series: id, episode: nil)
+				guard !Task.isCancelled else { return }
+				related = items.filter { $0.downloadId == download && $0.episode != nil }
+			} catch {
+				if !Task.isCancelled { episodeProblem = Problem(error) }
+			}
+		}
+	}
+
+	private var attention: some View {
+		Section {
+			VStack(alignment: .leading, spacing: 6) {
+				Label("Needs attention", systemImage: "exclamationmark.triangle.fill")
+					.font(.headline).foregroundStyle(.orange)
+				ForEach(Array(row.downloadMessages.enumerated()), id: \.offset) { _, message in
+					Text(message).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+				}
+			}.padding(.vertical, 4)
+			NavigationLink {
+				RemotePaths(client: library.client, server: library.serverName)
+			} label: {
+				Label("Remote Path Mappings", systemImage: "folder")
+			}
+		}
+	}
+
+	private var actions: some View {
+		Section {
+			if let series = row.series {
+				NavigationLink {
+					SeriesDetails(show: series, library: library)
+				} label: {
+					Label("View Series", systemImage: "tv")
+				}
+			}
+			if let download = row.downloadId, !download.isEmpty {
+				NavigationLink {
+					HistoryView(library: library, scope: .download(download))
+				} label: {
+					Label("Download History", systemImage: "clock.arrow.circlepath")
+				}
+				if !row.pending {
+					NavigationLink {
+						ImportView(library: library, download: row)
+					} label: {
+						Label("Import Files", systemImage: "tray.and.arrow.down")
+					}
+				}
+			}
+		}
+	}
+
+	@ViewBuilder private var episodes: some View {
+		if let id = row.artworkID, row.episode != nil || !related.isEmpty || episodeProblem != nil {
+			Section("Episodes") {
+				if let episodeProblem { ProblemView(problem: episodeProblem) { retry = UUID() } }
+				ForEach(related.isEmpty ? [row] : related) { item in
+					if let episode = item.episode {
+						NavigationLink {
+							EpisodeDetails(
+								episode: episode, type: row.series?.seriesType, model: details, client: library.client,
+								seriesID: id, library: library, activitySeries: row.series)
+						} label: {
+							VStack(alignment: .leading, spacing: 3) {
+								Text(episode.numbering(type: row.series?.seriesType))
+									.font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+								if let title = episode.title, !title.isEmpty { Text(title).font(.headline) }
+							}.padding(.vertical, 3).accessibilityElement(children: .combine)
 						}
 					}
 				}
 			}
-			if let download = row.downloadId, !download.isEmpty {
-				NavigationLink("Download History") { HistoryView(library: library, scope: .download(download)) }
-			}
-			if let download = row.downloadId, !download.isEmpty, !row.pending {
-				NavigationLink {
-					ImportView(library: library, download: row)
-				} label: {
-					Label("Import Files", systemImage: "tray.and.arrow.down").frame(minHeight: 44)
-				}
-			}
-			Section("Download") { fields }
-		}
-		.navigationTitle("Download")
-		#if os(iOS)
-			.navigationBarTitleDisplayMode(.inline)
-			.contentMargins(.top, 0, for: .scrollContent)
-			.ignoresSafeArea(.container, edges: .top)
-		#endif
-		.task(id: row.id) {
-			guard let id = row.artworkID, let download = row.downloadId else { return }
-			let items = try? await library.client.queueDetails(series: id, episode: nil)
-			related = items?.filter { $0.downloadId == download && $0.episode != nil } ?? []
 		}
 	}
-	@ViewBuilder private var fields: some View {
-		LabeledContent("Release", value: row.title ?? "Unknown")
-		if let size = row.size, let bytes = Int64(exactly: size.rounded()) {
-			LabeledContent("Size", value: bytes, format: .byteCount(style: .file))
-		}
-		if let eta = row.estimatedCompletionTime {
-			let date =
-				(try? Date(eta, strategy: .iso8601))
-				?? (try? Date(eta, strategy: .iso8601.time(includingFractionalSeconds: true)))
-			if let date { LabeledContent("Completion", value: date.formatted(date: .abbreviated, time: .shortened)) }
-		}
+
+	@ViewBuilder private var releaseFields: some View {
 		if let quality = row.quality?.quality?.name { LabeledContent("Quality", value: quality) }
 		if let names = row.languages, !names.isEmpty {
 			LabeledContent("Languages", value: names.compactMap(\.name).joined(separator: ", "))
@@ -285,10 +337,68 @@ private struct QueueInformation: View {
 			LabeledContent("Formats", value: formats.compactMap(\.name).joined(separator: ", "))
 		}
 		if let score = row.customFormatScore { LabeledContent("Score", value: String(score)) }
+	}
+
+	@ViewBuilder private var sourceFields: some View {
 		if let state = row.trackedDownloadState { LabeledContent("State", value: state) }
 		if let client = row.downloadClient { LabeledContent("Client", value: client) }
 		if let source = row.protocol { LabeledContent("Protocol", value: source) }
 		if let indexer = row.indexer { LabeledContent("Indexer", value: indexer) }
-		if let path = row.outputPath { LabeledContent("Path", value: path) }
+		if let path = row.outputPath, !path.isEmpty {
+			VStack(alignment: .leading, spacing: 4) {
+				Text("Path").font(.caption).foregroundStyle(.secondary)
+				Text(path).font(.subheadline.monospaced()).fixedSize(horizontal: false, vertical: true).selectableText()
+			}.accessibilityElement(children: .combine)
+		}
+	}
+}
+
+private struct DownloadStatus: View {
+	let row: QueueEntry
+	@Environment(\.dynamicTypeSize) private var size
+
+	var body: some View {
+		let layout =
+			size.isAccessibilitySize
+			? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+			: AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+		VStack(alignment: .leading, spacing: 10) {
+			layout {
+				Text(row.state).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+				if let progress = row.progress {
+					Text(progress, format: .percent.precision(.fractionLength(0)))
+						.font(.title2.bold()).fixedSize()
+				}
+			}
+			if let progress = row.progress {
+				ProgressView(value: progress).tint(row.needsAttention ? .orange : .teal).accessibilityHidden(true)
+			}
+			layout {
+				if let total = row.downloadSize {
+					transfer(total).frame(maxWidth: .infinity, alignment: .leading)
+				}
+				if let time = row.timeleft, !time.isEmpty {
+					Label("ETA \(time)", systemImage: "clock")
+				}
+			}.font(.subheadline).foregroundStyle(.secondary)
+			completion.font(.subheadline).foregroundStyle(.secondary)
+		}.monospacedDigit().padding(.vertical, 6).accessibilityElement(children: .combine)
+	}
+
+	private func transfer(_ total: Int64) -> Text {
+		let amount = total.formatted(.byteCount(style: .file))
+		if let bytes = row.downloadedBytes {
+			return Text("\(bytes.formatted(.byteCount(style: .file))) of \(amount)")
+		}
+		return Text("\(amount) total")
+	}
+
+	@ViewBuilder private var completion: some View {
+		if let eta = row.estimatedCompletionTime {
+			let date =
+				(try? Date(eta, strategy: .iso8601))
+				?? (try? Date(eta, strategy: .iso8601.time(includingFractionalSeconds: true)))
+			if let date { LabeledContent("Completion", value: date.formatted(date: .abbreviated, time: .shortened)) }
+		}
 	}
 }
