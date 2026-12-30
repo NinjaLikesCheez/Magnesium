@@ -62,6 +62,11 @@ struct Movies: View {
 		#endif
 		.searchable(text: $model.search, prompt: "Titles and aliases")
 		.toolbar {
+			NavigationLink {
+				Discover(session: model.session, name: name)
+			} label: {
+				Label("Discover", systemImage: "sparkles")
+			}
 			if let detail, let covers = model.covers {
 				NavigationLink {
 					MovieLookup(session: model.session, name: name, covers: covers, detail: detail)

@@ -22,6 +22,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	// Retain unresolved additions across navigation, never across connection replacements.
 	enum Addition { case submitting, uncertain }
 	var additions: [Int: Addition] = [:]
+	var exclusions: [Int: Addition] = [:]
 	@ObservationIgnored private(set) lazy var commands = CommandJobs(session: self)
 	@ObservationIgnored private(set) lazy var rootFolders = RootFolders.Model(session: self)
 	private enum Storage { case ready, locked, malformed, removalFailed, removed }
@@ -86,6 +87,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 
 	private func apply(_ record: Connection?, storage: Storage = .ready) {
 		additions.removeAll()
+		exclusions.removeAll()
 		rootFolders.invalidate()
 		rootFolders = RootFolders.Model(session: self)
 		commands.invalidate()

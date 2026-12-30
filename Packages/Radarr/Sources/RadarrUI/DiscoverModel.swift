@@ -1,0 +1,224 @@
+import Common
+import Foundation
+import Observation
+import RadarrAPI
+
+extension Discover {
+	enum Source: String, CaseIterable {
+		case all = "All Sources", recommended = "Recommendations", trending = "Trending", popular = "Popular"
+		case lists = "Import Lists"
+
+		func includes(_ pick: DiscoverMovie) -> Bool {
+			switch self {
+			case .all: true
+			case .recommended: pick.recommended
+			case .trending: pick.trending
+			case .popular: pick.popular
+			case .lists: !pick.lists.isEmpty
+			}
+		}
+	}
+
+	enum Action: String {
+		case add = "Add", exclude = "Exclude"
+	}
+
+	struct Review: Identifiable {
+		let id = UUID()
+		let action: Action
+		let movies: [LookupMovie]
+	}
+
+	enum Outcome: String {
+		case owned = "In Library", excluded = "Excluded", failed = "Not completed", uncertain = "Check Radarr"
+	}
+
+	@Observable @MainActor final class Model {
+		let session: RadarrSession
+		private let generation: UUID
+		private(set) var picks: [DiscoverMovie]?
+		private(set) var selected: [LookupMovie] = []
+		private(set) var results: [Int: Outcome] = [:]
+		private(set) var busy = false
+		private(set) var stale = false
+		var problem: Problem?
+		var source = Source.all
+		var review: Review?
+
+		init(session: RadarrSession) {
+			self.session = session
+			generation = session.generation
+		}
+
+		private var current: Bool { session.generation == generation }
+		var visible: [DiscoverMovie] { (picks ?? []).filter(source.includes) }
+		var pending: Bool { results.values.contains(.uncertain) }
+		var actionable: [LookupMovie] { selected.filter { results[$0.id] != .uncertain } }
+		var ready: Bool { current && !busy && !stale && !actionable.isEmpty }
+
+		func beginReview(_ action: Action) {
+			guard ready, review == nil else { return }
+			review = Review(action: action, movies: actionable)
+		}
+
+		func clearSelection() {
+			guard !busy, review == nil else { return }
+			selected.removeAll { results[$0.id] != .uncertain }
+		}
+
+		func toggle(_ pick: DiscoverMovie) {
+			guard current, !busy, review == nil, !stale, !pick.existing, !pick.excluded,
+				results[pick.id] == nil || results[pick.id] == .failed else { return }
+			if selected.contains(where: { $0.id == pick.id }) {
+				selected.removeAll { $0.id == pick.id }
+			} else {
+				selected.append(pick.movie)
+			}
+		}
+
+		func refresh() async {
+			guard current, !busy, review == nil else { return }
+			busy = true
+			defer { busy = false }
+			do {
+				let rows = try await session.withClient { try await $0.discoverMovies() }
+				guard current, !Task.isCancelled else { return }
+				picks = rows
+				for (id, state) in session.exclusions where state == .uncertain { results[id] = .uncertain }
+				for pick in rows {
+					if pick.existing || pick.excluded {
+						if pick.existing, session.additions[pick.id] == .uncertain { session.additions[pick.id] = nil }
+						if pick.excluded, session.exclusions[pick.id] == .uncertain { session.exclusions[pick.id] = nil }
+						record(pick.existing ? .owned : .excluded, for: pick.id)
+					}
+					if unresolved(pick.id) { results[pick.id] = .uncertain }
+				}
+				stale = false
+				problem = nil
+			} catch {
+				guard current, !Task.isCancelled else { return }
+				stale = true
+				problem = Problem(error)
+			}
+		}
+
+		private func unresolved(_ id: Int) -> Bool {
+			session.additions[id] == .uncertain || session.exclusions[id] == .uncertain
+		}
+
+		private func record(_ outcome: Outcome, for id: Int) {
+			results[id] = outcome
+			if outcome == .owned || outcome == .excluded { selected.removeAll { $0.id == id } }
+		}
+
+		func submit(_ action: Action, settings: MovieAdd.Model? = nil) async {
+			guard ready, !Task.isCancelled else { return }
+			if action == .add {
+				guard let settings, settings.session === session, settings.settingsReady,
+					settings.monitor != .movieAndCollection else { return }
+			}
+			let batch = actionable
+			guard let review, review.action == action, review.movies == batch else { return }
+			busy = true
+			problem = nil
+			defer {
+				busy = false
+				if self.review?.id == review.id { self.review = nil }
+			}
+			do {
+				let excluded = try await session.withClient { try await $0.excludedMovieIDs() }
+				for movie in batch {
+					guard current, !Task.isCancelled else { return }
+					let outcome: Outcome
+					if unresolved(movie.id) {
+						outcome = .uncertain
+					} else if excluded.contains(movie.id) {
+						outcome = .excluded
+					} else if action == .exclude {
+						outcome = await exclude(movie)
+					} else if let form = settings?.forSelection(movie) {
+						await form.submit()
+						guard current else { return }
+						outcome = form.savedID != nil ? .owned : (form.uncertain ? .uncertain : .failed)
+						if form.problem == .stale { problem = .settings }
+					} else { outcome = .failed }
+					guard current else { return }
+					record(outcome, for: movie.id)
+					if problem == .settings { break }
+				}
+				if !Task.isCancelled, problem == nil, !selected.isEmpty { problem = .partial }
+			} catch {
+				if current, !Task.isCancelled { problem = Problem(error) }
+			}
+		}
+
+		private func exclude(_ movie: LookupMovie) async -> Outcome {
+			let id = movie.id
+			guard session.exclusions[id] == nil, session.additions[id] == nil else { return .failed }
+			session.exclusions[id] = .submitting
+			defer { if current, session.exclusions[id] == .submitting { session.exclusions[id] = nil } }
+			do {
+				if try await session.withClient({ try await $0.libraryMovie(tmdbId: id) }) != nil { return .owned }
+				guard current, !Task.isCancelled else { return .failed }
+				try await session.withMutation { try await $0.excludeMovie(movie) }
+				return .excluded
+			} catch {
+				guard current else { return .failed }
+				if error is RadarrWriteError { session.exclusions[id] = .uncertain }
+				let confirmed = try? await session.withClient { try await $0.excludedMovieIDs().contains(id) }
+				if current, confirmed == true {
+					session.exclusions[id] = nil
+					return .excluded
+				}
+				return unresolved(id) ? .uncertain : .failed
+			}
+		}
+
+		func checkPending() async {
+			guard current, !busy else { return }
+			busy = true
+			defer { busy = false }
+			for id in results.compactMap({ $0.value == .uncertain ? $0.key : nil }) {
+				guard current, !Task.isCancelled else { return }
+				if session.exclusions[id] == .uncertain {
+					let found = try? await session.withClient { try await $0.excludedMovieIDs().contains(id) }
+					if current, found == true {
+						session.exclusions[id] = nil
+						record(.excluded, for: id)
+					}
+				} else {
+					let saved = try? await session.withClient { try await $0.libraryMovie(tmdbId: id) }
+					if current, saved != nil {
+						session.additions[id] = nil
+						record(.owned, for: id)
+					}
+				}
+			}
+			if current, !Task.isCancelled { problem = pending ? .uncertain : nil }
+		}
+	}
+}
+
+extension Discover.Model {
+	enum Problem: VisualError, Identifiable {
+		case unavailable, unsupported, partial, settings, uncertain
+		var id: Self { self }
+		var title: String { "Discover" }
+		var systemName: String { "exclamationmark.triangle" }
+		var subtitle: String {
+			switch self {
+			case .unavailable: "Couldn’t check Radarr. Check the connection and try again."
+			case .unsupported: "Check the Radarr version and access to Discover and exclusions."
+			case .partial: "Some movies weren’t confirmed. Review the remaining selection before retrying."
+			case .settings: "The folder, profile or tags changed. Refresh options and review the remaining movies."
+			case .uncertain: "Radarr hasn’t confirmed all changes. Checking again won’t repeat them."
+			}
+		}
+		init(_ error: any Error) {
+			switch error as? RadarrError {
+			case .http(404), .http(405), .unauthorized: self = .unsupported
+			default: self = .unavailable
+			}
+		}
+	}
+}

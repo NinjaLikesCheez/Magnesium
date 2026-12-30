@@ -30,7 +30,10 @@ extension MovieAdd {
 		var folder: RootFolder? { root.flatMap { session.rootFolders.resolve($0) } }
 		private var current: Bool { session.generation == generation && savedID == nil }
 		var canAdd: Bool {
-			guard current, !busy, !uncertain, !submitting, folder != nil, let choices, let profile else { return false }
+			settingsReady && !uncertain && !submitting && session.exclusions[movie.id] == nil
+		}
+		var settingsReady: Bool {
+			guard current, !busy, folder != nil, let choices, let profile else { return false }
 			return choices.profiles.contains(profile) && tags.isSubset(of: choices.tags)
 				&& (monitor != .movieAndCollection || movie.hasCollection)
 		}
@@ -63,6 +66,20 @@ extension MovieAdd {
 				profile = nil
 				problem = .stale
 			}
+		}
+
+		/// Copy only the reviewed settings. Each title still reserves its own identity and runs full preflight.
+		func forSelection(_ pick: LookupMovie) -> Model? {
+			guard settingsReady, monitor != .movieAndCollection else { return nil }
+			let form = Model(session: session, movie: pick)
+			form.choices = choices
+			form.root = root
+			form.profile = profile
+			form.tags = tags
+			form.monitor = monitor
+			form.availability = availability
+			form.search = search
+			return form
 		}
 
 		func submit() async {

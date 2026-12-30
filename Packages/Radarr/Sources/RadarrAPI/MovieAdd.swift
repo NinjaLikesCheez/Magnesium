@@ -21,7 +21,7 @@ package struct MovieAddChoices: Sendable {
 	package let tags: [Tag]
 }
 
-private func validID(_ value: Int) -> Bool { value > 0 && Int32(exactly: value) != nil }
+func validID(_ value: Int) -> Bool { value > 0 && Int32(exactly: value) != nil }
 
 extension LookupMovie {
 	package var hasCollection: Bool { validID(collection?.tmdbId ?? 0) }
