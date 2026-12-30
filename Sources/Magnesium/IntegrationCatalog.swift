@@ -10,7 +10,7 @@ extension IntegrationStore {
 	@MainActor
 	static func live(defaults: UserDefaults = .standard) -> IntegrationStore {
 		IntegrationStore(
-			catalog: [.torrents(defaults: defaults), .sonarr, .radarr, .lidarr, .prowlarr],
+			catalog: [.torrents(defaults: defaults), .sonarr, .radarr(defaults: defaults), .lidarr, .prowlarr],
 			defaults: defaults
 		)
 	}

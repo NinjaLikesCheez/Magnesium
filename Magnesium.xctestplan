@@ -21,6 +21,13 @@
     {
       "target" : {
         "containerPath" : "container:Packages/Radarr",
+        "identifier" : "RadarrUITests",
+        "name" : "RadarrUITests"
+      }
+    },
+    {
+      "target" : {
+        "containerPath" : "container:Packages/Radarr",
         "identifier" : "RadarrAPITests",
         "name" : "RadarrAPITests"
       }

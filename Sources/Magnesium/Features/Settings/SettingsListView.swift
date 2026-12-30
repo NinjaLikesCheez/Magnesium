@@ -6,7 +6,6 @@ struct SettingsListView: View {
 	@Environment(IntegrationStore.self) private var integrations
 	@Environment(\.dismiss) private var dismiss
 	@Environment(\.editMode) private var editMode
-	@State private var removalFailed = false
 	@State private var model = Model()
 
 	var body: some View {
@@ -19,7 +18,20 @@ struct SettingsListView: View {
 			}
 		}
 		.navigationTitle("Integrations")
-		.alert("Could not remove local credentials. Unlock your device and retry.", isPresented: $removalFailed) {}
+		.confirmationDialog(
+			"Remove “\(model.removal?.name ?? "")”?",
+			isPresented: Binding(get: { model.removal != nil }, set: { if !$0 { model.removal = nil } }),
+			titleVisibility: .visible, presenting: model.removal
+		) { request in
+			Button("Remove Integration", role: .destructive) {
+				model.confirmRemoval(request, in: integrations)
+				if integrations.installed.isEmpty { editMode?.wrappedValue = .inactive }
+			}
+			Button("Cancel", role: .cancel) {}
+		} message: { request in
+			Text(request.message)
+		}
+		.alert("Could not remove local credentials. Unlock your device and retry.", isPresented: $model.removalFailed) {}
 		.navigationDestination(item: $model.destination.settings) { id in
 			if let item = integrations.installed.first(where: { $0.id == id }) {
 				item.settings
@@ -88,23 +100,47 @@ struct SettingsListView: View {
 				.buttonStyle(.plain)
 			}
 			.onMove(perform: integrations.move)
-			.onDelete { offsets in
-				let items = integrations.installed
-				for offset in offsets where !integrations.remove(items[offset].id) { removalFailed = true }
-				if integrations.installed.isEmpty { editMode?.wrappedValue = .inactive }
-			}
+			.onDelete { model.requestRemoval(at: $0, in: integrations) }
 		} header: {
 			Text("My Integrations")
 		} footer: {
-			Text("Removal clears local Sonarr credentials but keeps torrent servers. Remote data is never deleted.")
+			Text("Removal clears local Sonarr or Radarr credentials but keeps torrent servers. Remote data is never deleted.")
 		}
 	}
 
-	@Observable
+	@MainActor @Observable
 	final class Model {
 		var destination: Destination?
 		var sheet: Sheet?
 		var name = ""
+		var removal: Removal?
+		var removalFailed = false
+
+		struct Removal {
+			let id: UUID
+			let name: String
+			let message: String
+		}
+
+		func requestRemoval(at offsets: IndexSet, in store: IntegrationStore) {
+			guard offsets.count == 1, let index = offsets.first, store.installed.indices.contains(index) else { return }
+			let item = store.installed[index]
+			let message = switch item.definition.id {
+			case "sonarr", "radarr":
+				"Its saved credentials and preferences will be deleted from this device. Remote data is unchanged."
+			case "torrents":
+				"Saved torrent servers, credentials and preferences stay on this device. Remote data is unchanged."
+			default:
+				"This removes the integration from this device. Remote data is unchanged."
+			}
+			removal = Removal(id: item.id, name: item.name, message: message)
+		}
+
+		func confirmRemoval(_ request: Removal, in store: IntegrationStore) {
+			removal = nil
+			guard store.installed.contains(where: { $0.id == request.id && $0.name == request.name }) else { return }
+			removalFailed = !store.remove(request.id)
+		}
 
 		@CasePathable
 		enum Sheet {
