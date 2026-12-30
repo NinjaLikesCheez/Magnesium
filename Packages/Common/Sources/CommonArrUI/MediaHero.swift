@@ -160,9 +160,9 @@ public struct MediaHero<Backdrop: View, Cover: View>: View {
 			.foregroundStyle(.white)
 			.padding(20)
 			.padding(.top, max(minimumInset, artwork?.barHeight ?? 0))
-			// Keep the stacked poster and its clearance together under a tight list-row proposal.
-			.fixedSize(horizontal: false, vertical: size.isAccessibilitySize)
 			.frame(maxWidth: .infinity, minHeight: 350, alignment: .bottomLeading)
+			// Preserve the entire frame, including bar clearance, under a tight list-row proposal.
+			.fixedSize(horizontal: false, vertical: size.isAccessibilitySize)
 			.background {
 				if !pinned {
 					Color(white: 0.18).overlay { backdrop() }.clipped().accessibilityHidden(true)
