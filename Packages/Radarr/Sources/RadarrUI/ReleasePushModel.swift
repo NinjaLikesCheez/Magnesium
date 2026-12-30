@@ -53,7 +53,13 @@ extension ReleasePush {
 		private let session: RadarrSession
 		private let generation: UUID
 		let movie: MovieSummary
-		var title = "" { didSet { invalidatePreview() } }
+		var title = "" {
+			didSet {
+				guard title != oldValue else { return }
+				link = ""
+				invalidatePreview()
+			}
+		}
 		var link = "" { didSet { changed() } }
 		var kind = ExternalRelease.Kind.torrent { didSet { changed() } }
 		var published: Date { didSet { changed() } }
