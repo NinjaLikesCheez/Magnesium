@@ -81,9 +81,9 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 	}
 
 	func put<Body: Encodable & Sendable, Value: Decodable & Sendable>(
-		_ path: String, query: [URLQueryItem] = [], body: Body
+		_ path: String, query: [URLQueryItem] = [], body: Body, expectedStatus: Int? = nil
 	) async throws -> Value {
-		try await write(.put, path, query, body)
+		try await write(.put, path, query, body, expectedStatus: expectedStatus)
 	}
 
 	func delete(_ path: String, query: [URLQueryItem] = [], expectedStatus: Int? = nil) async throws {

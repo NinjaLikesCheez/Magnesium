@@ -79,6 +79,7 @@ struct Movies: View {
 					Text("Largest First").tag(MovieChoices.Order.size)
 				}
 				Button("Refresh", systemImage: "arrow.clockwise") { retry = UUID() }
+				NavigationLink("Collections") { CollectionsScreen(session: model.session, name: name) }
 				NavigationLink("Root Folders") { RootFolders(model: model.session.rootFolders, name: name) }
 				NavigationLink("Connection Settings") { ConnectionForm(session: model.session, name: name) }
 			}

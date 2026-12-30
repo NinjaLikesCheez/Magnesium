@@ -66,7 +66,7 @@ struct RadarrModule: MagnesiumFeatureModule {
 			case .tabs:
 				RadarrTabs(id: session.installationID, menu: menu, defaults: defaults) {
 					Movies(session: session, name: name, defaults: defaults) { id, covers in
-						AnyView(MovieDetail(id: id, session: session, covers: covers).id(id))
+						AnyView(MovieDetail(id: id, session: session, covers: covers, name: name).id(id))
 					}
 				}
 				.modifier(CommandObservation(commands: session.commands))

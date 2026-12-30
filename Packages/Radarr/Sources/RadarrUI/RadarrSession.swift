@@ -23,6 +23,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	enum Addition { case submitting, uncertain }
 	var additions: [Int: Addition] = [:]
 	@ObservationIgnored private(set) lazy var commands = CommandJobs(session: self)
+	@ObservationIgnored private(set) lazy var collections = CollectionsScreen.Model(session: self)
 	@ObservationIgnored private(set) lazy var rootFolders = RootFolders.Model(session: self)
 	private enum Storage { case ready, locked, malformed, removalFailed, removed }
 	private var storage = Storage.locked
@@ -86,6 +87,8 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 
 	private func apply(_ record: Connection?, storage: Storage = .ready) {
 		additions.removeAll()
+		collections.invalidate()
+		collections = CollectionsScreen.Model(session: self)
 		rootFolders.invalidate()
 		rootFolders = RootFolders.Model(session: self)
 		commands.invalidate()

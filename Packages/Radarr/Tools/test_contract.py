@@ -39,6 +39,22 @@ class ContractTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn(directory, result.stdout + result.stderr)
 
+    def test_collection_contract(self):
+        spec = json.loads(SPEC.read_bytes())
+        paths = spec["paths"]
+        schemas = spec["components"]["schemas"]
+        collection = {"$ref": "#/components/schemas/CollectionResource"}
+        for suffix, code, resource in (("", "200", "CollectionUpdateResource"), ("/{id}", "202", "CollectionResource")):
+            path = paths["/api/v3/collection" + suffix]
+            request = path["put"]["requestBody"]["content"]["application/json"]["schema"]
+            self.assertEqual(request["$ref"], "#/components/schemas/" + resource)
+            for verb, status in (("get", "200"), ("put", code)):
+                reply = path[verb]["responses"][status]["content"]["application/json"]["schema"]
+                self.assertEqual(reply if suffix else reply["items"], collection)
+        shared = {"monitored", "qualityProfileId", "searchOnAdd", "rootFolderPath", "minimumAvailability"}
+        self.assertEqual(set(schemas["CollectionUpdateResource"]["properties"]), shared | {"monitorMovies", "collectionIds"})
+        self.assertTrue(shared | {"tags", "movies", "tmdbId", "id"} <= schemas["CollectionResource"]["properties"].keys())
+
     def test_movie_add_contract(self):
         spec = json.loads(SPEC.read_bytes())
         schemas = spec["components"]["schemas"]

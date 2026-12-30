@@ -7,6 +7,7 @@ struct MovieDetail: View {
 	private let covers: MovieCovers
 	private let session: RadarrSession
 	private let id: Int
+	private let name: String
 	@State private var model: Model
 	@State private var artwork = MediaHeroState(backdropLabel: "Movie backdrop")
 	@State private var poster: CGImage?
@@ -15,7 +16,8 @@ struct MovieDetail: View {
 		@Environment(\.radarrScreen) private var screen
 	#endif
 
-	init(id: Int, session: RadarrSession, covers: MovieCovers) {
+	init(id: Int, session: RadarrSession, covers: MovieCovers, name: String = "Radarr") {
+		self.name = name
 		self.id = id
 		self.session = session
 		self.covers = covers
@@ -116,10 +118,14 @@ struct MovieDetail: View {
 			let present = model.fileSnapshot.present
 			LabeledContent("Movie file", value: present.map { $0 ? "On disk" : "Missing file" } ?? "Unknown")
 			if let collection = movie.metadata.collection {
-				if let title = collection.title, !title.isEmpty {
+				if let tmdb = collection.tmdbId, tmdb > 0, Int32(exactly: tmdb) != nil {
+					NavigationLink {
+						CollectionMembers(session: session, name: name, tmdb: tmdb)
+					} label: {
+						LabeledContent("Collection", value: collection.title ?? "TMDB \(tmdb)")
+					}
+				} else if let title = collection.title, !title.isEmpty {
 					LabeledContent("Collection", value: title)
-				} else if let tmdb = collection.tmdbId, tmdb > 0 {
-					LabeledContent("Collection", value: "TMDB \(tmdb)")
 				}
 			}
 		}
