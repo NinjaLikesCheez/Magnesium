@@ -48,6 +48,7 @@ extension Discover {
 		init(session: RadarrSession) {
 			self.session = session
 			generation = session.generation
+			restorePending()
 		}
 
 		private var current: Bool { session.generation == generation }
@@ -84,15 +85,13 @@ extension Discover {
 				let rows = try await session.withClient { try await $0.discoverMovies() }
 				guard current, !Task.isCancelled else { return }
 				picks = rows
-				for (id, state) in session.exclusions where state == .uncertain { results[id] = .uncertain }
-				for pick in rows {
-					if pick.existing || pick.excluded {
-						if pick.existing, session.additions[pick.id] == .uncertain { session.additions[pick.id] = nil }
-						if pick.excluded, session.exclusions[pick.id] == .uncertain { session.exclusions[pick.id] = nil }
-						record(pick.existing ? .owned : .excluded, for: pick.id)
-					}
-					if unresolved(pick.id) { results[pick.id] = .uncertain }
+				results = results.filter { $0.value == .failed }
+				for pick in rows where pick.existing || pick.excluded {
+					if pick.existing, session.additions[pick.id] == .uncertain { session.additions[pick.id] = nil }
+					if pick.excluded, session.exclusions[pick.id] == .uncertain { session.exclusions[pick.id] = nil }
+					record(pick.existing ? .owned : .excluded, for: pick.id)
 				}
+				restorePending()
 				stale = false
 				problem = nil
 			} catch {
@@ -100,6 +99,11 @@ extension Discover {
 				stale = true
 				problem = Problem(error)
 			}
+		}
+
+		private func restorePending() {
+			for (id, state) in session.additions where state == .uncertain { results[id] = .uncertain }
+			for (id, state) in session.exclusions where state == .uncertain { results[id] = .uncertain }
 		}
 
 		private func unresolved(_ id: Int) -> Bool {
@@ -126,13 +130,14 @@ extension Discover {
 				if self.review?.id == review.id { self.review = nil }
 			}
 			do {
-				let excluded = try await session.withClient { try await $0.excludedMovieIDs() }
 				for movie in batch {
+					guard current, !Task.isCancelled else { return }
+					let excluded = try await session.withClient { try await $0.excludedMovieIDs().contains(movie.id) }
 					guard current, !Task.isCancelled else { return }
 					let outcome: Outcome
 					if unresolved(movie.id) {
 						outcome = .uncertain
-					} else if excluded.contains(movie.id) {
+					} else if excluded {
 						outcome = .excluded
 					} else if action == .exclude {
 						outcome = await exclude(movie)

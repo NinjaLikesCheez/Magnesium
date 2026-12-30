@@ -8,7 +8,11 @@ private actor DiscoverTransport: RadarrTransport {
 	private(set) var writes: [Int] = []
 	private var owned = Set<Int>()
 	private var excluded = Set<Int>()
+	private var exclusionAfterFirstWrite: Int?
+	private var replacementFeed: String?
 	private var unavailable = false
+	func replaceFeed(with feed: String) { replacementFeed = feed }
+	func excludeAfterFirstWrite(_ id: Int) { exclusionAfterFirstWrite = id }
 	func own(_ id: Int) { owned.insert(id) }
 	func exclude(_ id: Int) { excluded.insert(id) }
 	func failFeed() { unavailable = true }
@@ -27,7 +31,7 @@ private actor DiscoverTransport: RadarrTransport {
 			body = #"{"page":1,"pageSize":250,"totalRecords":\#(excluded.count),"records":[\#(records)]}"#
 		case "movie" where url.path.hasSuffix("/importlist/movie"):
 			if unavailable { throw URLError(.cancelled) }
-			body = """
+			body = replacementFeed ?? """
 				[{"tmdbId":1,"title":"Harbor","isRecommendation":true},
 				 {"tmdbId":1,"isTrending":true}, {"tmdbId":2,"title":"Pier","isPopular":true},
 				 {"tmdbId":3,"title":"Island","isPopular":true},
@@ -41,6 +45,7 @@ private actor DiscoverTransport: RadarrTransport {
 			let fields = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
 			let id = try #require(fields["tmdbId"] as? Int)
 			writes.append(id)
+			if writes.count == 1, let exclusionAfterFirstWrite { excluded.insert(exclusionAfterFirstWrite) }
 			if id == 3 { throw URLError(.timedOut) }
 			status = id == 2 && writes.filter({ $0 == 2 }).count == 1 ? 400 : 201
 			body = #"{"id":91,"tmdbId":\#(id)}"#
@@ -80,8 +85,24 @@ private actor DiscoverTransport: RadarrTransport {
 		await model.refresh()
 		#expect(model.stale && model.problem != nil)
 		#expect(model.visible.map(\.id) == [1])
+		model.beginReview(.exclude)
+		#expect(model.review == nil)
 		await model.submit(.exclude)
 		#expect(await transport.writes.isEmpty)
+	}
+
+	@Test func refreshMakesFormerlyExcludedAndOwnedMoviesSelectable() async throws {
+		let model = try await loaded()
+		#expect(model.results[4] == .excluded)
+		#expect(model.results[5] == .owned)
+		model.clearSelection()
+		await transport.replaceFeed(with: #"[{"tmdbId":4},{"tmdbId":5}]"#)
+		await model.refresh()
+		#expect(model.results[4] == nil)
+		#expect(model.results[5] == nil)
+		for pick in model.visible { model.toggle(pick) }
+		model.beginReview(.add)
+		#expect(model.review?.movies.map(\.id) == [4, 5])
 	}
 
 	@Test func noWriteWithoutMatchingReview() async throws {
@@ -94,14 +115,32 @@ private actor DiscoverTransport: RadarrTransport {
 		#expect(await transport.writes.isEmpty)
 	}
 
-	@Test func partialAddSkipsNewOwnerAndOnlyRetriesRejectedTitle() async throws {
-		let model = try await loaded()
+	private func settings(for model: Discover.Model) async throws -> MovieAdd.Model {
 		let form = MovieAdd.Model(session: model.session, movie: try #require(model.selected.first))
 		await form.load()
 		let roots = model.session.rootFolders
 		await roots.refresh()
 		form.root = roots.choice(for: try #require(roots.items?.first))
 		form.profile = try #require(form.choices?.profiles.first)
+		return form
+	}
+
+	@Test func additionSkipsMovieExcludedAfterFirstWrite() async throws {
+		let model = try await loaded()
+		let form = try await settings(for: model)
+		await transport.excludeAfterFirstWrite(2)
+		await transport.own(3)
+		model.beginReview(.add)
+		await model.submit(.add, settings: form)
+		#expect(await transport.writes == [1])
+		#expect(model.results[2] == .excluded)
+		#expect(model.results[3] == .owned)
+		#expect(model.selected.isEmpty)
+	}
+
+	@Test func partialAddSkipsNewOwnerAndOnlyRetriesRejectedTitle() async throws {
+		let model = try await loaded()
+		let form = try await settings(for: model)
 		await transport.own(3)
 		model.beginReview(.add)
 		await model.submit(.add, settings: form)
@@ -134,14 +173,34 @@ private actor DiscoverTransport: RadarrTransport {
 		#expect(await transport.writes == [1, 3])
 	}
 
+	@Test func reopenedDiscoverChecksPendingAdditionEvenAfterItLeavesFeed() async throws {
+		let model = try await loaded()
+		model.clearSelection()
+		model.toggle(try #require(model.visible.first { $0.id == 3 }))
+		let form = try await settings(for: model)
+		model.beginReview(.add)
+		await model.submit(.add, settings: form)
+		try #require(model.results[3] == .uncertain)
+
+		await transport.replaceFeed(with: "[]")
+		let reopened = Discover.Model(session: model.session)
+		await reopened.refresh()
+		#expect(reopened.picks?.isEmpty == true)
+		#expect(reopened.pending)
+		#expect(reopened.results[3] == .uncertain)
+		await reopened.checkPending()
+		#expect(reopened.pending)
+		await transport.own(3)
+		await reopened.checkPending()
+		#expect(!reopened.pending)
+		#expect(reopened.results[3] == .owned)
+		#expect(model.session.additions[3] == nil)
+		#expect(await transport.writes == [3])
+	}
+
 	@Test func pendingAddCannotBeExcludedOrReplayedWhileOtherFailuresAreRetried() async throws {
 		let model = try await loaded()
-		let form = MovieAdd.Model(session: model.session, movie: try #require(model.selected.first))
-		await form.load()
-		let roots = model.session.rootFolders
-		await roots.refresh()
-		form.root = roots.choice(for: try #require(roots.items?.first))
-		form.profile = try #require(form.choices?.profiles.first)
+		let form = try await settings(for: model)
 		model.beginReview(.add)
 		await model.submit(.add, settings: form)
 		#expect(model.actionable.map(\.id) == [2])
