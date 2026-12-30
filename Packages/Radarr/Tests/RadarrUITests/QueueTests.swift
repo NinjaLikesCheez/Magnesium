@@ -1,0 +1,233 @@
+import Foundation
+import RadarrAPI
+import Testing
+
+@testable import RadarrUI
+
+private actor QueueTransport: RadarrTransport {
+	var pages: [String?]
+	private(set) var requests: [String] = []
+	private var pause: AsyncStream<CheckedContinuation<Void, Never>>.Continuation?
+	init(_ pages: [String?]) { self.pages = pages }
+
+	func suspendNextResponse() -> AsyncStream<CheckedContinuation<Void, Never>> {
+		let (stream, continuation) = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
+		pause = continuation
+		return stream
+	}
+
+	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+		let url = try #require(request.url)
+		if url.lastPathComponent == "status" { return try await Probe().send(request) }
+		#expect(url.lastPathComponent == "queue")
+		requests.append(url.query ?? "")
+		guard !pages.isEmpty, let body = pages.removeFirst() else { throw URLError(.notConnectedToInternet) }
+		if let pause {
+			self.pause = nil
+			await withCheckedContinuation { continuation in
+				pause.yield(continuation)
+				pause.finish()
+			}
+		}
+		let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+		return (Data(body.utf8), response)
+	}
+}
+
+@Suite struct QueueTests {
+	@Test func progressRequiresATransferAndKnownTotal() throws {
+		let raw = """
+			[{"id":1,"status":"downloading","size":100,"sizeleft":100},
+			 {"id":2,"status":"downloading","sizeleft":0},
+			 {"id":3,"status":"downloading","size":0,"sizeleft":0},
+			 {"id":4,"status":"delay","timeleft":"00:12:00","size":100,"sizeleft":0},
+			 {"id":5,"status":"downloading","size":100,"sizeleft":25,"estimatedCompletionTime":"2026-02-01T10:00:00Z"},
+			 {"id":6,"status":"completed","trackedDownloadState":"importBlocked","size":100,"sizeleft":0},
+			 {"id":7,"trackedDownloadStatus":"warning","statusMessages":[{"title":"Check","messages":["Match"]}]}]
+			"""
+		let rows = try JSONDecoder().decode([QueueItem].self, from: Data(raw.utf8))
+		#expect(rows.map(\.progress) == [0, nil, nil, nil, 0.75, nil, nil])
+		#expect(rows[3].stateLabel == "Delayed")
+		#expect(rows[3].eta == "00:12:00")
+		#expect(rows[4].eta != nil)
+		#expect(rows[5].stateLabel == "Import blocked")
+		#expect(rows.filter(\.needsAttention).map(\.id) == [6, 7])
+		#expect(rows[6].messages == ["Check", "Match"])
+	}
+
+	@MainActor private func model(_ transport: QueueTransport) async throws -> MovieQueue.Model {
+		let session = RadarrSession(installationID: UUID(), store: VaultDouble(), transport: transport)
+		let editor = ConnectionForm.Model(session: session)
+		editor.address = "https://server.invalid/movies"
+		editor.secret = UUID().uuidString
+		await editor.test()
+		try #require(editor.save())
+		return MovieQueue.Model(session: session, pageSize: 2)
+	}
+
+	@Test @MainActor func pagesByQueueIDDespiteStaleTotalsAndRetriesTheFailedPage() async throws {
+		let first = #"{"page":1,"pageSize":2,"totalRecords":0,"records":[{"id":1,"movieId":7},{"id":2,"movieId":7}]}"#
+		let last = #"{"page":2,"pageSize":2,"totalRecords":99,"records":[{"id":3,"title":"Unknown"}]}"#
+		let transport = QueueTransport([first, nil, last, nil, #"{"page":1,"pageSize":2,"totalRecords":99,"records":[]}"#])
+		let queue = try await model(transport)
+		await queue.load()
+		#expect(queue.items?.map(\.matchedID) == [7, 7])
+		#expect(queue.nextPage == 2)
+		queue.selected = 2
+		await queue.load(page: 2)
+		#expect(queue.problem == .offline)
+		#expect(queue.failedPage == 2)
+		#expect(queue.selected == 2)
+		await queue.load(page: 2)
+		#expect(queue.items?.map(\.id) == [1, 2, 3])
+		#expect(queue.items?.last?.matchedID == nil)
+		#expect(queue.items?.last?.heading == "Unknown")
+		#expect(queue.nextPage == nil)
+		#expect(queue.problem == nil)
+		await queue.load()
+		#expect(queue.items?.count == 3)
+		#expect(queue.failedPage == 1)
+		await queue.load()
+		#expect(queue.items?.isEmpty == true)
+		#expect(queue.nextPage == nil)
+		let requests = await transport.requests
+		#expect(requests.map { $0.contains("page=2&") } == [false, true, true, false, false])
+	}
+
+	@Test @MainActor func filtersLeaveMissingAndConflictingMatchesInspectable() throws {
+		let raw = """
+			[{"id":7,"movieId":5,"movie":{"id":4},"title":"Wind"},
+			 {"id":8,"movieId":0,"title":"Harbor"}, {"id":9,"movie":{"id":3,"title":"Sky"}}]
+			"""
+		let rows = try JSONDecoder().decode([QueueItem].self, from: Data(raw.utf8))
+		#expect(rows.map(\.matchedID) == [nil, nil, 3])
+		let options = MovieQueue.Options(filter: .unmatched, byTitle: true)
+		#expect(options.visible(rows).map(\.heading) == ["Harbor", "Wind"])
+	}
+
+	@Test @MainActor func fullRewindRecoversTheShortTailWithoutRevisitingTheProbe() async throws {
+		let first = #"{"page":1,"pageSize":2,"totalRecords":4,"records":[{"id":1},{"id":2}]}"#
+		let second = #"{"page":2,"pageSize":2,"totalRecords":4,"records":[{"id":3},{"id":4}]}"#
+		let rewind = #"{"page":1,"pageSize":2,"totalRecords":3,"records":[{"id":2},{"id":3}]}"#
+		let tail = #"{"page":2,"pageSize":2,"totalRecords":3,"records":[{"id":4}]}"#
+		for continuation in [tail, second, rewind] {
+			let transport = QueueTransport([first, second, rewind, continuation])
+			let queue = try await model(transport)
+			await queue.load()
+			await queue.load(page: 2)
+			try #require(queue.nextPage == 3)
+			var pending = await transport.suspendNextResponse().makeAsyncIterator()
+			let probe = Task { await queue.load(page: 3) }
+			let response = try #require(await pending.next())
+			#expect(queue.items?.map(\.id) == [1, 2, 3, 4])
+			response.resume()
+			await probe.value
+			let requests = await transport.requests
+			#expect(requests.last?.contains("page=2&") == true)
+			let expected = continuation == rewind ? [2, 3] : [2, 3, 4]
+			#expect(queue.items?.map(\.id) == expected)
+			#expect(queue.nextPage == nil)
+			#expect(await transport.requests.count == 4)
+		}
+	}
+
+	@Test @MainActor func selectionMadeDuringRefreshSurvivesUntilItsPageReturns() async throws {
+		let first = #"{"page":1,"pageSize":2,"totalRecords":3,"records":[{"id":1},{"id":2}]}"#
+		let last = #"{"page":2,"pageSize":2,"totalRecords":3,"records":[{"id":3,"title":"Harbor"}]}"#
+		let updated = #"{"page":2,"pageSize":2,"totalRecords":3,"records":[{"id":3,"title":"Port"}]}"#
+		let empty = #"{"page":1,"pageSize":2,"totalRecords":0,"records":[]}"#
+		let transport = QueueTransport([first, last, first, updated, empty])
+		let queue = try await model(transport)
+		await queue.load()
+		await queue.load(page: 2)
+		var pending = await transport.suspendNextResponse().makeAsyncIterator()
+		let refresh = Task { await queue.load() }
+		let response = try #require(await pending.next())
+		queue.selected = 3
+		response.resume()
+		await refresh.value
+		#expect(queue.items?.map(\.id) == [1, 2])
+		#expect(queue.selectedItem?.heading == "Harbor")
+		await queue.load(page: 2)
+		#expect(queue.selectedItem?.heading == "Port")
+		await queue.load()
+		#expect(queue.selected == 3)
+		#expect(queue.selectedItem == nil)
+	}
+
+	@Test(arguments: [false, true]) @MainActor
+	func rewindToMiddleRebuildsThePrefixAndClearsRemovedInspection(exactMultiple: Bool) async throws {
+		let first = #"{"page":1,"pageSize":2,"totalRecords":6,"records":[{"id":1},{"id":2}]}"#
+		let second = #"{"page":2,"pageSize":2,"totalRecords":6,"records":[{"id":3},{"id":4}]}"#
+		let third = #"{"page":3,"pageSize":2,"totalRecords":6,"records":[{"id":5},{"id":6}]}"#
+		let shifted = #"{"page":1,"pageSize":2,"totalRecords":5,"records":[{"id":2},{"id":3}]}"#
+		let rewind = #"{"page":2,"pageSize":2,"totalRecords":5,"records":[{"id":4},{"id":5}]}"#
+		let tail = #"{"page":3,"pageSize":2,"totalRecords":5,"records":[{"id":6}]}"#
+		// Removing 1 and 6 leaves two full pages, even if the total still says five.
+		let transport = QueueTransport([first, second, third, rewind, shifted, rewind, exactMultiple ? rewind : tail])
+		let queue = try await model(transport)
+		for page in 1...3 { await queue.load(page: page) }
+		queue.selected = 1
+		try #require(queue.selectedItem?.id == 1)
+		await queue.load(page: 4)
+		let expected = exactMultiple ? [2, 3, 4, 5] : [2, 3, 4, 5, 6]
+		#expect(queue.items?.map(\.id) == expected)
+		#expect(queue.failedPage == nil)
+		#expect(queue.selected == 1)
+		#expect(queue.selectedItem == nil)
+		#expect(queue.nextPage == nil)
+		#expect(queue.problem == nil)
+		let requests = await transport.requests
+		let pages = requests.map { query in
+			URLComponents(string: "?" + query)?.queryItems?.first { $0.name == "page" }?.value
+		}
+		#expect(pages == ["1", "2", "3", "4", "1", "2", "3"])
+	}
+
+	@Test @MainActor func failedRebuildKeepsTheLastSnapshotAndRetriesFromPageOne() async throws {
+		let first = #"{"page":1,"pageSize":2,"totalRecords":4,"records":[{"id":1},{"id":2}]}"#
+		let last = #"{"page":2,"pageSize":2,"totalRecords":4,"records":[{"id":3},{"id":4}]}"#
+		let rewind = #"{"page":1,"pageSize":2,"totalRecords":3,"records":[{"id":2},{"id":3}]}"#
+		let retry = #"{"page":1,"pageSize":2,"totalRecords":1,"records":[{"id":3}]}"#
+		let queue = try await model(QueueTransport([first, last, rewind, nil, retry]))
+		await queue.load()
+		await queue.load(page: 2)
+		queue.selected = 1
+		await queue.load(page: 3)
+		#expect(queue.items?.map(\.id) == [1, 2, 3, 4])
+		#expect(queue.problem == .offline)
+		#expect(queue.failedPage == 1)
+		await queue.load()
+		#expect(queue.items?.map(\.id) == [3])
+		#expect(queue.selectedItem == nil)
+		#expect(queue.problem == nil)
+	}
+
+	@Test @MainActor func exactMultipleStopsAtServerRewindWithoutLosingLoadedPages() async throws {
+		let first = #"{"page":1,"pageSize":2,"totalRecords":4,"records":[{"id":1},{"id":2}]}"#
+		let last = #"{"page":2,"pageSize":2,"totalRecords":4,"records":[{"id":3},{"id":4}]}"#
+		let transport = QueueTransport([first, last, last, first, last])
+		let queue = try await model(transport)
+		await queue.load()
+		await queue.load(page: 2)
+		await queue.load(page: 3)
+		#expect(queue.items?.map(\.id) == [1, 2, 3, 4])
+		#expect(queue.nextPage == nil)
+		#expect(queue.problem == nil)
+	}
+
+	@Test @MainActor func rewindAndRepeatedPagesDoNotLoopOrDuplicateRows() async throws {
+		let first = #"{"page":1,"pageSize":2,"totalRecords":8,"records":[{"id":1},{"id":2}]}"#
+		let repeatPage = #"{"page":2,"pageSize":2,"totalRecords":8,"records":[{"id":1},{"id":2}]}"#
+		let rewind = #"{"page":1,"pageSize":2,"totalRecords":1,"records":[{"id":2}]}"#
+		let queue = try await model(QueueTransport([first, repeatPage, first, rewind]))
+		await queue.load()
+		await queue.load(page: 2)
+		#expect(queue.items?.map(\.id) == [1, 2])
+		#expect(queue.nextPage == nil)
+		await queue.load()
+		await queue.load(page: 2)
+		#expect(queue.items?.map(\.id) == [2])
+		#expect(queue.nextPage == nil)
+	}
+}

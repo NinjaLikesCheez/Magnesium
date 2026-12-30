@@ -1,0 +1,118 @@
+import Foundation
+import Observation
+import RadarrAPI
+
+extension MovieQueue {
+	struct Options: Equatable {
+		enum Filter { case all, attention, delayed, unmatched }
+		var filter = Filter.all
+		var byTitle = false
+		var ascending = true
+
+		func visible(_ items: [QueueItem]) -> [QueueItem] {
+			var rows = items.filter { row in
+				switch filter {
+				case .all: true
+				case .attention: row.needsAttention
+				case .delayed: row.status == "delay"
+				case .unmatched: row.matchedID == nil
+				}
+			}
+			if byTitle { rows.sort { $0.heading.localizedStandardCompare($1.heading) == .orderedAscending } }
+			if !ascending { rows.reverse() }
+			return rows
+		}
+	}
+
+	@Observable @MainActor final class Model {
+		let session: RadarrSession
+		private let generation: UUID
+		private let pageSize: Int
+		private var request: UUID?
+		private(set) var items: [QueueItem]?
+		private(set) var nextPage: Int?
+		private(set) var failedPage: Int?
+		var loading: Bool { request != nil }
+		private(set) var selectedItem: QueueItem?
+		var selected: Int? {
+			didSet {
+				if selected != oldValue { selectedItem = items?.first { $0.id == selected } }
+			}
+		}
+		var options = Options()
+		var problem: ConnectionForm.Model.Problem?
+		var covers: MovieCovers? { generation == session.generation ? session.covers : nil }
+
+		init(session: RadarrSession, pageSize: Int = 50) {
+			self.session = session
+			generation = session.generation
+			self.pageSize = pageSize
+		}
+
+		func load(page: Int = 1) async {
+			guard !Task.isCancelled, generation == session.generation, page == 1 || page == nextPage else { return }
+			let token = UUID()
+			request = token
+			defer { if request == token { request = nil } }
+			var rebuilding = false
+			do {
+				var number = page
+				var rows = page == 1 ? [] : (items ?? [])
+				var indices = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($0.element.id, $0.offset) })
+				var more = false
+				var lastRebuiltIDs: [Int] = []
+				while true {
+					let result = try await session.withClient { [pageSize, number] client in
+						try await client.queue(page: number, pageSize: pageSize)
+					}
+					guard request == token, generation == session.generation, !Task.isCancelled else { return }
+					// A deletion can shift every page. Rebuild once, never probing the same boundary again.
+					if result.page < number {
+						if rebuilding, result.page != 1 {
+							// A full final page can be returned again for the next probe.
+							guard result.page == number - 1, result.records.map(\.id) == lastRebuiltIDs else {
+								throw RadarrError.invalidResponse
+							}
+							break
+						}
+						rows.removeAll()
+						indices.removeAll()
+						if !rebuilding { number = 1 }
+						rebuilding = true
+						if result.page != 1 { continue }
+					}
+					let previous = rows.count
+					for item in result.records {
+						if let index = indices[item.id] {
+							rows[index] = item
+						} else {
+							indices[item.id] = rows.count
+							rows.append(item)
+						}
+					}
+					let advanced = result.records.count == pageSize && rows.count > previous
+					more = !rebuilding && advanced
+					guard rebuilding, advanced, result.page == number, number + 1 < page else { break }
+					lastRebuiltIDs = result.records.map(\.id)
+					number += 1
+				}
+				nextPage = more ? page + 1 : nil
+				items = rows
+				// A partial refresh cannot establish that the inspected download disappeared.
+				if let selected {
+					selectedItem = rows.first { $0.id == selected } ?? (more ? selectedItem : nil)
+				}
+				failedPage = nil
+				problem = nil
+			} catch {
+				guard request == token, generation == session.generation, !Task.isCancelled else { return }
+				failedPage = rebuilding ? 1 : page
+				if let failure = error as? RadarrError, failure == .http(404) || failure == .http(405) {
+					problem = .unsupported
+				} else {
+					problem = ConnectionForm.Model.Problem(error)
+				}
+			}
+		}
+	}
+}

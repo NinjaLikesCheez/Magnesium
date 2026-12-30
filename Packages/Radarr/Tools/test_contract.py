@@ -17,6 +17,25 @@ def check(*args):
 
 
 class ContractTests(unittest.TestCase):
+    def test_queue_read_contract(self):
+        spec = json.loads(SPEC.read_bytes())
+        queue = spec["paths"]["/api/v3/queue"]["get"]
+        params = {p["name"]: p["schema"] for p in queue["parameters"] if p["in"] == "query"}
+        for name in ("page", "pageSize"):
+            self.assertEqual(params[name]["type"], "integer")
+        for name in ("includeUnknownMovieItems", "includeMovie"):
+            self.assertEqual(params[name]["type"], "boolean")
+        response = queue["responses"]["200"]["content"]["application/json"]["schema"]
+        schemas = spec["components"]["schemas"]
+        page = schemas[response["$ref"].split("/")[-1]]["properties"]
+        self.assertEqual(page["records"]["items"]["$ref"], "#/components/schemas/QueueResource")
+        fields = schemas["QueueResource"]["properties"]
+        self.assertTrue(fields["movieId"]["nullable"])
+        self.assertEqual(fields["sizeleft"]["type"], "number")
+        self.assertEqual(fields["timeleft"]["format"], "date-span")
+        self.assertIn("delay", schemas["QueueStatus"]["enum"])
+        self.assertIn("importBlocked", schemas["TrackedDownloadState"]["enum"])
+
     def test_vendored_schema_matches_pin(self):
         result = check()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -55,6 +74,26 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(movies["type"], "array")
         self.assertEqual(movies["items"]["$ref"], "#/components/schemas/MovieResource")
         self.assertEqual(response("movie/{id}")["$ref"], movies["items"]["$ref"])
+        for route, key, kind, shape in (
+            ("movie", "tmdbId", "integer", movies),
+            ("movie/lookup", "term", "string", movies),
+            ("movie/lookup/tmdb", "tmdbId", "integer", movies["items"]),
+            ("movie/lookup/imdb", "imdbId", "string", movies["items"]),
+        ):
+            with self.subTest(route=route):
+                self.assertEqual(response(route), shape)
+                params = spec["paths"]["/api/v3/" + route]["get"]["parameters"]
+                param = next(item for item in params if item["name"] == key)
+                self.assertEqual((param["in"], param["schema"]["type"]), ("query", kind))
+                if kind == "integer":
+                    self.assertEqual(param["schema"]["format"], "int32")
+        self.assertEqual(response("calendar"), movies)
+        self.assertEqual(response("tag")["items"]["$ref"], "#/components/schemas/TagResource")
+        params = spec["paths"]["/api/v3/calendar"]["get"]["parameters"]
+        self.assertEqual([p["name"] for p in params], ["start", "end", "unmonitored", "tags"])
+        fields = spec["components"]["schemas"]["MovieResource"]["properties"]
+        for field in ("inCinemas", "digitalRelease", "physicalRelease"):
+            self.assertEqual(fields[field]["format"], "date-time")
         for route, resource in (
             ("moviefile", "MovieFileResource"),
             ("credit", "CreditResource"),

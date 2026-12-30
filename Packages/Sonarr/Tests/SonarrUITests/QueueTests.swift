@@ -55,6 +55,18 @@ import Testing
 	#expect(rows.map(\.downloadSize) == [100, 100, nil, 100, 100])
 }
 
+@Test func sonarrActivityKeepsEpisodeContextIndependentOfTransferProgress() throws {
+	let raw = """
+		[{"id":9,"seriesId":42,"seasonNumber":0,"size":100,"sizeleft":100},
+		 {"id":10,"seriesId":42,"seasonNumber":2,"sizeleft":0,"trackedDownloadState":"importBlocked"}]
+		"""
+	let rows = try JSONDecoder().decode([QueueEntry].self, from: Data(raw.utf8))
+	#expect(rows.map(\.artworkID) == [42, 42])
+	#expect(rows.map(\.context) == ["Specials", "Season 2"])
+	#expect(rows.map(\.downloadedBytes) == [0, nil])
+	#expect(rows.last?.downloadMessages == ["Sonarr couldn’t import this download."])
+}
+
 @Test func downloadAttentionIncludesSilentFailuresButNotEmptyNotices() throws {
 	let raw = """
 		[{"id":1,"status":"failed"},{"id":2,"trackedDownloadStatus":"error"},
