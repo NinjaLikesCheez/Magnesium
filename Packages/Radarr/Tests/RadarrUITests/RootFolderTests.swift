@@ -92,9 +92,21 @@ private actor FolderSpy: RadarrTransport {
 		#expect(browser.loading)
 	}
 
-	@Test func lostAddReplyReconcilesWithoutAnotherPost() async throws {
-		let spy = FolderSpy([(200, "[]"), (200, folder), (0, ""), (200, list)])
+	@Test func preflight404DoesNotStartAnAdd() async throws {
+		let spy = FolderSpy([(200, "[]"), (404, "")])
 		let session = try await configured(spy)
+		await session.rootFolders.refresh()
+		await session.rootFolders.add("/Films")
+		#expect(session.rootFolders.problem == .unsupported)
+		#expect(session.rootFolders.ready)
+		#expect(await spy.calls == ["GET rootfolder", "GET type"])
+	}
+
+	@Test(arguments: [0, 404])
+	func lostAddReplyReconcilesWithoutAnotherPost(_ status: Int) async throws {
+		let spy = FolderSpy([(200, "[]"), (200, folder), (status, ""), (200, list)])
+		let session = try await configured(spy)
+		defer { withExtendedLifetime(session) {} }
 		let roots = session.rootFolders
 		await roots.refresh()
 		await roots.add("/Films")
@@ -103,8 +115,9 @@ private actor FolderSpy: RadarrTransport {
 		#expect(await spy.calls == ["GET rootfolder", "GET type", "POST rootfolder", "GET rootfolder"])
 	}
 
-	@Test func mismatchedReadBackNeedsReviewNotAnAutomaticRetry() async throws {
-		let spy = FolderSpy([(200, "[]"), (200, folder), (201, "{}"), (200, list)])
+	@Test(arguments: [201, 404])
+	func mismatchedReadBackNeedsReviewNotAnAutomaticRetry(_ status: Int) async throws {
+		let spy = FolderSpy([(200, "[]"), (200, folder), (status, "{}"), (200, list)])
 		let session = try await configured(spy)
 		defer { withExtendedLifetime(session) {} }
 		let roots = session.rootFolders
@@ -117,6 +130,18 @@ private actor FolderSpy: RadarrTransport {
 		#expect(await spy.calls == ["GET rootfolder", "GET type", "POST rootfolder", "GET rootfolder"])
 		roots.acknowledge()
 		#expect(roots.ready)
+	}
+
+	@Test func acceptedAddUsesRadarrPathAfterTrailingSeparatorRemoval() async throws {
+		let added = #"{"id":7,"path":"/Films","accessible":true}"#
+		let spy = FolderSpy([(200, "[]"), (200, folder), (201, added), (200, list)])
+		let session = try await configured(spy)
+		await session.rootFolders.refresh()
+		await session.rootFolders.add("/Films/")
+		#expect(session.rootFolders.ready)
+		#expect(session.rootFolders.problem == nil)
+		#expect(session.rootFolders.items?.first?.path == "/Films")
+		#expect(await spy.calls == ["GET rootfolder", "GET type", "POST rootfolder", "GET rootfolder"])
 	}
 
 	@Test(arguments: ["[]", #"[{"id":8,"path":"/Films","accessible":true}]"#,

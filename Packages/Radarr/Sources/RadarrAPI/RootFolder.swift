@@ -72,7 +72,13 @@ extension RadarrClient {
 
 	package func addRootFolder(path: String) async throws -> RootFolder {
 		guard path.contains(where: { !$0.isWhitespace }), !path.utf8.contains(0) else { throw RadarrError.validation }
-		let root: RootFolder = try await post("rootfolder", body: ["path": path])
+		let root: RootFolder
+		do {
+			root = try await post("rootfolder", body: ["path": path])
+		} catch RadarrError.http(404) {
+			// Radarr can fail to retrieve the new root after inserting it.
+			throw RadarrWriteError.uncertain
+		}
 		guard root.valid else { throw RadarrWriteError.uncertain }
 		return root
 	}

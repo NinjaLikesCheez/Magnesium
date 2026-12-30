@@ -124,7 +124,7 @@ extension RootFolders {
 					case .add(let path, _):
 						try await client.checkFolder(path: path)
 						let added = try await client.addRootFolder(path: path)
-						return .add(path, id: added.id)
+						return .add(added.path, id: added.id)
 					case .remove(let id):
 						try await client.removeRootFolder(id: id)
 						return change
