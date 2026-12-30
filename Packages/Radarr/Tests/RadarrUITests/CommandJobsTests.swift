@@ -7,16 +7,18 @@ import Testing
 
 private actor CommandSpy: RadarrTransport {
 	enum Reply: Sendable {
-		case status(String), http(Int), timeout
+		case status(String, result: String = "unknown"), http(Int), timeout
 	}
 
 	private var replies: [Reply]
 	private(set) var calls: [String] = []
 	private let pause: (@Sendable () async -> Void)?
+	private let pauseAt: Int
 
-	init(_ replies: [Reply], pauseFirst: (@Sendable () async -> Void)? = nil) {
+	init(_ replies: [Reply], pauseAt: Int = 1, pause: (@Sendable () async -> Void)? = nil) {
 		self.replies = replies
-		pause = pauseFirst
+		self.pauseAt = pauseAt
+		self.pause = pause
 	}
 
 	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
@@ -25,7 +27,7 @@ private actor CommandSpy: RadarrTransport {
 		calls.append("\(request.httpMethod ?? "") \(url.lastPathComponent)")
 		try #require(!replies.isEmpty)
 		let reply = replies.removeFirst()
-		if calls.count == 1 { await pause?() }
+		if calls.count == pauseAt { await pause?() }
 		let code: Int
 		let body: String
 		switch reply {
@@ -33,9 +35,9 @@ private actor CommandSpy: RadarrTransport {
 		case .http(let value):
 			code = value
 			body = ""
-		case .status(let status):
+		case .status(let status, let result):
 			code = request.httpMethod == "POST" ? 201 : 200
-			body = #"{"name":"MoviesSearch","id":7,"status":"\#(status)","body":{"movieIds":[5]}}"#
+			body = #"{"name":"MoviesSearch","id":7,"status":"\#(status)","result":"\#(result)","body":{"movieIds":[5]}}"#
 		}
 		let response = try #require(HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: nil))
 		return (Data(body.utf8), response)
@@ -70,7 +72,7 @@ private struct ManualTick: Sendable {
 
 	@Test func duplicateTapAndCancellationDuringSubmissionNeverIssueAnotherWrite() async throws {
 		let tick = ManualTick()
-		let spy = CommandSpy([.status("queued")], pauseFirst: tick.wait)
+		let spy = CommandSpy([.status("queued")], pause: tick.wait)
 		let session = try await configured(spy)
 		let jobs = session.commands
 		let start = Task { await jobs.submit(request) }
@@ -149,6 +151,60 @@ private struct ManualTick: Sendable {
 		#expect(jobs.refreshID == original)
 		await jobs.submit(request)
 		#expect(await spy.calls == ["POST command", "GET 7", "GET 7"])
+	}
+
+	@Test func lateReadCannotOverrideConfirmedDeletion() async throws {
+		let tick = ManualTick()
+		let spy = CommandSpy([.status("queued"), .status("completed"), .http(200)], pauseAt: 2, pause: tick.wait)
+		let session = try await configured(spy)
+		let jobs = session.commands
+		let original = jobs.refreshID
+		await jobs.submit(request)
+		let queued = try #require(jobs.jobs[request])
+		let read = Task { await jobs.reconcile(queued) }
+		let release = try await tick.next()
+		await jobs.cancel(queued)
+		release.resume()
+		await read.value
+		#expect(jobs.jobs[request]?.state == .cancelled)
+		#expect(jobs.refreshID == original)
+		#expect(await spy.calls == ["POST command", "GET 7", "DELETE 7"])
+	}
+
+	@Test(arguments: [CommandSpy.Reply.timeout, .http(202)])
+	private func staleQueueAllowsExplicitLocalDismissal(_ reply: CommandSpy.Reply) async throws {
+		let spy = CommandSpy([.status("queued"), reply, .status("queued"), .status("queued")])
+		let session = try await configured(spy)
+		let jobs = session.commands
+		let original = jobs.refreshID
+		await jobs.submit(request)
+		let queued = try #require(jobs.jobs[request])
+		jobs.dismiss(queued)
+		await jobs.cancel(queued)
+		let uncertain = try #require(jobs.jobs[request])
+		await jobs.reconcile(uncertain)
+		let stale = try #require(jobs.jobs[request])
+		#expect(stale.state == .cancellationUncertain)
+		#expect(!stale.canCancel)
+		await jobs.cancel(stale)
+		await jobs.submit(request)
+		jobs.dismiss(stale)
+		#expect(jobs.jobs[request] == nil)
+		#expect(jobs.observationID == nil)
+		#expect(jobs.refreshID == original)
+		#expect(await spy.calls == ["POST command", "DELETE 7", "GET 7", "GET 7"])
+	}
+
+	@Test func unsuccessfulCompletionDoesNotRefresh() async throws {
+		let spy = CommandSpy([.status("started"), .status("completed", result: "unsuccessful")])
+		let session = try await configured(spy)
+		let jobs = session.commands
+		let original = jobs.refreshID
+		await jobs.submit(request)
+		let running = try #require(jobs.jobs[request])
+		await jobs.reconcile(running)
+		#expect(jobs.jobs[request]?.state == .failed)
+		#expect(jobs.refreshID == original)
 	}
 
 	@Test func ambiguousCancellationOnlyRetriesReads() async throws {
