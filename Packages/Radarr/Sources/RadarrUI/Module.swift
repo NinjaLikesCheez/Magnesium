@@ -69,12 +69,25 @@ struct RadarrModule: MagnesiumFeatureModule {
 						AnyView(MovieDetail(id: id, session: session, covers: covers).id(id))
 					}
 				}
+				.modifier(CommandObservation(commands: session.commands))
 			}
 		}
 		.id(session.generation)
 	}
 
 	var settings: some View { ConnectionSettings(session: session, defaults: defaults) }
+}
+
+private struct CommandObservation: ViewModifier {
+	@Environment(\.scenePhase) private var phase
+	let commands: CommandJobs
+
+	func body(content: Content) -> some View {
+		let observing = phase == .active ? commands.observationID : nil
+		content.task(id: observing) {
+			if observing != nil { await commands.observe() }
+		}
+	}
 }
 
 private struct ConnectionSettings: View {
