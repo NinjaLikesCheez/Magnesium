@@ -4,7 +4,7 @@ This file provides guidance to AI coding agents when working with code in this r
 
 ## Product
 
-Magnesium is a SwiftUI client for people managing remote Deluge and qBittorrent daemons. Downloads stay on the server. The app and test host target iOS 26 in `project.yml`. The packages also declare macOS, tvOS and visionOS 26. Check the actual target before assuming a platform builds.
+Magnesium is a SwiftUI app for managing remote services, including Sonarr and the Deluge and qBittorrent torrent clients. Downloads stay on the server. The app and test host target iOS 26 in `project.yml`. The packages also declare macOS, tvOS and visionOS 26. Check the actual target before assuming a platform builds.
 
 The codebase is mid-migration from a monolithic app target into standalone Swift packages (see git history: "Continue migration to modules", "Start extracting UI portions", "Start reworking the App startup flow"). Expect some duplication and half-finished cleanup — see "Known In-Progress State" below before assuming something is dead code.
 
@@ -78,13 +78,24 @@ swiftlint
 
 ## Architecture
 
-### Package layout
+### Where code belongs
 
-The app target (`Sources/Magnesium`) depends on three local SwiftPM packages under `Packages/` plus remote packages declared in `project.yml`:
+Choose the target by what the code needs to know. A view used by multiple integrations belongs in `CommonUI` if it can render without knowing which integration is active. Importing SwiftUI or being shared does not make something part of `MagnesiumModule`.
 
-- **`Packages/Common`** — cross-cutting utilities with no torrent-domain knowledge: `Keychain`/`SystemKeychain` abstractions, `Formatters`, `VisualError` protocol, `EnvironmentKeys`, and a `CommonUI` product (`Panel`/`PanelCard`, `ErrorView`) used for error presentation.
-- **`Packages/MagnesiumModule`** — currently a near-empty scaffold module; other packages depend on it but it holds little logic yet.
-- **`Packages/Torrent`** — the bulk of torrent domain logic and UI, split into fine-grained targets (see below). The app uses its `TorrentUI` product.
+| Target | Owns | Keep out |
+| --- | --- | --- |
+| App (`Sources/Magnesium`) | Register feature products in `IntegrationCatalog.swift`, present the catalog and settings, and mount the selected root. | Service clients, feature navigation and reusable controls. |
+| `MagnesiumModule` | The contract between host and integrations: module definitions and factories, installation identity, selection, ordering, session lifetime and the root/settings handoff. | General-purpose views, loading states, artwork caches and service logic. SwiftUI here should serve the integration contract itself. |
+| `Common` (`Packages/Common`) | Service-independent infrastructure such as Keychain access, formatting and error contracts. | Presentation, service endpoints and installation policy. |
+| `CommonUI` (`Packages/Common`) | Reusable SwiftUI presentation such as panels, error views, redacted loading rows and generic image views. Accept values, labels and actions from callers. | Feature models, credentials, authenticated endpoints and decisions about when to fetch. |
+| Feature API or domain targets (`SonarrAPI`, `TorrentCore`, `TorrentSession`, etc.) | Service requests, response types, domain rules and session operations. See the Torrent split below. | Screens and host composition. |
+| Feature UI (`SonarrUI`, `TorrentUI`, etc.) | Screens, navigation, presentation state, integration-specific layouts and the choice of loading, empty, error or refresh state. | Direct imports of sibling features or the app target. |
+
+For example, `CommonUI` should draw a placeholder row. `SonarrUI` decides which series to preload, provides authenticated covers and lays out the poster grid. `TorrentUI` decides whether a transfer list needs placeholders or can keep showing the previous results. Neither feature should need the other's models.
+
+Keep feature-specific code local until there is a reusable contract. Shared targets must not depend on feature packages. When extracting code, move its tests to the owning package, update explicit target dependencies and check every supported platform. A platform declared in `Package.swift` does not guarantee that a conditional dependency is available there.
+
+See [Integrations](documentation/integrations.md) for installation lifetime and the steps to register a service.
 
 Remote dependencies (`project.yml` / `Packages/Torrent/Package.swift`): `Deluge-Swift`, `QBittorrent-Swift`, `swift-navigation` (`SwiftNavigation`/`SwiftUINavigation`, navigation — see Navigation System below), `ObservableDefaults`, `swift-log`, `sentry-cocoa`. `Deluge` and `QBittorrent` client packages are the same author's sibling repos. The older custom `Router` package that navigation used to run on has been fully removed — see Navigation System below.
 
