@@ -6,9 +6,13 @@ import Testing
 
 private actor GrabTransport: RadarrTransport {
 	let status: Int
+	let duplicate: String?
 	private(set) var writes: [Data] = []
 	private(set) var reads: [String] = []
-	init(_ status: Int) { self.status = status }
+	init(_ status: Int, duplicate: String? = nil) {
+		self.status = status
+		self.duplicate = duplicate
+	}
 
 	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
 		let url = try #require(request.url)
@@ -28,10 +32,11 @@ private actor GrabTransport: RadarrTransport {
 			switch url.lastPathComponent {
 			case "release":
 				let match = url.query == "movieId=8" ? 8 : 7
+				let extra = url.query == nil ? "" : duplicate.map { ",\($0)" } ?? ""
 				body = """
 					[{"guid":"r","indexerId":1,"title":"Orbit","indexer":"North","approved":true,"mappedMovieId":\(match),
 					  "quality":{"quality":{"id":4}},"languages":[{"id":1}]},
-					 {"guid":"r","indexerId":2,"title":"Orbit","indexer":"South","rejected":true}]
+					 {"guid":"r","indexerId":2,"title":"Orbit","indexer":"South","rejected":true}\(extra)]
 					"""
 			case "movie": body = #"[{"id":7,"title":"Orbit","year":2000},{"id":8,"title":"Orbit","year":2026}]"#
 			case "queue":
@@ -107,6 +112,34 @@ private actor GrabTransport: RadarrTransport {
 		#expect(fields["indexerId"] as? Int == 2)
 		#expect(fields["movieId"] as? Int == 8)
 		#expect(fields["shouldOverride"] == nil)
+	}
+
+	@Test func conflictingSearchCannotConfirmOrReplayThePreviousMatch() async throws {
+		let spy = GrabTransport(200, duplicate: #"{"guid":"r","indexerId":1,"mappedMovieId":8}"#)
+		let browser = ReleaseBrowser.Model(session: try await session(spy))
+		await browser.load(.rss)
+		browser.selected = browser.items?.first?.id
+		let original = try #require(browser.review)
+		await original.loadMovies()
+		let pending = try #require(original.confirmation)
+		#expect(pending.movieID == 7)
+
+		await browser.load(.movie(7))
+		browser.selected = original.row.id
+		await browser.review?.loadMovies()
+		#expect(browser.review?.confirmation == nil)
+		await original.submit(pending)
+		await browser.review?.submit(pending)
+		#expect(await spy.writes.isEmpty)
+
+		let other = try await select(browser)
+		#expect(other.row.indexerId == 2)
+		other.movieID = 8
+		other.overrideRejection = true
+		let choice = try #require(other.confirmation)
+		await other.submit(choice)
+		await other.submit(choice)
+		#expect(await spy.writes.count == 1)
 	}
 
 	@Test func replacementSearchInvalidatesAnotherBrowsersConfirmation() async throws {

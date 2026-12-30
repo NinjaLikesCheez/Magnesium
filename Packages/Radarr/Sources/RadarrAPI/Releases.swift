@@ -32,12 +32,20 @@ extension RadarrClient {
 		case .rss: []
 		}
 		let rows: [ReleaseRow] = try await get("release", query: query)
-		var seen = Set<ReleaseResult.ID>()
-		// Preserve Radarr's priority order if an indexer repeats a report.
-		return rows.compactMap { row in
-			guard let result = row.result, seen.insert(result.id).inserted else { return nil }
-			return result
+		// Radarr caches the last report per key. A POST echo cannot prove which movie it used.
+		// Keep priority order only for keys whose mappings agree, including unmatched reports.
+		var firstIndex: [ReleaseResult.ID: Int] = [:]
+		var conflicts = Set<ReleaseResult.ID>()
+		var reports: [ReleaseResult] = []
+		for report in rows.compactMap(\.result) {
+			if let index = firstIndex[report.id] {
+				if reports[index].mappedMovieId != report.mappedMovieId { conflicts.insert(report.id) }
+			} else {
+				firstIndex[report.id] = reports.count
+				reports.append(report)
+			}
 		}
+		return reports.filter { !conflicts.contains($0.id) }
 	}
 }
 

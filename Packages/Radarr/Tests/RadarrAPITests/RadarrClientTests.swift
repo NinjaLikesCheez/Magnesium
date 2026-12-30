@@ -41,6 +41,28 @@ private func client(_ spy: Spy) throws -> RadarrClient {
 		 "languages":[{"id":1,"name":"English"}],"downloadUrl":"private","rejected":true}
 		"""
 
+	@Test func onlyConsistentMovieMappingsSurviveInPriorityOrder() async throws {
+		let raw = """
+			[{"guid":"shared","indexerId":1,"mappedMovieId":7},
+			 {"guid":"shared","indexerId":2,"mappedMovieId":7},
+			 {"guid":"missingFirst","indexerId":1},
+			 {"guid":"missingLast","indexerId":1,"mappedMovieId":7},
+			 {"guid":"shared","indexerId":1,"mappedMovieId":8},
+			 {"guid":"unmatched","indexerId":1},
+			 {"guid":"missingFirst","indexerId":1,"mappedMovieId":8},
+			 {"guid":"missingLast","indexerId":1,"mappedMovieId":null},
+			 {"guid":"shared","indexerId":1,"mappedMovieId":7},
+			 {"guid":"unmatched","indexerId":1},
+			 {"guid":"shared","indexerId":2,"mappedMovieId":7}]
+			"""
+		let api = try client(Spy(Data(raw.utf8)))
+		let rows = try await api.releases(.rss)
+		#expect(rows.map(\.indexerId) == [2, 1])
+		#expect(rows.map(\.mappedMovieId) == [7, nil])
+		#expect(rows.first?.canTarget(7) == true)
+		#expect(rows.last?.canTarget(8) == true)
+	}
+
 	@Test func correctionIncludesOriginalQualityAndLanguagesButNoReportMetadata() async throws {
 		let row = try JSONDecoder().decode(ReleaseResult.self, from: Data(report.utf8))
 		let spy = Spy { request in
