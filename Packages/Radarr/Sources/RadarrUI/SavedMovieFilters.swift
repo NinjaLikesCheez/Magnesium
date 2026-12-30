@@ -43,11 +43,14 @@ struct SavedMovieFilters: View {
 
 	private var list: some View {
 		List {
-			if model.loading { ProgressView("Loading filters") }
-			if model.stale {
+			if model.loading {
+				ProgressView("Loading filters")
+			} else if model.unsupported {
+				Text(Model.Problem.unsupported.subtitle)
+			} else if model.stale {
 				Button(model.items == nil ? "Filters unavailable. Retry" : "Showing cached filters. Retry") { retry = UUID() }
 			}
-			if let items = model.items {
+			if !model.unsupported, let items = model.items {
 				Section {
 					if items.isEmpty { Text("No saved movie filters").foregroundStyle(.secondary) }
 					ForEach(items) { item in
@@ -98,7 +101,11 @@ private struct MovieFilterEditor: View {
 		let key = PreviewKey(rules: draft.rules, revision: library.revision)
 		Form {
 			if model.saving { ProgressView("Updating filters") }
-			if model.stale {
+			if model.loading {
+				ProgressView("Loading filters")
+			} else if model.unsupported {
+				Text(SavedMovieFilters.Model.Problem.unsupported.subtitle)
+			} else if model.stale {
 				Button("Refresh Filters") { Task { await model.refresh() } }
 			} else if let original = draft.original, model.items?.contains(original) != true {
 				Text("This filter changed or was removed. Close the editor to see current filters.")
@@ -111,8 +118,10 @@ private struct MovieFilterEditor: View {
 				fields
 				previewSection(key)
 				if let original = draft.original, draft.name == original.label, key.rules == original.filters {
-					Button("Apply Filter") { model.apply(original); finish(true) }
-						.disabled(model.items?.contains(original) != true)
+					Button("Apply Filter") {
+						if model.apply(original) { finish(true) }
+					}
+					.disabled(!model.canApply(original))
 				}
 				if draft.original == nil || draft.name != draft.original?.label || key.rules != draft.original?.filters {
 					Button("Save and Apply on \(name)") { change(deleting: false) }

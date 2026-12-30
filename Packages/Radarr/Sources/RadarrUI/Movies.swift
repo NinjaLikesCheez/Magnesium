@@ -59,6 +59,8 @@ struct Movies: View {
 			#endif
 			if model.saved.unavailable {
 				Button("Saved filter unavailable. Using local filter. Dismiss") { model.saved.apply(nil) }
+			} else if model.saved.active != nil && model.saved.unsupported {
+				Button("Saved filters unsupported. Use local filter") { model.saved.apply(nil) }
 			} else if model.saved.active != nil && model.saved.stale {
 				Button("Showing cached filter. Retry") { retry = UUID() }
 			}
