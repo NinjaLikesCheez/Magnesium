@@ -193,9 +193,9 @@ extension ConnectionForm {
 					problem = .service
 					return
 				}
-				// Only display a numeric Radarr 7 build, never untrusted status text.
+				// Only display a numeric Radarr build, never untrusted status text.
 				let parts = status.version.split(separator: ".", omittingEmptySubsequences: false)
-				guard parts.count == 4, parts.first == "7",
+				guard parts.count == 4, parts.first == "6" || parts.first == "7",
 					parts.allSatisfy({ part in
 						(1...10).contains(part.count) && part.utf8.allSatisfy { (48...57).contains($0) }
 					})

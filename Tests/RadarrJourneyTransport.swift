@@ -7,6 +7,7 @@ enum LibraryFixture: String, CaseIterable {
 	case amber, blue
 
 	var address: String { "https://\(rawValue).invalid" }
+	var version: String { self == .amber ? "6.4.4.10685" : "7.1.2.11103" }
 	var title: String { self == .amber ? "Solar Orchard" : "Lunar Harbour" }
 	var cast: String { self == .amber ? "River" : "Sky" }
 	var width: Int { self == .amber ? 240 : 320 }
@@ -112,7 +113,7 @@ enum LibraryFixture: String, CaseIterable {
 			"isAvailable":true,"runtime":103,"overview":"Two friends follow a signal across the sea."}
 			"""
 		switch route {
-		case .status: return Data(#"{"appName":"Radarr","version":"7.1.2.11103"}"#.utf8)
+		case .status: return Data(#"{"appName":"Radarr","version":"\#(fixture.version)"}"#.utf8)
 		case .movies: return Data("[\(movie)]".utf8)
 		case .movie: return Data(movie.utf8)
 		case .files: return Data(#"[{"movieId":7,"size":123456789,"edition":"Festival"}]"#.utf8)

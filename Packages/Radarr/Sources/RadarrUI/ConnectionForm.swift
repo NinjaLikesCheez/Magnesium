@@ -130,7 +130,7 @@ extension ConnectionForm.Model {
 			case .offline: "Could not reach the server. Check your connection and try again."
 			case .response: "Unexpected response. Check the server address and base path."
 			case .service: "This server is not Radarr. Check the address and base path."
-			case .unsupported: "Check the server version. This integration supports Radarr 7."
+			case .unsupported: "Check the server version. This integration supports Radarr 6 and 7."
 			}
 		}
 
