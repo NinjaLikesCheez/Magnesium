@@ -33,13 +33,18 @@ extension RadarrClient {
 		}
 		let rows: [ReleaseRow] = try await get("release", query: query)
 		// Radarr caches the last report per key. A POST echo cannot prove which movie it used.
-		// Keep priority order only for keys whose mappings agree, including unmatched reports.
+		// Keep priority order only when the movie match and review decision agree for the entire key.
 		var firstIndex: [ReleaseResult.ID: Int] = [:]
 		var conflicts = Set<ReleaseResult.ID>()
 		var reports: [ReleaseResult] = []
 		for report in rows.compactMap(\.result) {
 			if let index = firstIndex[report.id] {
-				if reports[index].mappedMovieId != report.mappedMovieId { conflicts.insert(report.id) }
+				let first = reports[index]
+				if first.mappedMovieId != report.mappedMovieId || first.approved != report.approved
+					|| first.rejected != report.rejected || first.temporarilyRejected != report.temporarilyRejected
+					|| first.rejections != report.rejections || first.downloadAllowed != report.downloadAllowed {
+					conflicts.insert(report.id)
+				}
 			} else {
 				firstIndex[report.id] = reports.count
 				reports.append(report)

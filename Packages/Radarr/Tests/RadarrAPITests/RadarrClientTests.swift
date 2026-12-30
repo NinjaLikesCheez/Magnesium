@@ -63,6 +63,25 @@ private func client(_ spy: Spy) throws -> RadarrClient {
 		#expect(rows.last?.canTarget(8) == true)
 	}
 
+	@Test(arguments: [
+		#""approved":false"#, #""approved":true,"rejected":true"#, #""approved":true,"temporarilyRejected":true"#,
+		#""approved":true,"rejections":["Below cutoff"]"#, #""approved":true,"downloadAllowed":false"#,
+	])
+	func conflictingReviewDecisionsExcludeOnlyTheAffectedKeysInEitherOrder(_ decision: String) async throws {
+		let raw = """
+			[{"guid":"first","indexerId":1,"mappedMovieId":7,"approved":true},
+			 {"guid":"last","indexerId":1,"mappedMovieId":7,\(decision)},
+			 {"guid":"first","indexerId":2,"mappedMovieId":7,"approved":true},
+			 {"guid":"first","indexerId":1,"mappedMovieId":7,\(decision)},
+			 {"guid":"valid","indexerId":1,"mappedMovieId":7,"rejected":true},
+			 {"guid":"last","indexerId":1,"mappedMovieId":7,"approved":true}]
+			"""
+		let rows = try await client(Spy(Data(raw.utf8))).releases(.movie(7))
+		#expect(rows.map(\.indexerId) == [2, 1])
+		#expect(rows.first?.approved == true)
+		#expect(rows.last?.rejected == true)
+	}
+
 	@Test func correctionIncludesOriginalQualityAndLanguagesButNoReportMetadata() async throws {
 		let row = try JSONDecoder().decode(ReleaseResult.self, from: Data(report.utf8))
 		let spy = Spy { request in
