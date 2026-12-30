@@ -1,0 +1,60 @@
+"""Offline checks for the Radarr v3 pin and the client's read-only entry points."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+TOOLS = Path(__file__).resolve().parent
+SPEC = TOOLS / "Contract/openapi.json"
+
+
+def check(*args):
+    return subprocess.run(
+        [sys.executable, TOOLS / "check_contract.py", *args], capture_output=True, text=True
+    )
+
+
+class ContractTests(unittest.TestCase):
+    def test_vendored_schema_matches_pin(self):
+        result = check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_changed_schema_is_rejected_without_disclosing_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            candidate = Path(directory) / "private-candidate.json"
+            data = SPEC.read_bytes().replace(b'"MovieResource"', b'"PrivateMarker"')
+            candidate.write_bytes(data)
+            result = check("--spec", candidate)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("schema drift", result.stderr)
+            self.assertNotIn("PrivateMarker", result.stdout + result.stderr)
+            self.assertNotIn(candidate.name, result.stdout + result.stderr)
+            self.assertEqual(candidate.read_bytes(), data)
+
+    def test_missing_input_does_not_disclose_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = check("--spec", Path(directory) / "private-candidate.json")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn(directory, result.stdout + result.stderr)
+
+    def test_v3_read_contract(self):
+        spec = json.loads(SPEC.read_bytes())
+        self.assertEqual(spec["info"]["title"], "Radarr")
+        self.assertEqual(spec["info"]["version"], "3.0.0")
+        auth = spec["components"]["securitySchemes"]["X-Api-Key"]
+        self.assertEqual((auth["type"], auth["in"], auth["name"]), ("apiKey", "header", "X-Api-Key"))
+
+        def response(route):
+            reply = spec["paths"]["/api/v3/" + route]["get"]["responses"]["200"]
+            return reply["content"]["application/json"]["schema"]
+
+        self.assertEqual(response("system/status")["$ref"], "#/components/schemas/SystemResource")
+        movies = response("movie")
+        self.assertEqual(movies["type"], "array")
+        self.assertEqual(movies["items"]["$ref"], "#/components/schemas/MovieResource")
+
+
+if __name__ == "__main__":
+    unittest.main()
