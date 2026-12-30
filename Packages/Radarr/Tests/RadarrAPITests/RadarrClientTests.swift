@@ -260,6 +260,22 @@ private func client(_ spy: Spy) throws -> RadarrClient {
 		}
 	}
 
+	@Test func releasesSkipOnlyRowsWithoutUsableGUIDs() async throws {
+		let raw = #"""
+			[{"guid":"first","indexerId":1,"title":"First"},
+			 {"guid":null,"indexerId":1},
+			 {"indexerId":1},
+			 {"guid":"","indexerId":1},
+			 {"guid":"  \n","indexerId":1},
+			 {"guid":"last","indexerId":1,"title":"Last"}]
+			"""#
+		let api = try client(Spy(Data(raw.utf8)))
+		let rows = try await api.releases(.movie(9))
+		let feed = try await api.releases(.rss)
+		#expect(rows.map(\.title) == ["First", "Last"])
+		#expect(feed.map(\.id) == rows.map(\.id))
+	}
+
 	@Test func queueIncludesPendingAndUnknownMovieItems() async throws {
 		let raw = """
 			{"page":2,"pageSize":20,"totalRecords":22,"records":[
