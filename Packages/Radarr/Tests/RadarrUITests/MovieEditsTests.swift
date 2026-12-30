@@ -5,14 +5,20 @@ import Testing
 @testable import RadarrUI
 
 private actor EditTransport: RadarrTransport {
-	enum Mode { case success, conflict, rejected, lost, suspended, wrongMovie }
+	enum Mode { case success, conflict, rejected, lost, suspended, wrongMovie, downloaded }
 	let mode: Mode
 	let started = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
 	private(set) var operations: [String] = []
 	private var movie = #"{"id":9,"monitored":true,"status":"announced","minimumAvailability":"released","#
 		+ #""isAvailable":false,"movieFileId":0}"#
 
-	init(_ mode: Mode) { self.mode = mode }
+	init(_ mode: Mode) {
+		self.mode = mode
+		if mode == .downloaded {
+			movie = #"{"id":9,"monitored":true,"movieFileId":31,"movieFile":{"movieId":9,"#
+				+ #""customFormats":[{"name":"HDR"}],"customFormatScore":75}}"#
+		}
+	}
 
 	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
 		let url = try #require(request.url)
@@ -23,7 +29,8 @@ private actor EditTransport: RadarrTransport {
 		switch url.lastPathComponent {
 		case "movie": body = "[\(movie)]"
 		case "9":
-			if operations.count == 3 {
+			if mode == .downloaded, operations.contains("editor") { throw URLError(.timedOut) }
+			if mode != .downloaded, operations.count == 3 {
 				// Another user changed monitoring after the initial list and detail reads.
 				movie = movie.replacingOccurrences(of: "true", with: "false")
 				if mode == .conflict { movie = movie.replacingOccurrences(of: "released", with: "inCinemas") }
@@ -32,6 +39,12 @@ private actor EditTransport: RadarrTransport {
 		case "editor":
 			#expect(request.httpMethod == "PUT")
 			let payload = try JSONSerialization.jsonObject(with: #require(request.httpBody)) as? NSDictionary
+			if mode == .downloaded {
+				#expect(payload == ["movieIds": [9], "monitored": false] as NSDictionary)
+				body = #"[{"id":9,"monitored":false,"movieFileId":31,"movieFile":{"movieId":9,"#
+					+ #""customFormats":[],"customFormatScore":0}}]"#
+				break
+			}
 			#expect(payload == ["movieIds": [9], "minimumAvailability": "announced"] as NSDictionary)
 			if mode == .suspended, operations.count == 4 {
 				await withCheckedContinuation { started.continuation.yield($0) }
@@ -71,6 +84,23 @@ private actor EditTransport: RadarrTransport {
 		let detail = MovieDetail.Model(id: 9, session: session)
 		await detail.loadMovie()
 		return (list, detail)
+	}
+
+	@Test func unmonitorKeepsCalculatedFormatsEvenWhenNextRefreshFails() async throws {
+		let transport = EditTransport(.downloaded)
+		let (list, detail) = try await screens(transport)
+		await list.edits.save(9, change: .monitored(false))
+		#expect(list.edits.problems[9] == nil)
+		#expect(detail.fileSnapshot.rows?.first?.customFormatScore == 75)
+
+		await detail.edits.check(9)
+		#expect(list.edits.problems[9] == .unavailable)
+		#expect(list.movies?.first?.monitored == false)
+		#expect(detail.movie.value?.summary.monitored == false)
+		let file = try #require(detail.fileSnapshot.rows?.first)
+		#expect(file.customFormats?.first?.name == "HDR")
+		#expect(file.customFormatScore == 75)
+		#expect(await transport.operations == ["movie", "9", "9", "editor", "9"])
 	}
 
 	@Test(arguments: [EditTransport.Mode.success, .lost])

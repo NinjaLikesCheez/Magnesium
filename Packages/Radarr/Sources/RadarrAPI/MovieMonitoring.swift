@@ -46,6 +46,6 @@ extension RadarrClient {
 		guard records.count == 1, let result = records.first, result.summary.id == id,
 			result.metadata.movieFile?.movieId ?? id == id, change.matches(result.summary)
 		else { throw RadarrWriteError.uncertain }
-		return result
+		return MovieDetails(editor: result, fresh: fresh)
 	}
 }

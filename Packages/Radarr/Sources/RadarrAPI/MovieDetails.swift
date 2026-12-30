@@ -57,11 +57,22 @@ public struct MovieDetails: Decodable, Sendable {
 		public let inCinemas, digitalRelease, physicalRelease, releaseDate, physicalReleaseNote: String?
 		public let collection: Collection?
 		public let ratings: Ratings?
-		public let movieFile: MovieFile?
+		public fileprivate(set) var movieFile: MovieFile?
 	}
 
 	public let summary: MovieSummary
 	public let metadata: Metadata
+
+	/// MovieEditorController skips format calculation. Keep the detail read's values only for the same file.
+	init(editor: MovieDetails, fresh: MovieDetails) {
+		summary = editor.summary
+		var metadata = editor.metadata
+		if let id = editor.summary.movieFileId, id > 0, id == fresh.summary.movieFileId,
+			editor.summary.hasFile != false, let file = fresh.metadata.movieFile {
+			metadata.movieFile = file
+		}
+		self.metadata = metadata
+	}
 
 	public init(from decoder: any Decoder) throws {
 		summary = try MovieSummary(from: decoder)
