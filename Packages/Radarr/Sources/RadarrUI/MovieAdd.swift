@@ -52,6 +52,7 @@ struct MovieAdd: View {
 		.onDisappear { operation?.cancel() }
 		.onChange(of: model.savedID) { if let id = model.savedID { openMovie(id) } }
 		#if os(iOS)
+			.toolbar(.hidden, for: .tabBar)
 			.panel(item: $model.problem) { errorCard($0) }
 		#endif
 	}
