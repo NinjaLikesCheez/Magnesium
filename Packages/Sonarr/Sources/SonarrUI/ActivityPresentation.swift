@@ -7,6 +7,36 @@ extension QueueEntry {
 		return key
 	}
 	var heading: String { series?.title ?? title ?? "Unmatched release" }
+	var downloadSize: Int64? {
+		guard let size, size >= 1 else { return nil }
+		return Int64(exactly: size.rounded())
+	}
+	var downloadedBytes: Int64? {
+		guard let size, downloadSize != nil, let sizeleft else { return nil }
+		return Int64(exactly: min(size, max(0, size - sizeleft)).rounded())
+	}
+	var downloadMessages: [String] {
+		let notices = (statusMessages ?? []).map { notice in
+			([notice.title].compactMap { $0 } + (notice.messages ?? [])).filter { !$0.isEmpty }.joined(separator: "\n")
+		}
+		let messages = ([errorMessage].compactMap { $0 } + notices).filter { !$0.isEmpty }
+		guard messages.isEmpty else { return messages }
+		if status == "downloadClientUnavailable" { return ["The download client is unavailable."] }
+		switch trackedDownloadState {
+		case "importBlocked": return ["Sonarr couldn’t import this download."]
+		case "failedPending", "failed": return ["Sonarr reported a failed download."]
+		default: return []
+		}
+	}
+	var needsAttention: Bool {
+		status == "failed" || status == "warning" || trackedDownloadStatus == "warning"
+			|| trackedDownloadStatus == "error" || !downloadMessages.isEmpty
+	}
+	var downloadFacts: [String] {
+		let qualityName = quality?.quality?.name
+		return [context, context == qualityName ? nil : qualityName, downloadClient].compactMap { $0 }
+			.filter { !$0.isEmpty && $0 != heading }
+	}
 	var context: String? {
 		if let episode { return episode.activityTitle(type: series?.seriesType) }
 		if let seasonNumber { return seasonNumber == 0 ? "Specials" : "Season \(seasonNumber)" }

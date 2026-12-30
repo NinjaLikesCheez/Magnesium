@@ -7,42 +7,92 @@ struct SeriesHeader: View {
 	let toggle: () -> Void
 	let information: () -> Void
 
-	@Environment(\.scenePhase) private var phase
 	let artwork: SeriesArtwork
 	var body: some View {
 		VStack(alignment: .leading, spacing: 12) {
-			SeriesHero(
-				title: show.title,
+			SeriesArtworkHero(
+				id: show.id, library: library, title: show.title,
 				facts: [show.subtitle, show.network, show.runtime.flatMap { $0 > 0 ? "\($0) min" : nil }, show.certification],
 				overview: show.overview, artwork: artwork
-			) {
-				if let backdrop = artwork.backdrop { Image(decorative: backdrop, scale: 1).resizable().scaledToFill() }
-			} poster: {
-				if let poster = artwork.poster {
-					Button {
-						artwork.selection = .init(image: poster, label: "Series poster")
-					} label: {
-						Image(decorative: poster, scale: 1).resizable().scaledToFit()
-					}.buttonStyle(.plain).accessibilityLabel("View poster full screen")
-				} else {
-					Color.white.opacity(0.1).overlay { Image(systemName: "tv") }.accessibilityHidden(true)
-				}
-			}
+			)
 			ViewThatFits(in: .horizontal) {
 				HStack { controls }
 				VStack(alignment: .leading) { controls }
 			}.padding(.horizontal, 20)
 		}.labelStyle(.titleAndIcon)
-			.task(id: phase == .active ? show.id : nil) {
-				guard phase == .active else { return }
-				let image = try? await library.covers.image(show.id, client: library.client, kind: .fanart)
-				if !Task.isCancelled { artwork.backdrop = image }
+	}
+}
+
+struct SeriesArtworkHero: View {
+	let id: Int?
+	let library: Library
+	let title: String
+	let facts: [String?]
+	var overview: String?
+	let artwork: SeriesArtwork
+	@Environment(\.scenePhase) private var phase
+
+	var body: some View {
+		SeriesHero(title: title, facts: facts, overview: overview, artwork: artwork) {
+			if let backdrop = artwork.backdrop { Image(decorative: backdrop, scale: 1).resizable().scaledToFill() }
+		} poster: {
+			if let poster = artwork.poster {
+				Button {
+					artwork.selection = .init(image: poster, label: "Series poster")
+				} label: {
+					Image(decorative: poster, scale: 1).resizable().scaledToFit()
+				}.buttonStyle(.plain).accessibilityLabel("View poster full screen")
+			} else {
+				Color.white.opacity(0.1)
+					.overlay { Image(systemName: id == nil ? "tray.and.arrow.down" : "tv") }
+					.accessibilityHidden(true)
 			}
-			.task(id: phase == .active ? show.id : nil) {
-				guard phase == .active else { return }
-				let image = try? await library.covers.image(show.id, client: library.client)
-				if !Task.isCancelled { artwork.poster = image }
-			}
+		}
+		.task(id: phase == .active ? id : nil) {
+			guard phase == .active, let id else { return }
+			let image = try? await library.covers.image(id, client: library.client, kind: .fanart)
+			if !Task.isCancelled { artwork.backdrop = image }
+		}
+		.task(id: phase == .active ? id : nil) {
+			guard phase == .active, let id else { return }
+			let image = try? await library.covers.image(id, client: library.client)
+			if !Task.isCancelled { artwork.poster = image }
+		}
+	}
+}
+
+extension View {
+	func seriesArtworkList(_ artwork: SeriesArtwork, title: String, fallback: LocalizedStringKey) -> some View {
+		@Bindable var artwork = artwork
+		return self
+			#if os(iOS)
+				.navigationTitle(artwork.collapsed ? title : "")
+				.toolbarBackground(.hidden, for: .navigationBar)
+				.scrollEdgeEffectHidden(true, for: .top)
+				.navigationBarTitleDisplayMode(.inline)
+				.listStyle(.insetGrouped)
+				.listSectionSpacing(10)
+				.contentMargins(.top, 0, for: .scrollContent)
+				.scrollContentBackground(.hidden)
+				.frame(maxHeight: .infinity)
+				.background(alignment: .top) { SeriesBackdrop(artwork: artwork) }
+				.background(Color(uiColor: .systemGroupedBackground))
+				.overlay(alignment: .top) { SeriesBarFade(artwork: artwork) }
+				.coordinateSpace(name: SeriesArtwork.space)
+				.ignoresSafeArea(.container, edges: .top)
+				.onGeometryChange(for: CGFloat.self) {
+					$0.safeAreaInsets.top
+				} action: {
+					artwork.barHeight = $0
+				}
+			#else
+				.navigationTitle(fallback)
+			#endif
+			#if os(macOS)
+				.sheet(item: $artwork.selection) { SeriesArtworkViewer(selection: $0).frame(minWidth: 480, minHeight: 540) }
+			#else
+				.fullScreenCover(item: $artwork.selection) { SeriesArtworkViewer(selection: $0) }
+			#endif
 	}
 }
 
@@ -124,6 +174,7 @@ struct SeriesHero<Backdrop: View, Cover: View>: View {
 			}
 			.foregroundStyle(.white)
 			.padding(20)
+			.padding(.top, artwork?.barHeight ?? 0)
 			.frame(maxWidth: .infinity, minHeight: 350, alignment: .bottomLeading)
 			.background {
 				if !pinned {
