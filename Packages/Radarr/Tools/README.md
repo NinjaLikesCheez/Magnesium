@@ -79,8 +79,11 @@ Return 404 for artwork. Never fall through to a real session or use saved data.
 pinned `QueueActionController.Grab` processes bulk IDs sequentially and can
 fail after partial success. `QueueController.RemoveMany` can skip stale entries;
 `PendingReleaseService.RemovePendingQueueItems` can clear related pending releases.
-The app reads the full queue before and after submission because GET by ID is
-not implemented. Inconsistent or ambiguous snapshots fail closed; an expanded
+The app reads all visible queue rows before and after submission because GET by ID
+is not implemented. Radarr shows only the best pending release per movie. The
+preview warns about hidden releases, but only entries visible before the write
+can have individual outcomes. A newly visible release appears in the refreshed
+queue, not in the action results. Inconsistent or ambiguous snapshots fail closed; an expanded
 read is limited to 10,000 rows. Retry checks state and never resends a mutation.
 
 ## Reviewing a release update (manual, online)

@@ -77,7 +77,7 @@ struct MovieQueue: View {
 					review = QueueReview(queue: model, rows: [row])
 				}
 			} else {
-				ContentUnavailableView("No longer in the queue", systemImage: "tray")
+				ContentUnavailableView(QueueReview.Result.absent.rawValue, systemImage: "tray")
 			}
 		}
 		#if os(iOS)

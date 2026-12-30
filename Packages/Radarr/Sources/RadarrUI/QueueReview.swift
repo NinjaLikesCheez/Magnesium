@@ -34,7 +34,7 @@ extension QueueItem {
 		case stale = "Skipped — changed or missing"
 		case notSent = "Not sent"
 		case unknown = "Queue status unknown"
-		case absent = "No longer in the queue"
+		case absent = "No longer shown in the queue"
 		case present = "Still in the queue"
 		case changed = "Queue entry changed"
 	}

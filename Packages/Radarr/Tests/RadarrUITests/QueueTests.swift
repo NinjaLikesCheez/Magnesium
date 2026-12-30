@@ -146,6 +146,30 @@ private actor QueueTransport: RadarrTransport {
 
 	private let related = #"{"id":4,"status":"downloadClientUnavailable","movieId":7,"title":"Harbor HD"}"#
 
+	@Test @MainActor func removalRevealsHiddenPendingReleaseWithoutAttributingAnOutcomeToIt() async throws {
+		// Radarr returns only the best pending release per movie, even during preflight.
+		let start = page(pending)
+		let transport = QueueTransport([start, start, "", page(related)])
+		let queue = try await model(transport)
+		await queue.load()
+		queue.selected = 1
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let action = QueueAction.remove(.init())
+		let preview = review.preview(action, selection: [1])
+		#expect(preview.collateral.isEmpty)
+		#expect(preview.consequences.contains("may also clear unselected pending releases"))
+		#expect(preview.consequences.contains("even those not shown"))
+
+		await review.confirm(action, selection: [1])
+
+		#expect(await transport.writes.map { $0.url?.lastPathComponent } == ["1"])
+		#expect(queue.items?.map(\.id) == [4])
+		#expect(queue.selectedItem == nil)
+		#expect(review.collateral.isEmpty)
+		#expect(review.results == [1: .absent])
+		#expect(review.results[1]?.rawValue == "No longer shown in the queue")
+	}
+
 	@Test(arguments: [QueueAction.grab, .remove(.init(block: .block))]) @MainActor
 	func individualReviewTracksUnselectedPendingReleasesWithoutSubmittingThem(action: QueueAction) async throws {
 		let start = page(pending, related)
