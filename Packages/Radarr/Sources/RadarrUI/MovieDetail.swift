@@ -37,6 +37,9 @@ struct MovieDetail: View {
 			}
 		} else {
 			content
+				#if os(iOS)
+					.toolbar(.hidden, for: .tabBar)
+				#endif
 				#if DEBUG
 					.onAppear { screen(.detail(model)) }
 				#endif
