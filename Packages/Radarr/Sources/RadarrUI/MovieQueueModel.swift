@@ -29,7 +29,6 @@ extension MovieQueue {
 		private let generation: UUID
 		private let pageSize: Int
 		private var request: UUID?
-		private var rewindLimit: Int?
 		private(set) var items: [QueueItem]?
 		private(set) var nextPage: Int?
 		private(set) var failedPage: Int?
@@ -56,32 +55,41 @@ extension MovieQueue {
 			let token = UUID()
 			request = token
 			defer { if request == token { request = nil } }
+			var rebuilding = false
 			do {
-				let result = try await session.withClient { [pageSize] client in
-					try await client.queue(page: page, pageSize: pageSize)
-				}
-				guard request == token, generation == session.generation, !Task.isCancelled else { return }
-				// Radarr rewinds an out-of-range request. Replace the returned page, not the whole queue.
-				let offset = (result.page - 1) * pageSize
-				var rows = Array((items ?? []).prefix(offset))
-				let previous = rows.count
+				var number = page
+				var rows = page == 1 ? [] : (items ?? [])
 				var indices = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($0.element.id, $0.offset) })
-				for item in result.records {
-					if let index = indices[item.id] {
-						rows[index] = item
-					} else {
-						indices[item.id] = rows.count
-						rows.append(item)
+				var more = false
+				while true {
+					let result = try await session.withClient { [pageSize, number] client in
+						try await client.queue(page: number, pageSize: pageSize)
 					}
+					guard request == token, generation == session.generation, !Task.isCancelled else { return }
+					// A deletion can shift every page. Rebuild once, never probing the same boundary again.
+					if result.page < number {
+						guard !rebuilding || result.page == 1 else { throw RadarrError.invalidResponse }
+						rows.removeAll()
+						indices.removeAll()
+						if !rebuilding { number = 1 }
+						rebuilding = true
+						if result.page != 1 { continue }
+					}
+					let previous = rows.count
+					for item in result.records {
+						if let index = indices[item.id] {
+							rows[index] = item
+						} else {
+							indices[item.id] = rows.count
+							rows.append(item)
+						}
+					}
+					let advanced = result.records.count == pageSize && rows.count > previous
+					more = !rebuilding && advanced
+					guard rebuilding, advanced, result.page == number, number + 1 < page else { break }
+					number += 1
 				}
-				// Totals can be stale. After a rewind, revisit skipped pages once, never the failed probe.
-				if page == 1 { rewindLimit = nil }
-				let rewound = result.page < page
-				let repeatedRewind = rewound && rewindLimit != nil
-				if rewound { rewindLimit = page }
-				let more = result.records.count == pageSize && rows.count > previous
-					&& !repeatedRewind && result.page + 1 < (rewindLimit ?? Int.max)
-				nextPage = more ? result.page + 1 : nil
+				nextPage = more ? page + 1 : nil
 				items = rows
 				// A partial refresh cannot establish that the inspected download disappeared.
 				if let selected {
@@ -91,7 +99,7 @@ extension MovieQueue {
 				problem = nil
 			} catch {
 				guard request == token, generation == session.generation, !Task.isCancelled else { return }
-				failedPage = page
+				failedPage = rebuilding ? 1 : page
 				if let failure = error as? RadarrError, failure == .http(404) || failure == .http(405) {
 					problem = .unsupported
 				} else {

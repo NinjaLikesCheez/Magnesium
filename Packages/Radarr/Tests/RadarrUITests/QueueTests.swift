@@ -122,8 +122,8 @@ private actor QueueTransport: RadarrTransport {
 			#expect(queue.items?.map(\.id) == [1, 2, 3, 4])
 			response.resume()
 			await probe.value
-			#expect(queue.nextPage == 2)
-			await queue.load(page: 2)
+			let requests = await transport.requests
+			#expect(requests.last?.contains("page=2&") == true)
 			let expected = continuation == rewind ? [2, 3] : [2, 3, 4]
 			#expect(queue.items?.map(\.id) == expected)
 			#expect(queue.nextPage == nil)
@@ -155,10 +155,55 @@ private actor QueueTransport: RadarrTransport {
 		#expect(queue.selectedItem == nil)
 	}
 
+	@Test @MainActor func rewindToMiddleRebuildsThePrefixAndClearsRemovedInspection() async throws {
+		let first = #"{"page":1,"pageSize":2,"totalRecords":6,"records":[{"id":1},{"id":2}]}"#
+		let second = #"{"page":2,"pageSize":2,"totalRecords":6,"records":[{"id":3},{"id":4}]}"#
+		let third = #"{"page":3,"pageSize":2,"totalRecords":6,"records":[{"id":5},{"id":6}]}"#
+		let shifted = #"{"page":1,"pageSize":2,"totalRecords":5,"records":[{"id":2},{"id":3}]}"#
+		let rewind = #"{"page":2,"pageSize":2,"totalRecords":5,"records":[{"id":4},{"id":5}]}"#
+		let tail = #"{"page":3,"pageSize":2,"totalRecords":5,"records":[{"id":6}]}"#
+		let transport = QueueTransport([first, second, third, rewind, shifted, rewind, tail])
+		let queue = try await model(transport)
+		for page in 1...3 { await queue.load(page: page) }
+		queue.selected = 1
+		try #require(queue.selectedItem?.id == 1)
+		await queue.load(page: 4)
+		#expect(queue.items?.map(\.id) == [2, 3, 4, 5, 6])
+		#expect(queue.selected == 1)
+		#expect(queue.selectedItem == nil)
+		#expect(queue.nextPage == nil)
+		#expect(queue.problem == nil)
+		let requests = await transport.requests
+		let pages = requests.map { query in
+			URLComponents(string: "?" + query)?.queryItems?.first { $0.name == "page" }?.value
+		}
+		#expect(pages == ["1", "2", "3", "4", "1", "2", "3"])
+	}
+
+	@Test @MainActor func failedRebuildKeepsTheLastSnapshotAndRetriesFromPageOne() async throws {
+		let first = #"{"page":1,"pageSize":2,"totalRecords":4,"records":[{"id":1},{"id":2}]}"#
+		let last = #"{"page":2,"pageSize":2,"totalRecords":4,"records":[{"id":3},{"id":4}]}"#
+		let rewind = #"{"page":1,"pageSize":2,"totalRecords":3,"records":[{"id":2},{"id":3}]}"#
+		let retry = #"{"page":1,"pageSize":2,"totalRecords":1,"records":[{"id":3}]}"#
+		let queue = try await model(QueueTransport([first, last, rewind, nil, retry]))
+		await queue.load()
+		await queue.load(page: 2)
+		queue.selected = 1
+		await queue.load(page: 3)
+		#expect(queue.items?.map(\.id) == [1, 2, 3, 4])
+		#expect(queue.problem == .offline)
+		#expect(queue.failedPage == 1)
+		await queue.load()
+		#expect(queue.items?.map(\.id) == [3])
+		#expect(queue.selectedItem == nil)
+		#expect(queue.problem == nil)
+	}
+
 	@Test @MainActor func exactMultipleStopsAtServerRewindWithoutLosingLoadedPages() async throws {
 		let first = #"{"page":1,"pageSize":2,"totalRecords":4,"records":[{"id":1},{"id":2}]}"#
 		let last = #"{"page":2,"pageSize":2,"totalRecords":4,"records":[{"id":3},{"id":4}]}"#
-		let queue = try await model(QueueTransport([first, last, last]))
+		let transport = QueueTransport([first, last, last, first, last])
+		let queue = try await model(transport)
 		await queue.load()
 		await queue.load(page: 2)
 		await queue.load(page: 3)
