@@ -1,0 +1,151 @@
+import Foundation
+import Observation
+import RadarrAPI
+
+struct CommandJob: Identifiable, Equatable {
+	enum State: Equatable {
+		case submitting, rejected(RadarrError), submissionUncertain
+		case queued, running, cancelling, cancellationUncertain, unavailable, vanished
+		case completed, failed, cancelled
+	}
+
+	let id = UUID()
+	let request: CommandRequest
+	fileprivate(set) var command: RadarrCommand?
+	fileprivate(set) var state: State = .submitting
+	fileprivate(set) var cancellationAttempted = false
+	var canCancel: Bool { state == .queued && !cancellationAttempted }
+	var canDismiss: Bool {
+		switch state {
+		case .rejected, .submissionUncertain, .cancellationUncertain, .vanished, .completed, .failed, .cancelled: true
+		case .submitting, .queued, .running, .cancelling, .unavailable: false
+		}
+	}
+	var needsObservation: Bool {
+		switch state {
+		case .queued, .running, .unavailable, .cancellationUncertain: true
+		default: false
+		}
+	}
+}
+
+/// One tracker per saved connection generation. Only explicit user actions submit or cancel.
+@MainActor @Observable final class CommandJobs {
+	private weak var session: RadarrSession?
+	private(set) var jobs: [CommandRequest: CommandJob] = [:]
+	private(set) var refreshID = UUID()
+	private var wake = UUID()
+	private var reads: [UUID: UUID] = [:]
+	var needsObservation: Bool { jobs.values.contains(where: \.needsObservation) }
+	var observationID: UUID? { needsObservation ? wake : nil }
+
+	init(session: RadarrSession) { self.session = session }
+
+	func invalidate() {
+		session = nil
+		jobs.removeAll()
+		reads.removeAll()
+	}
+
+	func submit(_ request: CommandRequest) async {
+		guard let session, session.isConfigured, !Task.isCancelled, jobs[request] == nil else { return }
+		let job = CommandJob(request: request)
+		jobs[request] = job
+		do {
+			let command = try await session.withMutation { try await $0.submit(request) }
+			accept(command, for: job)
+		} catch {
+			guard jobs[request]?.id == job.id else { return }
+			if error is CancellationError {
+				// The client only emits CancellationError before dispatch.
+				jobs[request] = nil
+			} else if let problem = error as? RadarrError {
+				jobs[request]?.state = .rejected(problem)
+			} else {
+				jobs[request]?.state = .submissionUncertain
+			}
+		}
+	}
+
+	/// Explicit local acknowledgement only. A stale queued row may never resolve a lost DELETE.
+	func dismiss(_ job: CommandJob) {
+		guard jobs[job.request] == job, job.canDismiss else { return }
+		reads[job.id] = nil
+		jobs[job.request] = nil
+	}
+
+	func cancel(_ job: CommandJob) async {
+		guard let session, !Task.isCancelled, jobs[job.request] == job, job.canCancel,
+			let command = job.command else { return }
+		reads[job.id] = nil
+		jobs[job.request]?.state = .cancelling
+		jobs[job.request]?.cancellationAttempted = true
+		do {
+			try await session.withMutation { try await $0.cancel(command) }
+			// DELETE succeeds only after removal from the in-memory queue. A later
+			// GET can still see the old queued database row on this release.
+			jobs[job.request]?.state = .cancelled
+		} catch {
+			guard jobs[job.request]?.id == job.id else { return }
+			if error is CancellationError {
+				jobs[job.request] = job
+				wake = UUID()
+				return
+			}
+			jobs[job.request]?.state = error is RadarrWriteError ? .cancellationUncertain : .unavailable
+			if let current = jobs[job.request] { await reconcile(current) }
+			wake = UUID()
+		}
+	}
+
+	/// The active root owns this task. Cancelling it stops only GETs, never the server job.
+	func observe(sleep: @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(3)) }) async {
+		while !Task.isCancelled && needsObservation {
+			for job in jobs.values where job.needsObservation {
+				await reconcile(job)
+			}
+			guard !Task.isCancelled, needsObservation else { return }
+			do { try await sleep() } catch { return }
+		}
+	}
+
+	func reconcile(_ job: CommandJob) async {
+		guard let session, !Task.isCancelled, jobs[job.request] == job,
+			job.needsObservation || job.state == .vanished, let id = job.command?.id else { return }
+		let token = UUID()
+		reads[job.id] = token
+		defer { if reads[job.id] == token { reads[job.id] = nil } }
+		do {
+			let command = try await session.withClient { try await $0.command(id, matching: job.request) }
+			guard !Task.isCancelled, reads[job.id] == token else { return }
+			accept(command, for: job)
+		} catch {
+			guard !Task.isCancelled, reads[job.id] == token, jobs[job.request] == job else { return }
+			if error as? RadarrError == .http(404) {
+				jobs[job.request]?.state = .vanished
+			} else if job.state != .cancellationUncertain {
+				jobs[job.request]?.state = .unavailable
+			}
+		}
+	}
+
+	private func accept(_ command: RadarrCommand, for job: CommandJob) {
+		guard jobs[job.request] == job else { return }
+		var updated = job
+		updated.command = command
+		switch command.status {
+		case .queued:
+			if job.state != .cancellationUncertain { updated.state = .queued }
+		case .started: updated.state = .running
+		case .completed:
+			updated.state = .completed
+			refreshID = UUID()
+		case .failed, .aborted, .orphaned: updated.state = .failed
+		case .cancelled: updated.state = .cancelled
+		}
+		jobs[job.request] = updated
+		// SwiftUI can coalesce a stop and restart in one frame. Wake even when
+		// the observed Boolean would have remained true throughout that frame.
+		if !job.needsObservation && updated.needsObservation { wake = UUID() }
+	}
+}

@@ -19,6 +19,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	private var connection: Connection?
 	private(set) var generation = UUID()
 	private(set) var covers: MovieCovers?
+	@ObservationIgnored private(set) lazy var commands = CommandJobs(session: self)
 	private enum Storage { case ready, locked, malformed, removalFailed, removed }
 	private var storage = Storage.locked
 	var locked: Bool { storage == .locked || storage == .removalFailed }
@@ -80,6 +81,8 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	}
 
 	private func apply(_ record: Connection?, storage: Storage = .ready) {
+		commands.invalidate()
+		commands = CommandJobs(session: self)
 		self.storage = storage
 		for cancel in cancellations.values { cancel() }
 		cancellations.removeAll()
@@ -105,8 +108,16 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 		return try await perform(connection, operation)
 	}
 
+	/// Preserve accepted or uncertain writes even if the initiating view disappeared.
+	func withMutation<Value: Sendable>(
+		_ operation: @escaping @Sendable (RadarrClient) async throws -> Value
+	) async throws -> Value {
+		guard let connection else { throw RadarrError.invalidKey }
+		return try await perform(connection, mutation: true, operation)
+	}
+
 	fileprivate func perform<Value: Sendable>(
-		_ record: Connection, _ operation: @escaping @Sendable (RadarrClient) async throws -> Value
+		_ record: Connection, mutation: Bool = false, _ operation: @escaping @Sendable (RadarrClient) async throws -> Value
 	) async throws -> Value {
 		try Task.checkCancellation()
 		guard let url = URL(string: record.address, encodingInvalidCharacters: false) else { throw RadarrError.invalidURL }
@@ -126,7 +137,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 		} onCancel: {
 			task.cancel()
 		}
-		guard revision == generation, !Task.isCancelled else { throw CancellationError() }
+		guard revision == generation, mutation || !Task.isCancelled else { throw CancellationError() }
 		return try result.get()
 	}
 }

@@ -28,6 +28,20 @@ and extra queries. Pair new client mappings with synthetic Swift
 request and decoding tests. Use `X-Api-Key` only, not the query alternative
 advertised by the schema. Never use daemon exports or captured traffic here.
 
+## Command tracking (#230)
+
+This slice provides the client, installation-local tracker and foreground
+observation. Visible search, cancellation and acknowledgement controls belong
+to #240. Stopping observation pauses GETs and retains the job for resume;
+it never asks Radarr to stop. Only an explicit queued-job cancellation sends DELETE.
+
+On the pinned release, `CommandController.CancelCommand` returns HTTP 200 after
+`CommandQueueManager.Cancel` removes the in-memory entry. A GET by ID can then
+fall back to a persisted `queued` row. After a lost reply or HTTP 202, keep the
+outcome uncertain on such reads. Offer explicit local dismissal with a warning
+that the command may still run. Dismissal neither confirms cancellation nor
+replays a write; a new submission requires a separate action.
+
 ## Reviewing a release update (manual, online)
 
 Resolve the chosen release tag to a commit and download the public files into
