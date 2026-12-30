@@ -9,6 +9,11 @@ struct WantedMovies: View {
 	@State private var model: Model
 	@State private var request: Request?
 
+	private struct LoadKey: Equatable {
+		let filter: Filter
+		let revision: UUID
+	}
+
 	private enum Request: Equatable {
 		case page(Int)
 		case targets
@@ -28,6 +33,12 @@ struct WantedMovies: View {
 			Picker("Monitoring", selection: $model.filter.monitored) {
 				Text("Monitored").tag(true)
 				Text("Unmonitored").tag(false)
+			}
+			if let selected = model.selectedSearch {
+				SearchAction(search: selected, title: "Search Selected (\(model.selection.count))")
+			}
+			if let library = model.librarySearch {
+				SearchAction(search: library, title: "Search \(library.request.scopeTitle)")
 			}
 			#if !os(iOS)
 				if let problem = model.problem { errorCard(problem) }
@@ -52,13 +63,13 @@ struct WantedMovies: View {
 		}
 		.navigationTitle("Wanted")
 		.toolbar {
+			SearchJobsButton(commands: model.session.commands)
 			Button("Refresh wanted movies", systemImage: "arrow.clockwise") { retry(1) }.disabled(model.loading)
 		}
 		.refreshable { await model.load() }
 		.onChange(of: model.filter) { request = nil }
-		.task(id: phase == .active ? model.filter : nil) {
-			guard phase == .active, model.movies == nil, model.failedPage == nil else { return }
-			await model.load()
+		.task(id: phase == .active ? LoadKey(filter: model.filter, revision: model.session.commands.refreshID) : nil) {
+			if phase == .active { await model.refreshAfterSearch() }
 		}
 		.task(id: phase == .active ? request : nil) {
 			guard phase == .active, let request else { return }

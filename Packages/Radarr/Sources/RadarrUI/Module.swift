@@ -70,6 +70,7 @@ struct RadarrModule: MagnesiumFeatureModule {
 					}
 				}
 				.modifier(CommandObservation(commands: session.commands))
+				.environment(\.radarrName, name)
 			}
 		}
 		.id(session.generation)

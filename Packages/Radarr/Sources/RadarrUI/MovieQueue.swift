@@ -33,6 +33,7 @@ struct MovieQueue: View {
 		}
 		.navigationTitle("Queue")
 		.toolbar {
+			SearchJobsButton(commands: model.session.commands)
 			Button("Refresh queue", systemImage: "arrow.clockwise") { retry(1) }.disabled(model.loading)
 			ActivityFilters(value: $model.options, baseline: Options()) { draft in
 				Picker("Show", selection: draft.filter) {
@@ -49,12 +50,12 @@ struct MovieQueue: View {
 			}
 		}
 		.refreshable { await model.load() }
-		.task(id: phase) {
-			guard phase == .active, requestedPage == nil, model.items == nil else { return }
-			await model.load()
+		.task(id: phase == .active ? model.session.commands.refreshID : nil) {
+			guard phase == .active else { return }
+			await model.refreshAfterSearch()
 		}
 		.onChange(of: phase) { _, current in
-			if current == .active, model.items != nil, requestedPage == nil, model.selected == nil { retry(1) }
+			if current == .active, !model.needsSearchRefresh, requestedPage == nil, model.selected == nil { retry(1) }
 		}
 		.task(id: phase == .active ? requestedPage : nil) {
 			guard phase == .active, let requestedPage else { return }

@@ -7,11 +7,12 @@ import Testing
 
 private actor CommandSpy: RadarrTransport {
 	enum Reply: Sendable {
-		case status(String, result: String = "unknown"), http(Int), timeout
+		case status(String, result: String = "unknown"), http(Int), timeout, emptyPage
 	}
 
 	private var replies: [Reply]
 	private(set) var calls: [String] = []
+	private(set) var submissions: [Data] = []
 	private let pause: (@Sendable () async -> Void)?
 	private let pauseAt: Int
 
@@ -24,6 +25,7 @@ private actor CommandSpy: RadarrTransport {
 	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
 		let url = try #require(request.url)
 		if url.lastPathComponent == "status" { return try await Probe().send(request) }
+		if request.httpMethod == "POST" { submissions.append(try #require(request.httpBody)) }
 		calls.append("\(request.httpMethod ?? "") \(url.lastPathComponent)")
 		try #require(!replies.isEmpty)
 		let reply = replies.removeFirst()
@@ -31,6 +33,9 @@ private actor CommandSpy: RadarrTransport {
 		let code: Int
 		let body: String
 		switch reply {
+		case .emptyPage:
+			code = 200
+			body = #"{"page":1,"pageSize":50,"totalRecords":0,"records":[]}"#
 		case .timeout: throw URLError(.timedOut)
 		case .http(let value):
 			code = value
@@ -68,6 +73,82 @@ private struct ManualTick: Sendable {
 		await editor.test()
 		try #require(editor.save())
 		return session
+	}
+
+	@Test func previewOnlyWritesOnConfirmationAndCompletionDoesNotPromiseADownload() async throws {
+		let spy = CommandSpy([.status("completed")])
+		let session = try await configured(spy)
+		let detail = MovieDetail.Model(id: 5, session: session)
+		let preview = try #require(detail.search)
+		#expect(await spy.calls.isEmpty)
+		let revision = session.commands.refreshID
+		await preview.confirm()
+		await preview.confirm()
+		let data = try #require(await spy.submissions.first)
+		let payload = try JSONSerialization.jsonObject(with: data) as? NSDictionary
+		#expect(payload == ["name": "MoviesSearch", "movieIds": [5]] as NSDictionary)
+		#expect(await spy.calls == ["POST command"])
+		let completed = try #require(session.commands.jobs[request])
+		#expect(completed.state == .completed)
+		#expect(completed.statusText.contains("no download"))
+		#expect(session.commands.refreshID != revision)
+	}
+
+	@Test func confirmedScopesSendOnlyTheirOwnIDsAndUncertainDismissalIsLocal() async throws {
+		let spy = CommandSpy([.timeout, .timeout, .timeout])
+		let session = try await configured(spy)
+		let jobs = session.commands
+		#expect(AutomaticSearch(.movies([]), commands: jobs) == nil)
+		let cases: [(WantedMovies.SearchScope, NSDictionary)] = [
+			(.movies([9, 4]), ["name": "MoviesSearch", "movieIds": [4, 9]]),
+			(.entireList(.missing), ["name": "MissingMoviesSearch"]),
+			(.entireList(.cutoff), ["name": "CutoffUnmetMoviesSearch"]),
+		]
+		for (scope, expected) in cases {
+			let search = try #require(AutomaticSearch(scope, commands: jobs))
+			await search.confirm()
+			let data = try #require(await spy.submissions.last)
+			let payload = try JSONSerialization.jsonObject(with: data) as? NSDictionary
+			#expect(payload == expected)
+			let job = try #require(jobs.jobs[search.request])
+			#expect(job.state == .submissionUncertain)
+			#expect(!job.canCancel)
+			jobs.dismiss(job)
+			#expect(jobs.jobs.isEmpty)
+		}
+		#expect(await spy.calls == ["POST command", "POST command", "POST command"])
+	}
+
+	@Test func lostCancellationStaysDismissibleAfterTemporaryDisappearance() async throws {
+		let spy = CommandSpy([.status("queued"), .timeout, .http(404), .status("queued")])
+		let session = try await configured(spy)
+		let jobs = session.commands
+		await jobs.submit(request)
+		let queued = try #require(jobs.jobs[request])
+		await jobs.cancel(queued)
+		let vanished = try #require(jobs.jobs[request])
+		#expect(vanished.state == .vanished)
+		await jobs.reconcile(vanished)
+		let stale = try #require(jobs.jobs[request])
+		#expect(stale.state == .cancellationUncertain)
+		#expect(stale.canDismiss && !stale.canCancel)
+	}
+
+	@Test func completionWithNoResultsRefreshesCachedListsOnce() async throws {
+		let spy = CommandSpy([.emptyPage, .emptyPage, .status("completed"), .emptyPage, .emptyPage])
+		let session = try await configured(spy)
+		let wanted = WantedMovies.Model(session: session)
+		let queue = MovieQueue.Model(session: session)
+		await wanted.load()
+		await queue.load()
+		await session.commands.submit(request)
+		for _ in 0..<2 {
+			await wanted.refreshAfterSearch()
+			await queue.refreshAfterSearch()
+		}
+		#expect(wanted.movies?.isEmpty == true)
+		#expect(queue.items?.isEmpty == true)
+		#expect(await spy.calls == ["GET missing", "GET queue", "POST command", "GET missing", "GET queue"])
 	}
 
 	@Test func duplicateTapAndCancellationDuringSubmissionNeverIssueAnotherWrite() async throws {

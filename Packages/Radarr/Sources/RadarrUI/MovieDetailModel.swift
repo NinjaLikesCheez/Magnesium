@@ -68,6 +68,13 @@ extension MovieDetail {
 	}
 
 	@MainActor final class Model {
+		private let commands: CommandJobs
+		private let id: Int
+		var search: AutomaticSearch? {
+			guard !removed else { return nil }
+			return AutomaticSearch(.movies([id]), commands: commands, movies: [movie.value?.summary].compactMap { $0 })
+		}
+
 		let movie: Part<MovieDetails>
 		let files: Part<[MovieFile]>
 		let extras: Part<[MovieExtra]>
@@ -75,6 +82,8 @@ extension MovieDetail {
 		var removed: Bool { movie.notFound }
 
 		init(id: Int, session: RadarrSession) {
+			self.id = id
+			commands = session.commands
 			movie = Part(session) { try await $0.movie(id) }
 			files = Part(session) { try await $0.movieFiles(id) }
 			extras = Part(session) { try await $0.extraFiles(id) }

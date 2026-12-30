@@ -62,6 +62,7 @@ struct Movies: View {
 		#endif
 		.searchable(text: $model.search, prompt: "Titles and aliases")
 		.toolbar {
+			SearchJobsButton(commands: model.session.commands)
 			if model.isStale {
 				Button("Showing cached movies. Retry", systemImage: "exclamationmark.triangle") { retry = UUID() }
 			}
