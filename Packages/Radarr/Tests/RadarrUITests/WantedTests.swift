@@ -6,6 +6,7 @@ import Testing
 
 private actor WantedTransport: RadarrTransport {
 	var pages: [String?]
+	private(set) var requestedPages: [Int] = []
 	var profiles: [String?]
 	var pending: AsyncStream<CheckedContinuation<Void, Never>>.Continuation?
 	var pauseProfiles = false
@@ -32,6 +33,9 @@ private actor WantedTransport: RadarrTransport {
 			try #require(!profiles.isEmpty)
 			body = profiles.removeFirst()
 		} else {
+			let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+			let page = try #require(query?.first { $0.name == "page" }?.value)
+			requestedPages.append(try #require(Int(page)))
 			try #require(!pages.isEmpty)
 			body = pages.removeFirst()
 		}
@@ -89,6 +93,65 @@ private actor WantedTransport: RadarrTransport {
 		#expect(wanted.movies?.isEmpty == true)
 		#expect(wanted.selectionScope == nil)
 		#expect(wanted.destination == 4)
+	}
+
+	private let original = #"{"page":1,"pageSize":2,"totalRecords":7,"records":[{"id":1},{"id":2}]}"#
+	private let second = #"{"page":2,"pageSize":2,"totalRecords":7,"records":[{"id":3},{"id":4}]}"#
+	private let shifted = #"{"page":1,"pageSize":2,"totalRecords":5,"records":[{"id":2},{"id":3}]}"#
+	private let rewind = #"{"page":2,"pageSize":2,"totalRecords":5,"records":[{"id":4},{"id":5}]}"#
+
+	@Test func rewindReplacesStalePrefixAndKeepsOnlySurvivingSelection() async throws {
+		let transport = WantedTransport([original, second, rewind, shifted, rewind])
+		let wanted = try await model(transport)
+		await wanted.load()
+		await wanted.load(page: 2)
+		wanted.toggleSelection(1)
+		wanted.toggleSelection(3)
+		try #require(wanted.selectionScope == .movies([1, 3]))
+		await wanted.load(page: 3)
+		#expect(wanted.movies?.map(\.id) == [2, 3, 4, 5])
+		#expect(wanted.selection == [3])
+		#expect(wanted.selectionScope == .movies([3]))
+		#expect(wanted.nextPage == nil)
+		#expect(wanted.problem == nil)
+		#expect(await transport.requestedPages == [1, 2, 3, 1, 2])
+	}
+
+	@Test(arguments: [false, true])
+	func rebuildAcceptsShortTailOrRepeatedFullLastPage(exactMultiple: Bool) async throws {
+		let third = #"{"page":3,"pageSize":2,"totalRecords":7,"records":[{"id":5},{"id":6}]}"#
+		let tail = #"{"page":3,"pageSize":2,"totalRecords":5,"records":[{"id":6}]}"#
+		let transport = WantedTransport([original, second, third, rewind, shifted, rewind, exactMultiple ? rewind : tail])
+		let wanted = try await model(transport)
+		for page in 1...4 { await wanted.load(page: page) }
+		let expected = exactMultiple ? [2, 3, 4, 5] : [2, 3, 4, 5, 6]
+		#expect(wanted.movies?.map(\.id) == expected)
+		#expect(wanted.nextPage == nil)
+		#expect(wanted.failedPage == nil)
+		#expect(wanted.problem == nil)
+		#expect(await transport.requestedPages == [1, 2, 3, 4, 1, 2, 3])
+	}
+
+	@Test func failedRebuildKeepsRowsAndSelectionUntilRetryFromPageOne() async throws {
+		let retry = #"{"page":1,"pageSize":2,"totalRecords":1,"records":[{"id":3}]}"#
+		let transport = WantedTransport([original, second, rewind, shifted, nil, retry])
+		let wanted = try await model(transport)
+		await wanted.load()
+		await wanted.load(page: 2)
+		wanted.toggleSelection(1)
+		wanted.toggleSelection(3)
+		await wanted.load(page: 3)
+		#expect(wanted.movies?.map(\.id) == [1, 2, 3, 4])
+		#expect(wanted.selectionScope == .movies([1, 3]))
+		#expect(wanted.problem == .offline)
+		let page = try #require(wanted.failedPage)
+		#expect(page == 1)
+		await wanted.load(page: page)
+		#expect(wanted.movies?.map(\.id) == [3])
+		#expect(wanted.selectionScope == .movies([3]))
+		#expect(wanted.failedPage == nil)
+		#expect(wanted.problem == nil)
+		#expect(await transport.requestedPages == [1, 2, 3, 1, 2, 1])
 	}
 
 	@Test func selectionFollowsIDsAcrossReorderingAndNeverOpensDetails() async throws {
