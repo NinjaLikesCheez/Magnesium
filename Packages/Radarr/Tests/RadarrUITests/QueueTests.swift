@@ -132,6 +132,76 @@ private actor QueueTransport: RadarrTransport {
 		return #"{"page":1,"pageSize":2,"totalRecords":\#(entries.count),"records":[\#(records)]}"#
 	}
 
+	@Test @MainActor func blockWithoutReplacementDisclosesFailureOnlyForTrackedTargets() async throws {
+		let queue = try await model(QueueTransport([page(pending, active)]))
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let action = QueueAction.remove(.init(block: .block))
+		let mixed = review.preview(action, selection: [1, 3]).consequences
+		#expect(mixed.contains("marks tracked downloads as failed"))
+		#expect(mixed.contains("without requesting replacements"))
+		#expect(!mixed.contains("ignored"))
+		#expect(!review.preview(action, selection: [1]).consequences.contains("failed"))
+	}
+
+	private let related = #"{"id":4,"status":"downloadClientUnavailable","movieId":7,"title":"Harbor HD"}"#
+
+	@Test(arguments: [QueueAction.grab, .remove(.init(block: .block))]) @MainActor
+	func individualReviewTracksUnselectedPendingReleasesWithoutSubmittingThem(action: QueueAction) async throws {
+		let start = page(pending, related)
+		let transport = QueueTransport([start, start, "", nil, page(), page(related)])
+		let queue = try await model(transport)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: [try #require(queue.items?.first)])
+		let preview = review.preview(action, selection: [1])
+		#expect(preview.targets.map(\.id) == [1])
+		#expect(preview.collateral.map(\.id) == [4])
+		#expect(preview.consequences.contains("unselected"))
+		await review.confirm(action, selection: [1])
+		#expect(review.collateral.map(\.id) == [4])
+		#expect(review.results == [1: .unknown, 4: .unknown])
+		await review.recheck()
+		#expect(review.results == [1: .absent, 4: .absent])
+		await review.recheck()
+		#expect(review.results == [1: .absent, 4: .present])
+		#expect(await transport.writes.map { $0.url?.lastPathComponent } == ["1"])
+	}
+
+	@Test @MainActor func bulkRemovalObservesOnlyRelatedPendingRowsOutsideTheRequest() async throws {
+		let first = page(pending, active).replacingOccurrences(of: "\"totalRecords\":2", with: "\"totalRecords\":4")
+		let last = page(related, other).replacingOccurrences(of: "\"page\":1", with: "\"page\":2")
+		let full = page(pending, active, related, other).replacingOccurrences(of: "\"pageSize\":2", with: "\"pageSize\":4")
+		let after = page(active, other).replacingOccurrences(of: "\"pageSize\":2", with: "\"pageSize\":4")
+		let transport = QueueTransport([first, last, full, "{}", after])
+		let queue = try await model(transport)
+		await queue.load()
+		await queue.load(page: 2)
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let action = QueueAction.remove(.init())
+		#expect(review.preview(action, selection: [1]).collateral.map(\.id) == [4])
+		#expect(review.preview(action, selection: [1, 4]).collateral.isEmpty)
+		#expect(review.preview(action, selection: [3]).collateral.isEmpty)
+		await review.confirm(action, selection: [1, 3])
+		#expect(review.results == [1: .absent, 3: .present, 4: .absent])
+		let writes = await transport.writes
+		#expect(writes.count == 1)
+		let body = try #require(writes.first?.httpBody)
+		#expect(try JSONDecoder().decode([String: [Int]].self, from: body) == ["ids": [1, 3]])
+	}
+
+	@Test @MainActor func preflightFindsNewCollateralAndDetectsReusedIDs() async throws {
+		let changed = related.replacingOccurrences(of: "Harbor HD", with: "West")
+		let transport = QueueTransport([page(pending, other), page(pending, related), "", page(changed)])
+		let queue = try await model(transport)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let action = QueueAction.remove(.init())
+		#expect(review.preview(action, selection: [1]).collateral.isEmpty)
+		await review.confirm(action, selection: [1])
+		#expect(review.results == [1: .absent, 4: .changed])
+		#expect(await transport.writes.count == 1)
+	}
+
 	@Test @MainActor func cancellationAndReusedIDsNeverWrite() async throws {
 		let transport = QueueTransport([page(pending), page(pending.replacingOccurrences(of: "Harbor", with: "West"))])
 		let queue = try await model(transport)

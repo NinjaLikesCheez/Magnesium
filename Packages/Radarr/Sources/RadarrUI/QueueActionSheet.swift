@@ -21,7 +21,6 @@ struct QueueActionSheet: View {
 	}
 
 	private var action: QueueAction { grab ? .grab : .remove(removal) }
-	private var targets: [QueueItem] { review.rows.filter { selection.contains($0.id) && $0.supports(action) } }
 	private var editing: Bool { review.results.isEmpty }
 
 	var body: some View {
@@ -75,7 +74,7 @@ struct QueueActionSheet: View {
 				}
 				Picker("Blocklist", selection: $removal.block) {
 					Text("Don’t block").tag(QueueAction.Removal.Block.none)
-					Text("Block only").tag(QueueAction.Removal.Block.block)
+					Text("Block without replacement").tag(QueueAction.Removal.Block.block)
 					if review.rows.contains(where: { $0.supports(.remove(.init(block: .replace))) }) {
 						Text("Block and search again").tag(QueueAction.Removal.Block.replace)
 					}
@@ -112,11 +111,15 @@ struct QueueActionSheet: View {
 	}
 
 	private var preview: some View {
-		let count = targets.count
+		let plan = review.preview(action, selection: selection)
+		let count = plan.targets.count
 		let verb = grab ? "Grab" : "Remove"
 		return Section("Review") {
 			Text("\(count) eligible · \(selection.count - count) skipped")
-			if count > 0 { Text(consequences) }
+			if count > 0 { Text(plan.consequences) }
+			ForEach(plan.collateral) { row in
+				entry(row, detail: "Not selected — Radarr may also remove this release")
+			}
 			Button("\(verb) \(count)…", role: grab ? nil : .destructive) { confirming = true }
 				.disabled(count == 0 || review.queue.loading)
 				.confirmationDialog("\(verb) \(count) on \(name)?", isPresented: $confirming, titleVisibility: .visible) {
@@ -124,27 +127,8 @@ struct QueueActionSheet: View {
 						operation = Task { [action, selection] in await review.confirm(action, selection: selection) }
 					}
 					Button("Cancel", role: .cancel) {}
-				} message: { Text(consequences) }
+				} message: { Text(plan.consequences) }
 		}
-	}
-
-	private var consequences: String {
-		if grab { return "Ask Radarr to start downloading now, bypassing any delay. The client may still be unavailable." }
-		var effects = ["Remove from the Radarr queue."]
-		if targets.contains(where: { $0.pendingRelease }) {
-			effects.append("Radarr may also clear other pending releases with the same movie title.")
-		}
-		switch removal.client {
-		case .keep: effects.append("Leave client data alone. Tracked downloads may be ignored.")
-		case .category: effects.append("Move downloads to the client’s post-import category.")
-		case .delete: effects.append("Remove downloads from the client and delete their data. This can’t be undone.")
-		}
-		switch removal.block {
-		case .none: effects.append("No blocklist or replacement search.")
-		case .block: effects.append("Blocklist releases without requesting replacements.")
-		case .replace: effects.append("Mark failed, blocklist and allow replacement downloads.")
-		}
-		return effects.joined(separator: " ")
 	}
 
 	@ViewBuilder private var outcomes: some View {
@@ -157,7 +141,14 @@ struct QueueActionSheet: View {
 			Button("Check queue again") { operation = Task { await review.recheck() } }
 		}
 		ForEach(review.rows) { row in
-			if let result = review.results[row.id] { entry(row, detail: result.rawValue) }
+			if let result = review.results[row.id], selection.contains(row.id) { entry(row, detail: result.rawValue) }
+		}
+		if !review.collateral.isEmpty {
+			Section("Related pending releases (not selected)") {
+				ForEach(review.collateral) { row in
+					if let result = review.results[row.id] { entry(row, detail: result.rawValue) }
+				}
+			}
 		}
 	}
 
