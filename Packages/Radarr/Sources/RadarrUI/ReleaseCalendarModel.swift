@@ -17,7 +17,10 @@ extension ReleaseCalendar {
 		private var loaded: Query?
 		private var snapshot: [ReleaseEvent]?
 		private(set) var end: Date?
-		private(set) var failed = false
+		private enum Failure { case refresh, page }
+		private var failure: Failure?
+		var failed: Bool { failure != nil }
+		var retryPage: Bool { failure == .page }
 		private(set) var tags: [CalendarTag] = []
 		private(set) var tagsFailed = false
 		var problem: ConnectionForm.Model.Problem?
@@ -41,6 +44,13 @@ extension ReleaseCalendar {
 		func visible(_ query: Query) -> [ReleaseEvent]? {
 			guard loaded == query else { return nil }
 			return events?.filter(filter.includes)
+		}
+
+		func exportRows(_ query: Query) -> [ReleaseEvent]? {
+			guard !failed, !busy, query == self.query(query.calendar),
+				let rows = visible(query), !rows.isEmpty
+			else { return nil }
+			return rows
 		}
 
 		func open(_ event: ReleaseEvent) {
@@ -69,7 +79,7 @@ extension ReleaseCalendar {
 				loaded = query
 				snapshot = nil
 				end = nil
-				failed = false
+				failure = nil
 				problem = nil
 			}
 			let calendar = query.calendar
@@ -90,13 +100,14 @@ extension ReleaseCalendar {
 				let rows = ReleaseEvent.expand(movies, in: lower..<finish, calendar: calendar)
 				snapshot = retained.isEmpty ? rows : (retained + rows).sorted(by: ReleaseEvent.precedes)
 				end = finish
-				failed = false
+				// A page cannot validate earlier days retained after a failed refresh.
+				if !append || failure == .page { failure = nil }
 				problem = nil
 			} catch {
 				guard request == token, generation == session.generation, !Task.isCancelled,
 					query == self.query(calendar)
 				else { return }
-				failed = true
+				if failure != .refresh { failure = append ? .page : .refresh }
 				problem = (error as? RadarrError) == .http(404) ? .unsupported : ConnectionForm.Model.Problem(error)
 			}
 		}

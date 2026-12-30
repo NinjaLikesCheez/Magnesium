@@ -2,6 +2,23 @@ import CommonArrUI
 import Foundation
 import Testing
 
+@Test func calendarLabelsFollowTheSuppliedZoneAcrossNewYear() throws {
+	var calendar = Calendar(identifier: .gregorian)
+	calendar.timeZone = try #require(TimeZone(identifier: "Pacific/Kiritimati"))
+	let midnight = try Date("2025-12-31T10:00:00Z", strategy: .iso8601)
+	let labels = CalendarDayLabels(calendar: calendar, locale: Locale(identifier: "en_US"))
+	#expect(labels.month(midnight) == "January 2026")
+	#expect(labels.day(midnight) == "1")
+	#expect(labels.accessibility(midnight) == "Thursday, January 1, 2026")
+	#expect(labels.section(midnight) == "Thursday, Jan 1")
+	#expect(labels.abbreviated(midnight) == "Jan 1, 2026")
+	calendar.timeZone = .gmt
+	let utc = CalendarDayLabels(calendar: calendar, locale: Locale(identifier: "en_US"))
+	#expect(utc.month(midnight) == "December 2025")
+	#expect(utc.day(midnight) == "31")
+	#expect(utc.section(midnight) == "Wednesday, Dec 31")
+}
+
 @Test func dstWindowsAndFirstWeekday() throws {
 	var calendar = Calendar(identifier: .gregorian)
 	calendar.timeZone = try #require(TimeZone(identifier: "Europe/Amsterdam"))

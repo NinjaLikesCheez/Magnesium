@@ -1,5 +1,20 @@
 import SwiftUI
 
+/// Format civil days in the same calendar and time zone used to group them.
+public struct CalendarDayLabels {
+	private let style: Date.FormatStyle
+
+	public init(calendar: Calendar, locale: Locale) {
+		style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+	}
+
+	public func month(_ date: Date) -> String { style.month(.wide).year().format(date) }
+	public func day(_ date: Date) -> String { style.day().format(date) }
+	public func accessibility(_ date: Date) -> String { style.weekday(.wide).month(.wide).day().year().format(date) }
+	public func section(_ date: Date) -> String { style.weekday(.wide).month(.abbreviated).day().format(date) }
+	public func abbreviated(_ date: Date) -> String { style.month(.abbreviated).day().year().format(date) }
+}
+
 public struct CalendarStrip: View {
 	let mode: CalendarMode
 	@Binding var selected: Date
@@ -21,6 +36,7 @@ public struct CalendarStrip: View {
 	}
 
 	@Environment(\.calendar) private var calendar
+	@Environment(\.locale) private var locale
 	private var dates: [Date] {
 		let start = range.lowerBound
 		// A midnight transition can put the first day at 01:00 without shifting subsequent dots.
@@ -40,11 +56,12 @@ public struct CalendarStrip: View {
 		}
 	}
 	public var body: some View {
+		let labels = CalendarDayLabels(calendar: calendar, locale: locale)
 		VStack(spacing: 6) {
 			HStack {
 				Button("Previous", systemImage: "chevron.left") { step(-1) }.frame(minWidth: 44, minHeight: 44)
 				Spacer()
-				Text(selected, format: .dateTime.month(.wide).year()).font(.headline)
+				Text(labels.month(selected)).font(.headline)
 				Spacer()
 				Button("Next", systemImage: "chevron.right") { step(1) }.frame(minWidth: 44, minHeight: 44)
 			}.labelStyle(.iconOnly)
@@ -60,12 +77,12 @@ public struct CalendarStrip: View {
 						selected = date
 					} label: {
 						VStack(spacing: 2) {
-							Text(date, format: .dateTime.day()).font(.body.weight(active ? .bold : .regular))
+							Text(labels.day(date)).font(.body.weight(active ? .bold : .regular))
 								.foregroundStyle(active ? Color.white : calendar.isDateInToday(date) ? .red : .primary)
 								.frame(width: 34, height: 34).background(active ? Color.accentColor : Color.clear, in: Circle())
 							Circle().fill(days.contains(date) ? Color.secondary : Color.clear).frame(width: 5, height: 5)
 						}.frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
-					}.accessibilityLabel(date.formatted(date: .complete, time: .omitted))
+					}.accessibilityLabel(labels.accessibility(date))
 						.accessibilityValue(dayStatus(days.contains(date)))
 						.accessibilityAddTraits(active ? .isSelected : [])
 				}

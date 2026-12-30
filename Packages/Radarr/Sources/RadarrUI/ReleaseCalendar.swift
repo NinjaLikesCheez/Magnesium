@@ -5,6 +5,8 @@ import SwiftUI
 
 struct ReleaseCalendar: View {
 	@Environment(\.calendar) private var calendar
+	@Environment(\.locale) private var locale
+	private var labels: CalendarDayLabels { CalendarDayLabels(calendar: calendar, locale: locale) }
 	@Environment(\.scenePhase) private var phase
 	@State private var model: Model
 	@State private var retry = UUID()
@@ -47,7 +49,7 @@ struct ReleaseCalendar: View {
 					refresh()
 					proxy.scrollTo("mode", anchor: .top)
 				}
-				options(rows ?? [])
+				options(query)
 			}
 		}
 		.navigationTitle("Calendar")
@@ -72,7 +74,10 @@ struct ReleaseCalendar: View {
 			.panel(item: $model.problem) { errorCard($0) }
 		#endif
 		#if !os(tvOS)
-			.sheet(item: $export) { ReleaseExport(snapshot: $0) }
+			.sheet(item: $export) { snapshot in
+				ReleaseExport(snapshot: snapshot).environment(\.timeZone, snapshot.zone)
+			}
+			.onChange(of: model.failed) { _, failed in if failed { export = nil } }
 		#endif
 	}
 
@@ -89,7 +94,7 @@ struct ReleaseCalendar: View {
 		#endif
 		if let rows {
 			if model.failed {
-				Button("Showing cached releases. Retry", systemImage: "exclamationmark.triangle") { retry = UUID() }
+				Button("Showing cached releases. Retry", systemImage: "exclamationmark.triangle") { retryLoad() }
 			}
 			if rows.isEmpty && model.filter != ReleaseFilter() {
 				Button("No matching releases. Clear Filters") { model.filter = ReleaseFilter() }
@@ -106,7 +111,7 @@ struct ReleaseCalendar: View {
 						if model.busy {
 							ProgressView("Loading releases")
 						} else {
-							Text("Show more from \(end.formatted(date: .abbreviated, time: .omitted))")
+							Text("Show more from \(labels.abbreviated(end))")
 						}
 					}.disabled(model.busy)
 				}
@@ -145,11 +150,11 @@ struct ReleaseCalendar: View {
 				}.buttonStyle(.plain).accessibilityHint("Open movie details")
 			}
 		} header: {
-			Text(calendar.isDate(day, inSameDayAs: now()) ? "Today" : day.formatted(.dateTime.weekday(.wide).month().day()))
+			Text(calendar.isDate(day, inSameDayAs: now()) ? "Today" : labels.section(day))
 		}
 	}
 
-	private func options(_ rows: [ReleaseEvent]) -> some View {
+	private func options(_ query: Query) -> some View {
 		Menu {
 			Menu("Release Types") {
 				ForEach(ReleaseEvent.Kind.allCases, id: \.self) { kind in
@@ -169,8 +174,9 @@ struct ReleaseCalendar: View {
 			if model.filter != ReleaseFilter() { Button("Clear Filters") { model.filter = ReleaseFilter() } }
 			#if !os(tvOS)
 				Button("Export Calendar", systemImage: "square.and.arrow.up") {
+					guard let rows = model.exportRows(query) else { return }
 					export = ReleaseExport.Snapshot(rows: rows, zone: calendar.timeZone, now: now())
-				}.disabled(rows.isEmpty)
+				}.disabled(model.exportRows(query) == nil)
 			#endif
 		} label: {
 			Label("Calendar options", systemImage: model.filter == ReleaseFilter() ? "line.3.horizontal.decrease.circle"
@@ -189,8 +195,13 @@ struct ReleaseCalendar: View {
 	private func errorCard(_ problem: ConnectionForm.Model.Problem) -> some View {
 		ErrorPanelCard(error: problem, primaryButtonTitle: "Retry") {
 			model.problem = nil
-			retry = UUID()
+			retryLoad()
 		}
+	}
+
+	private func retryLoad() {
+		page = model.retryPage ? model.end : nil
+		retry = UUID()
 	}
 
 	private func refresh() {
