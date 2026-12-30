@@ -1,0 +1,14 @@
+{
+  "enabled": true,
+  "external_agents": true,
+  "telemetry": false,
+  "checkpoints": {
+    "primary": {
+      "type": "git-refs"
+    }
+  },
+  "strategy_options": {
+    "checkpoint_push_remote": "et",
+    "push_sessions": false
+  }
+}
