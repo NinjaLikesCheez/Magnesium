@@ -74,21 +74,53 @@ extension WantedMovies {
 			let token = UUID()
 			request = token
 			defer { if request == token { request = nil } }
+			var rebuilding = false
 			do {
-				let result = try await session.withClient { [filter, pageSize] client in
-					try await client.wanted(filter.source, monitored: filter.monitored, page: page, pageSize: pageSize)
+				var number = page
+				var rows = page == 1 ? [] : (movies ?? [])
+				var indices = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($0.element.id, $0.offset) })
+				var lastRebuiltIDs: [Int] = []
+				var more = false
+				while true {
+					let result = try await session.withClient { [filter, pageSize, number] client in
+						try await client.wanted(filter.source, monitored: filter.monitored, page: number, pageSize: pageSize)
+					}
+					guard current(token) else { return }
+					// An import can shift every page. Rebuild once, stopping before the original probe.
+					if result.page < number {
+						if rebuilding, result.page != 1 {
+							// An exact multiple can repeat the last full page.
+							guard result.page == number - 1, result.records.map(\.id) == lastRebuiltIDs else {
+								throw RadarrError.invalidResponse
+							}
+							break
+						}
+						rows.removeAll()
+						indices.removeAll()
+						if !rebuilding { number = 1 }
+						rebuilding = true
+						if result.page != 1 { continue }
+					}
+					let previous = rows.count
+					merge(result.records, into: &rows, indices: &indices)
+					let advanced = result.records.count == pageSize && rows.count > previous
+					more = !rebuilding && advanced && number * pageSize < result.totalRecords
+					guard rebuilding, advanced, result.page == number, number + 1 < page else { break }
+					lastRebuiltIDs = result.records.map(\.id)
+					number += 1
 				}
-				guard current(token) else { return }
-				merge(result, requested: page)
+				movies = rows
+				nextPage = more ? page + 1 : nil
+				if !more { selection.formIntersection(indices.keys) }
 				failedPage = nil
 				problem = nil
-				if result.page == 1 { targets = nil }
-				if targets == nil, result.records.contains(where: { $0.qualityProfileId != nil }) {
+				if page == 1 || rebuilding { targets = nil }
+				if targets == nil, rows.contains(where: { $0.qualityProfileId != nil }) {
 					await loadTargets(token)
 				}
 			} catch {
 				guard current(token), !(error is CancellationError) else { return }
-				failedPage = page
+				failedPage = rebuilding ? 1 : page
 				switch error as? RadarrError {
 				case .http(404), .http(405): problem = .unsupported
 				default: problem = ConnectionForm.Model.Problem(error)
@@ -116,24 +148,15 @@ extension WantedMovies {
 			targets = updated
 		}
 
-		private func merge(_ result: RadarrPage<MovieSummary>, requested: Int) {
-			let offset = (result.page - 1) * pageSize
-			var rows = Array((movies ?? []).prefix(offset))
-			let previous = rows.count
-			var index = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($0.element.id, $0.offset) })
-			for movie in result.records {
-				if let position = index[movie.id] {
+		private func merge(_ records: [MovieSummary], into rows: inout [MovieSummary], indices: inout [Int: Int]) {
+			for movie in records {
+				if let position = indices[movie.id] {
 					rows[position] = movie
 				} else {
-					index[movie.id] = rows.count
+					indices[movie.id] = rows.count
 					rows.append(movie)
 				}
 			}
-			let more = rows.count > previous && result.records.count == pageSize && result.page == requested
-				&& offset + pageSize < result.totalRecords
-			nextPage = more ? result.page + 1 : nil
-			movies = rows
-			if !more { selection.formIntersection(index.keys) }
 		}
 	}
 }
