@@ -1,5 +1,5 @@
+import CommonUI
 import Foundation
-import MagnesiumModule
 import SonarrAPI
 import SwiftUI
 import SwiftUINavigation

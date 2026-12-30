@@ -1,7 +1,6 @@
+import CommonUI
 import SwiftUI
 import Testing
-
-@testable import MagnesiumModule
 
 @MainActor @Test(arguments: [320, 768])
 func loadingRowsFitAndScale(width: Int) throws {

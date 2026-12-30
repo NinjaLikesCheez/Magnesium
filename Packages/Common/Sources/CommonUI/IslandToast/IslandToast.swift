@@ -29,6 +29,7 @@ public typealias IslandToastItem = Hashable
 ///
 /// One card, one item — the third independent presentation surface alongside `destination`
 /// (push) and `error` (`.panel(item:)`). See `documentation/navigation.md`.
+@available(visionOS, unavailable)
 public struct IslandToast<Item: IslandToastItem>: ViewModifier {
 	@Binding private var item: Item?
 	private let contentBuilder: (Item) -> IslandToastCard
@@ -194,6 +195,7 @@ public struct IslandToast<Item: IslandToastItem>: ViewModifier {
 	}
 }
 
+@available(visionOS, unavailable)
 public extension View {
 	/// Presents a Dynamic-Island-style toast when `item` is non-nil.
 	///
@@ -223,41 +225,43 @@ private enum PreviewToast: Hashable {
 	case persistent
 }
 
-#Preview("IslandToast — inside NavigationStack with toolbar") {
-	@Previewable @State var toast: PreviewToast?
+#if !os(visionOS)
+	#Preview("IslandToast — inside NavigationStack with toolbar") {
+		@Previewable @State var toast: PreviewToast?
 
-	NavigationStack {
-		List {
-			Section("Trigger a toast") {
-				Button("Recheck started (success, 3s)") { toast = .recheckStarted }
-				Button("Trackers updated (info, 3s)") { toast = .trackersUpdated }
-				Button("Persistent (tap to dismiss)") { toast = .persistent }
+		NavigationStack {
+			List {
+				Section("Trigger a toast") {
+					Button("Recheck started (success, 3s)") { toast = .recheckStarted }
+					Button("Trackers updated (info, 3s)") { toast = .trackersUpdated }
+					Button("Persistent (tap to dismiss)") { toast = .persistent }
+				}
+			}
+			.navigationTitle("Island Toast")
+			.toolbar {
+				ToolbarItem(placement: .primaryAction) {
+					Button("Clear") { toast = nil }
+				}
 			}
 		}
-		.navigationTitle("Island Toast")
-		.toolbar {
-			ToolbarItem(placement: .topBarTrailing) {
-				Button("Clear") { toast = nil }
+		.islandToast(item: $toast) { toast in
+			switch toast {
+			case .recheckStarted:
+				IslandToastCard(
+					title: "Recheck started",
+					subtitle: "Verifying files against the tracker",
+					role: .success
+				)
+			case .trackersUpdated:
+				IslandToastCard(title: "Trackers updated", role: .info)
+			case .persistent:
+				IslandToastCard(
+					title: "Long running task",
+					subtitle: "Tap to dismiss",
+					role: .warning,
+					duration: nil
+				)
 			}
 		}
 	}
-	.islandToast(item: $toast) { toast in
-		switch toast {
-		case .recheckStarted:
-			IslandToastCard(
-				title: "Recheck started",
-				subtitle: "Verifying files against the tracker",
-				role: .success
-			)
-		case .trackersUpdated:
-			IslandToastCard(title: "Trackers updated", role: .info)
-		case .persistent:
-			IslandToastCard(
-				title: "Long running task",
-				subtitle: "Tap to dismiss",
-				role: .warning,
-				duration: nil
-			)
-		}
-	}
-}
+#endif

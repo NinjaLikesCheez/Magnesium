@@ -27,7 +27,7 @@ Omit `-only-testing` to run the entire package. Add `-enableCodeCoverage YES` to
 
 | Working directory | Scheme | Test targets |
 | --- | --- | --- |
-| [Packages/Common](../Packages/Common/) | `Common-Package` | `CommonTests` |
+| [Packages/Common](../Packages/Common/) | `Common-Package` | `CommonTests`, `CommonUITests` |
 | [Packages/MagnesiumModule](../Packages/MagnesiumModule/) | `MagnesiumModule` | `MagnesiumModuleTests` |
 | [Packages/Torrent](../Packages/Torrent/) | `Torrent-Package` | `TorrentCoreTests`, `TorrentManagerTests`, `TorrentMappingTests`, `TorrentPreferencesTests`, `TorrentSessionTests`, `TorrentUITests` |
 

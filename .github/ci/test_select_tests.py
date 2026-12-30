@@ -51,10 +51,10 @@ class SelectionTests(unittest.TestCase):
             self.assert_targets(["Packages/Torrent/" + path], *PACKAGES["Torrent"], build=False)
 
     def test_shared_sources(self):
-        self.assert_targets(["Packages/Common/Sources/CommonUI/Panel.swift"], "SonarrUI", "TorrentUI")
+        self.assert_targets(["Packages/Common/Sources/CommonUI/Panel.swift"], "CommonUI", "SonarrUI", "TorrentUI")
         self.assert_targets(["Packages/MagnesiumModule/Package.swift"], "MagnesiumModule", "SonarrUI", "TorrentUI", app=True)
         self.assert_targets(["Packages/Common/Sources/Common/Formatters.swift"],
-                            "Common", "SonarrUI", *PACKAGES["Torrent"], app=True)
+                            "Common", "CommonUI", "SonarrUI", *PACKAGES["Torrent"], app=True)
 
     def test_multiple_changes_and_overlapping_consumers(self):
         self.assert_targets([

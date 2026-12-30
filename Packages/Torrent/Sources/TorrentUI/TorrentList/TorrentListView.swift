@@ -1,5 +1,5 @@
 import Common
-import MagnesiumModule
+import CommonUI
 import SwiftUI
 import SwiftUINavigation
 
