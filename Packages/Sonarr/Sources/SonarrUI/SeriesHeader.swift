@@ -65,34 +65,34 @@ extension View {
 	func seriesArtworkList(_ artwork: SeriesArtwork, title: String, fallback: LocalizedStringKey) -> some View {
 		@Bindable var artwork = artwork
 		return self
-		#if os(iOS)
-			.navigationTitle(artwork.collapsed ? title : "")
-			.toolbarBackground(.hidden, for: .navigationBar)
-			.scrollEdgeEffectHidden(true, for: .top)
-			.navigationBarTitleDisplayMode(.inline)
-			.listStyle(.insetGrouped)
-			.listSectionSpacing(10)
-			.contentMargins(.top, 0, for: .scrollContent)
-			.scrollContentBackground(.hidden)
-			.frame(maxHeight: .infinity)
-			.background(alignment: .top) { SeriesBackdrop(artwork: artwork) }
-			.background(Color(uiColor: .systemGroupedBackground))
-			.overlay(alignment: .top) { SeriesBarFade(artwork: artwork) }
-			.coordinateSpace(name: SeriesArtwork.space)
-			.ignoresSafeArea(.container, edges: .top)
-			.onGeometryChange(for: CGFloat.self) {
-				$0.safeAreaInsets.top
-			} action: {
-				artwork.barHeight = $0
-			}
-		#else
-			.navigationTitle(fallback)
-		#endif
-		#if os(macOS)
-			.sheet(item: $artwork.selection) { SeriesArtworkViewer(selection: $0).frame(minWidth: 480, minHeight: 540) }
-		#else
-			.fullScreenCover(item: $artwork.selection) { SeriesArtworkViewer(selection: $0) }
-		#endif
+			#if os(iOS)
+				.navigationTitle(artwork.collapsed ? title : "")
+				.toolbarBackground(.hidden, for: .navigationBar)
+				.scrollEdgeEffectHidden(true, for: .top)
+				.navigationBarTitleDisplayMode(.inline)
+				.listStyle(.insetGrouped)
+				.listSectionSpacing(10)
+				.contentMargins(.top, 0, for: .scrollContent)
+				.scrollContentBackground(.hidden)
+				.frame(maxHeight: .infinity)
+				.background(alignment: .top) { SeriesBackdrop(artwork: artwork) }
+				.background(Color(uiColor: .systemGroupedBackground))
+				.overlay(alignment: .top) { SeriesBarFade(artwork: artwork) }
+				.coordinateSpace(name: SeriesArtwork.space)
+				.ignoresSafeArea(.container, edges: .top)
+				.onGeometryChange(for: CGFloat.self) {
+					$0.safeAreaInsets.top
+				} action: {
+					artwork.barHeight = $0
+				}
+			#else
+				.navigationTitle(fallback)
+			#endif
+			#if os(macOS)
+				.sheet(item: $artwork.selection) { SeriesArtworkViewer(selection: $0).frame(minWidth: 480, minHeight: 540) }
+			#else
+				.fullScreenCover(item: $artwork.selection) { SeriesArtworkViewer(selection: $0) }
+			#endif
 	}
 }
 

@@ -233,8 +233,7 @@ private struct QueueInformation: View {
 			if row.needsAttention { attention }
 			actions
 			episodes
-			if row.title != nil || row.quality?.quality?.name != nil || row.languages?.isEmpty == false
-				|| row.customFormats?.isEmpty == false || row.customFormatScore != nil {
+			if hasRelease {
 				Section("Release") {
 					if let title = row.title {
 						Text(title).font(.subheadline).fixedSize(horizontal: false, vertical: true).selectableText()
@@ -242,8 +241,7 @@ private struct QueueInformation: View {
 					releaseFields
 				}
 			}
-			if [row.trackedDownloadState, row.downloadClient, row.protocol, row.indexer, row.outputPath]
-				.contains(where: { $0?.isEmpty == false }) {
+			if hasSource {
 				Section("Source") { sourceFields }
 			}
 		}
@@ -326,6 +324,16 @@ private struct QueueInformation: View {
 				}
 			}
 		}
+	}
+
+	private var hasRelease: Bool {
+		row.title != nil || row.quality?.quality?.name != nil || row.languages?.isEmpty == false
+			|| row.customFormats?.isEmpty == false || row.customFormatScore != nil
+	}
+
+	private var hasSource: Bool {
+		[row.trackedDownloadState, row.downloadClient, row.protocol, row.indexer, row.outputPath]
+			.contains(where: { $0?.isEmpty == false })
 	}
 
 	@ViewBuilder private var releaseFields: some View {
