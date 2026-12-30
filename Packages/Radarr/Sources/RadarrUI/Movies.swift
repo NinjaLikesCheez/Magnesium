@@ -62,6 +62,13 @@ struct Movies: View {
 		#endif
 		.searchable(text: $model.search, prompt: "Titles and aliases")
 		.toolbar {
+			if let detail, let covers = model.covers {
+				NavigationLink {
+					MovieLookup(session: model.session, covers: covers, detail: detail)
+				} label: {
+					Label("Find a Movie", systemImage: "magnifyingglass.circle")
+				}
+			}
 			if model.isStale {
 				Button("Showing cached movies. Retry", systemImage: "exclamationmark.triangle") { retry = UUID() }
 			}
