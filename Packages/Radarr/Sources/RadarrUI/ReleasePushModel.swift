@@ -180,7 +180,7 @@ extension ReleasePush {
 				$0.eventType == "grabbed" && $0.movieId == selection.movieID && $0.sourceTitle == selection.title
 			}
 			attempt.queueMatch = queue.failedPage != nil || queue.loading ? nil : queue.items?.contains {
-				$0.matchedID == selection.movieID && $0.title == selection.title
+				$0.isTransferEvidence && $0.matchedID == selection.movieID && $0.title == selection.title
 			}
 		}
 	}

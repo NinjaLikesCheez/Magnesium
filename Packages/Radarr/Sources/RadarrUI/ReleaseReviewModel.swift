@@ -3,6 +3,10 @@ import Foundation
 import Observation
 import RadarrAPI
 
+extension QueueItem {
+	var isTransferEvidence: Bool { status != "delay" && status != "downloadClientUnavailable" }
+}
+
 /// One claim per cache key across interactive search and RSS, scoped to a connection generation.
 @MainActor @Observable final class ReleaseGrabs {
 	@MainActor @Observable final class Attempt {
@@ -172,7 +176,7 @@ extension ReleaseReview {
 				$0.eventType == "grabbed" && $0.movieId == movieID && $0.data?.releaseID == row.id
 			}
 			attempt.queueMatch = queue.failedPage != nil || queue.loading ? nil : queue.items?.contains {
-				$0.matchedID == movieID && $0.title == row.title && $0.indexer == row.indexer && $0.status != "delay"
+				$0.isTransferEvidence && $0.matchedID == movieID && $0.title == row.title && $0.indexer == row.indexer
 			}
 		}
 	}

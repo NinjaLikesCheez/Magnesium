@@ -9,7 +9,9 @@ private actor GrabTransport: RadarrTransport {
 	let duplicate: String?
 	private(set) var writes: [Data] = []
 	private(set) var reads: [String] = []
-	init(_ status: Int, duplicate: String? = nil) {
+	let queueStatus: String
+	init(_ status: Int, duplicate: String? = nil, queueStatus: String = "downloading") {
+		self.queueStatus = queueStatus
 		self.status = status
 		self.duplicate = duplicate
 	}
@@ -42,7 +44,7 @@ private actor GrabTransport: RadarrTransport {
 			case "queue":
 				body = """
 					{"page":1,"pageSize":50,"totalRecords":1,"records":[
-					{"id":1,"movieId":8,"title":"Orbit","indexer":"North"}]}
+					{"id":1,"movieId":8,"title":"Orbit","indexer":"North","status":"\(queueStatus)"}]}
 					"""
 			case "history":
 				#expect(url.query?.contains("movieIds=8") == true)
@@ -74,6 +76,20 @@ private actor GrabTransport: RadarrTransport {
 		let review = try #require(browser.review)
 		await review.loadMovies()
 		return review
+	}
+
+	@Test(arguments: ["delay", "downloadClientUnavailable", "downloading"])
+	func similarTransferRequiresNonPendingQueueEntry(status: String) async throws {
+		let spy = GrabTransport(0, queueStatus: status)
+		let browser = ReleaseBrowser.Model(session: try await session(spy))
+		await browser.load(.movie(8))
+		browser.selected = browser.items?.first?.id
+		let review = try #require(browser.review)
+		await review.loadMovies()
+		let confirmation = try #require(review.confirmation)
+		await review.submit(confirmation)
+		#expect(review.attempt?.state == .uncertain)
+		#expect(review.attempt?.queueMatch == (status == "downloading"))
 	}
 
 	@Test(arguments: [0, 200]) func unmatchedRequiresChoiceOverrideAndSingleConfirmation(status: Int) async throws {

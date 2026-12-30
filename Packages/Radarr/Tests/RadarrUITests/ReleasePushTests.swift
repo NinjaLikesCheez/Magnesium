@@ -11,7 +11,9 @@ private actor PushTransport: RadarrTransport {
 	private(set) var writes = 0
 	private(set) var reads: [String] = []
 
-	init(_ reply: Reply = .approved, match: Int? = 7) {
+	let queueStatus: String?
+	init(_ reply: Reply = .approved, match: Int? = 7, queueStatus: String? = nil) {
+		self.queueStatus = queueStatus
 		self.reply = reply
 		self.match = match
 	}
@@ -45,7 +47,14 @@ private actor PushTransport: RadarrTransport {
 		case ("GET", "/movies/api/v3/queue"), ("GET", "/movies/api/v3/history"):
 			reads.append(url.lastPathComponent)
 			if url.lastPathComponent == "history" { #expect(url.query?.contains("movieIds=7") == true) }
-			body = #"{"page":1,"pageSize":50,"totalRecords":0,"records":[]}"#
+			if url.lastPathComponent == "queue", let queueStatus {
+				body = """
+					{"page":1,"pageSize":50,"totalRecords":1,"records":[
+					{"id":1,"movieId":7,"title":"Orbit.HD","status":"\(queueStatus)"}]}
+					"""
+			} else {
+				body = #"{"page":1,"pageSize":50,"totalRecords":0,"records":[]}"#
+			}
 		default: throw URLError(.unsupportedURL)
 		}
 		let response = try #require(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil))
@@ -81,6 +90,17 @@ private actor PushTransport: RadarrTransport {
 		#expect(model.confirmation == nil)
 		#expect(await spy.reads == ["parse"])
 		#expect(await spy.writes == 0)
+	}
+
+	@Test(arguments: ["delay", "downloadClientUnavailable", "downloading"])
+	func similarTransferRequiresNonPendingQueueEntry(status: String) async throws {
+		let spy = PushTransport(.lost, queueStatus: status)
+		let model = try form(await session(spy))
+		await model.parse()
+		let selection = try #require(model.confirmation)
+		await model.submit(selection)
+		#expect(model.attempt?.state == .uncertain)
+		#expect(model.attempt?.queueMatch == (status == "downloading"))
 	}
 
 	@Test func pastedLinksNeverEnterTheParseQuery() async throws {
