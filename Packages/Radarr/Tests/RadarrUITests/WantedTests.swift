@@ -8,14 +8,16 @@ private actor WantedTransport: RadarrTransport {
 	var pages: [String?]
 	var profiles: [String?]
 	var pending: AsyncStream<CheckedContinuation<Void, Never>>.Continuation?
+	var pauseProfiles = false
 
 	init(_ pages: [String?], profiles: [String?] = []) {
 		self.pages = pages
 		self.profiles = profiles
 	}
 
-	func suspendNextPage() -> AsyncStream<CheckedContinuation<Void, Never>> {
+	func suspendNextRequest(profiles: Bool = false) -> AsyncStream<CheckedContinuation<Void, Never>> {
 		let (stream, continuation) = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
+		pauseProfiles = profiles
 		pending = continuation
 		return stream
 	}
@@ -25,18 +27,19 @@ private actor WantedTransport: RadarrTransport {
 		#expect(request.httpMethod == "GET")
 		if url.lastPathComponent == "status" { return try await Probe().send(request) }
 		let body: String?
-		if url.lastPathComponent == "qualityprofile" {
+		let isProfile = url.lastPathComponent == "qualityprofile"
+		if isProfile {
 			try #require(!profiles.isEmpty)
 			body = profiles.removeFirst()
 		} else {
 			try #require(!pages.isEmpty)
 			body = pages.removeFirst()
-			if let pending {
-				self.pending = nil
-				await withCheckedContinuation { continuation in
-					pending.yield(continuation)
-					pending.finish()
-				}
+		}
+		if let pending, pauseProfiles == isProfile {
+			self.pending = nil
+			await withCheckedContinuation { continuation in
+				pending.yield(continuation)
+				pending.finish()
 			}
 		}
 		guard let body else { throw URLError(.notConnectedToInternet) }
@@ -78,13 +81,36 @@ private actor WantedTransport: RadarrTransport {
 		await wanted.load(page: 2)
 		#expect(wanted.movies?.map(\.id) == [9, 4, 2])
 		#expect(wanted.nextPage == nil)
-		wanted.selection = [2, 4]
+		wanted.toggleSelection(2)
+		wanted.toggleSelection(4)
 		#expect(wanted.selectionScope == .movies([4, 2]))
 		#expect(wanted.libraryScope == .entireList(.missing))
 		await wanted.load()
 		#expect(wanted.movies?.isEmpty == true)
 		#expect(wanted.selectionScope == nil)
 		#expect(wanted.destination == 4)
+	}
+
+	@Test func selectionFollowsIDsAcrossReorderingAndNeverOpensDetails() async throws {
+		let reordered = #"{"page":1,"pageSize":2,"totalRecords":2,"records":[{"id":4},{"id":9}]}"#
+		let wanted = try await model(WantedTransport([first, reordered]))
+		await wanted.load()
+		wanted.toggleSelection(4)
+		wanted.toggleSelection(9)
+		#expect(wanted.destination == nil)
+		#expect(wanted.selectionScope == .movies([9, 4]))
+		wanted.destination = 9
+		await wanted.load()
+		#expect(wanted.selectionScope == .movies([4, 9]))
+		wanted.toggleSelection(9)
+		#expect(wanted.destination == 9)
+		wanted.destination = nil
+		#expect(wanted.selectionScope == .movies([4]))
+		wanted.toggleSelection(4)
+		#expect(wanted.selection.isEmpty)
+		wanted.toggleSelection(9)
+		wanted.filter.monitored = false
+		#expect(wanted.selection.isEmpty)
 	}
 
 	@Test func profileChangesAndFailuresNeverMislabelTheCurrentFile() async throws {
@@ -113,11 +139,36 @@ private actor WantedTransport: RadarrTransport {
 		#expect(wanted.movies?.first?.id == 9)
 	}
 
+	@Test func cancelledProfilesCanRetryWithoutReplacingLoadedPages() async throws {
+		let last = #"{"page":2,"pageSize":2,"totalRecords":3,"records":[{"id":2,"qualityProfileId":3}]}"#
+		let profile = #"[{"id":3,"cutoff":5,"items":[{"quality":{"id":5,"name":"UHD"}}]}]"#
+		let transport = WantedTransport([first, last], profiles: [profile, profile])
+		let wanted = try await model(transport)
+		await wanted.load()
+		var pending = await transport.suspendNextRequest(profiles: true).makeAsyncIterator()
+		let load = Task { await wanted.load(page: 2) }
+		let response = try #require(await pending.next())
+		wanted.toggleSelection(2)
+		load.cancel()
+		response.resume()
+		await load.value
+		let movie = try #require(wanted.movies?.last)
+		#expect(wanted.target(for: movie) == nil)
+		#expect(wanted.targetsUnavailable)
+		#expect(wanted.problem == nil)
+		#expect(!wanted.loading)
+		await wanted.retryTargets()
+		#expect(wanted.target(for: movie) == "UHD")
+		#expect(!wanted.targetsUnavailable)
+		#expect(wanted.movies?.map(\.id) == [9, 4, 2])
+		#expect(wanted.selectionScope == .movies([2]))
+	}
+
 	@Test func cancellationDoesNotReplaceLoadedMoviesOrReportAnError() async throws {
 		let transport = WantedTransport([first, empty])
 		let wanted = try await model(transport)
 		await wanted.load()
-		var pending = await transport.suspendNextPage().makeAsyncIterator()
+		var pending = await transport.suspendNextRequest().makeAsyncIterator()
 		let refresh = Task { await wanted.load() }
 		let response = try #require(await pending.next())
 		refresh.cancel()
@@ -131,7 +182,7 @@ private actor WantedTransport: RadarrTransport {
 	@Test func latestRefreshWinsAndChangingSourceClearsOldResults() async throws {
 		let transport = WantedTransport([first, empty, "unsupported"])
 		let wanted = try await model(transport)
-		var pending = await transport.suspendNextPage().makeAsyncIterator()
+		var pending = await transport.suspendNextRequest().makeAsyncIterator()
 		let older = Task { await wanted.load() }
 		let response = try #require(await pending.next())
 		await wanted.load()

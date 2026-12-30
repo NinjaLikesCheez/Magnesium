@@ -7,7 +7,12 @@ struct WantedMovies: View {
 	@Environment(\.scenePhase) private var phase
 	@Environment(\.dynamicTypeSize) private var size
 	@State private var model: Model
-	@State private var requestedPage: Int?
+	@State private var request: Request?
+
+	private enum Request: Equatable {
+		case page(Int)
+		case targets
+	}
 
 	init(session: RadarrSession) {
 		_model = State(initialValue: Model(session: session))
@@ -32,10 +37,14 @@ struct WantedMovies: View {
 					Label(model.movies == nil ? "Wanted unavailable. Retry" : "Movies may be outdated. Retry",
 						systemImage: "exclamationmark.triangle")
 				}
-			} else if model.targetsUnavailable {
-				Button("Quality targets unavailable. Retry") { retry(1) }
+			}
+			if model.targetsUnavailable {
+				Button("Quality targets unavailable. Retry") { request = .targets }
 			}
 			if let movies = model.movies {
+				if !model.selection.isEmpty {
+					Button("Clear selection (\(model.selection.count))") { model.selection.removeAll() }
+				}
 				rows(movies)
 			} else if model.failedPage == nil {
 				ProgressView("Loading movies…")
@@ -46,15 +55,18 @@ struct WantedMovies: View {
 			Button("Refresh wanted movies", systemImage: "arrow.clockwise") { retry(1) }.disabled(model.loading)
 		}
 		.refreshable { await model.load() }
-		.onChange(of: model.filter) { requestedPage = nil }
+		.onChange(of: model.filter) { request = nil }
 		.task(id: phase == .active ? model.filter : nil) {
 			guard phase == .active, model.movies == nil, model.failedPage == nil else { return }
 			await model.load()
 		}
-		.task(id: phase == .active ? requestedPage : nil) {
-			guard phase == .active, let requestedPage else { return }
-			await model.load(page: requestedPage)
-			if !Task.isCancelled { self.requestedPage = nil }
+		.task(id: phase == .active ? request : nil) {
+			guard phase == .active, let request else { return }
+			switch request {
+			case .page(let page): await model.load(page: page)
+			case .targets: await model.retryTargets()
+			}
+			if !Task.isCancelled { self.request = nil }
 		}
 		.navigationDestination(item: $model.destination) { id in
 			if let covers = model.covers { MovieDetail(id: id, session: model.session, covers: covers).id(id) }
@@ -78,23 +90,43 @@ struct WantedMovies: View {
 				systemImage: "film", description: Text("No movies match this monitoring filter."))
 		}
 		ForEach(movies) { movie in
-			Button { model.destination = movie.id } label: {
-				ActivityRow(title: movie.displayTitle, subtitle: subtitle(movie)) {
-					if let covers = model.covers {
-						MoviePoster(movieID: movie.id, revision: movie.posterRevision, covers: covers)
-					} else {
-						ActivityPlaceholder()
-					}
-				} content: {
-					Text(movie.wantedFile)
-					if let target = model.target(for: movie) { Text("Target: \(target)") }
+			HStack(spacing: 8) {
+				selectionButton(movie)
+				Button { model.destination = movie.id } label: {
+					movieLabel(movie)
 				}
 			}.buttonStyle(.plain)
 		}
 		if model.loading {
 			ProgressView("Updating movies…")
 		} else if let page = model.nextPage, model.failedPage == nil {
-			Button("Load more movies") { requestedPage = page }
+			Button("Load more movies") { request = .page(page) }
+		}
+	}
+
+	private func selectionButton(_ movie: MovieSummary) -> some View {
+		let selected = model.selection.contains(movie.id)
+		return Button { model.toggleSelection(movie.id) } label: {
+			Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+				.font(.title2)
+				.foregroundStyle(selected ? Color.accentColor : Color.secondary)
+				.frame(minWidth: 44, minHeight: 44)
+				.contentShape(Rectangle())
+		}
+		.accessibilityLabel(selected ? "Deselect \(movie.displayTitle)" : "Select \(movie.displayTitle)")
+		.accessibilityAddTraits(selected ? .isSelected : [])
+	}
+
+	private func movieLabel(_ movie: MovieSummary) -> some View {
+		ActivityRow(title: movie.displayTitle, subtitle: subtitle(movie)) {
+			if let covers = model.covers {
+				MoviePoster(movieID: movie.id, revision: movie.posterRevision, covers: covers)
+			} else {
+				ActivityPlaceholder()
+			}
+		} content: {
+			Text(movie.wantedFile)
+			if let target = model.target(for: movie) { Text("Target: \(target)") }
 		}
 	}
 
@@ -106,7 +138,7 @@ struct WantedMovies: View {
 
 	private func retry(_ page: Int) {
 		model.problem = nil
-		requestedPage = page
+		request = .page(page)
 	}
 
 	private func errorCard(_ problem: ConnectionForm.Model.Problem) -> some View {

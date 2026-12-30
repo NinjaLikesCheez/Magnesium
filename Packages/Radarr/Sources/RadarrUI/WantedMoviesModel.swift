@@ -20,7 +20,6 @@ extension WantedMovies {
 		private let pageSize: Int
 		private var request: UUID?
 		private var targets: [Int: String]?
-		private(set) var targetsUnavailable = false
 		private(set) var movies: [MovieSummary]?
 		private(set) var nextPage: Int?
 		private(set) var failedPage: Int?
@@ -28,6 +27,10 @@ extension WantedMovies {
 		var destination: Int?
 		var selection: Set<Int> = []
 		var loading: Bool { request != nil }
+		// Rows can outlive a cancelled profile request. Keep retry available until profiles arrive.
+		var targetsUnavailable: Bool {
+			!loading && targets == nil && movies?.contains(where: { $0.qualityProfileId != nil }) == true
+		}
 		var covers: MovieCovers? { generation == session.generation ? session.covers : nil }
 		var filter = Filter() {
 			didSet {
@@ -38,7 +41,6 @@ extension WantedMovies {
 				failedPage = nil
 				problem = nil
 				targets = nil
-				targetsUnavailable = false
 				selection = []
 			}
 		}
@@ -54,6 +56,11 @@ extension WantedMovies {
 			guard !selection.isEmpty, generation == session.generation, let movies else { return nil }
 			let ids = movies.map(\.id).filter(selection.contains)
 			return ids.count == selection.count ? .movies(ids) : nil
+		}
+
+		func toggleSelection(_ id: Int) {
+			guard generation == session.generation, movies?.contains(where: { $0.id == id }) == true else { return }
+			if !selection.insert(id).inserted { selection.remove(id) }
 		}
 
 		func target(for movie: MovieSummary) -> String? {
@@ -75,11 +82,8 @@ extension WantedMovies {
 				merge(result, requested: page)
 				failedPage = nil
 				problem = nil
-				if result.page == 1 {
-					targets = nil
-					targetsUnavailable = false
-				}
-				if targets == nil, !targetsUnavailable, result.records.contains(where: { $0.qualityProfileId != nil }) {
+				if result.page == 1 { targets = nil }
+				if targets == nil, result.records.contains(where: { $0.qualityProfileId != nil }) {
 					await loadTargets(token)
 				}
 			} catch {
@@ -96,17 +100,20 @@ extension WantedMovies {
 			request == token && generation == session.generation && !Task.isCancelled
 		}
 
+		func retryTargets() async {
+			guard generation == session.generation, !Task.isCancelled, targetsUnavailable else { return }
+			let token = UUID()
+			request = token
+			defer { if request == token { request = nil } }
+			await loadTargets(token)
+		}
+
 		private func loadTargets(_ token: UUID) async {
-			do {
-				let profiles = try await session.withClient { try await $0.wantedProfiles() }
-				guard current(token) else { return }
-				var updated: [Int: String] = [:]
-				for profile in profiles where profile.id > 0 { updated[profile.id] = profile.target }
-				targets = updated
-			} catch {
-				guard current(token) else { return }
-				targetsUnavailable = true
-			}
+			let profiles = try? await session.withClient { try await $0.wantedProfiles() }
+			guard current(token), let profiles else { return }
+			var updated: [Int: String] = [:]
+			for profile in profiles where profile.id > 0 { updated[profile.id] = profile.target }
+			targets = updated
 		}
 
 		private func merge(_ result: RadarrPage<MovieSummary>, requested: Int) {
