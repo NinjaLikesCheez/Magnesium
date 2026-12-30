@@ -34,6 +34,11 @@ extension HistoryEvent {
 		}
 	}
 
+	func matchesGrab(_ other: Self) -> Bool {
+		id == other.id && eventType == "grabbed" && eventType == other.eventType && matchedMovie != nil
+			&& sameDownload(as: other) && date == other.date && sourceTitle == other.sourceTitle
+	}
+
 	func sameDownload(as other: Self) -> Bool {
 		guard let movieId, movieId > 0, movieId == other.movieId, let downloadId,
 			!downloadId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
