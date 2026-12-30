@@ -111,6 +111,33 @@ private actor BlocklistTransport: RadarrTransport {
 		#expect(await transport.writes == [[9]])
 	}
 
+	@Test func changedSecondTargetDoesNotInheritUncertainRemoval() async throws {
+		let initial = page([dawn, harbor])
+		let updated = page([dawn])
+		let transport = BlocklistTransport([initial, initial, initial, updated, updated], loseReply: true)
+		let list = try await model(transport)
+		await list.load()
+		let first = try #require(list.review(.one(9)))
+		await list.confirm(first)
+		#expect(list.uncertain)
+		#expect(list.remaining == [9])
+
+		let second = try #require(list.review(.one(3)))
+		await list.confirm(second)
+		#expect(list.changed)
+		#expect(!list.uncertain)
+		#expect(list.requestedCount == 0)
+		#expect(list.remaining == nil)
+		#expect(list.visible.map(\.id) == [9])
+
+		await list.confirm(first)
+		await list.confirm(second)
+		await list.load()
+		#expect(!list.stale)
+		#expect(list.remaining == nil)
+		#expect(await transport.writes == [[9]])
+	}
+
 	@Test func clearIncludesHiddenRowsButNotLaterAdditions() async throws {
 		let initial = page([dawn, harbor])
 		let transport = BlocklistTransport([initial, initial, page([other])])

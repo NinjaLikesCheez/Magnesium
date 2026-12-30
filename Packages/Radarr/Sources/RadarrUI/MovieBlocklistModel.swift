@@ -140,6 +140,10 @@ extension MovieBlocklist {
 			changed = false
 			// Check identities, not just counts. A clear must still cover the entire installation.
 			guard await refresh(), !Task.isCancelled, !stale, let items else { return }
+			// Only a successful preflight can supersede the previous removal’s verification.
+			requested = nil
+			remaining = nil
+			uncertain = false
 			let ids = Set(review.rows.map(\.id))
 			guard items.filter({ ids.contains($0.id) }) == review.rows,
 				review.scope != .all || items == review.rows else {
@@ -148,8 +152,6 @@ extension MovieBlocklist {
 			}
 			selection.removeAll()
 			requested = ids
-			remaining = nil
-			uncertain = false
 			var rejection: ConnectionForm.Model.Problem?
 			do {
 				try await session.withMutation { client in
