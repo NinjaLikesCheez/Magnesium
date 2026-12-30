@@ -107,6 +107,7 @@ private actor DetailTransport: RadarrTransport {
 		await model.loadMovie()
 		#expect(model.movie.problem != nil)
 		#expect(model.files.problem != nil)
+		#expect(model.fileSnapshot.showingCachedFiles)
 		#expect(model.fileSnapshot.rows?.compactMap(\.relativePath) == ["B.mkv"])
 		await transport.setFiles(#"[{"movieId":9,"relativePath":"C.mkv"}]"#)
 		await model.files.load()

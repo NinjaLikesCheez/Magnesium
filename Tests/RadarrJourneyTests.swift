@@ -112,7 +112,8 @@ import UIKit
 
 	func install(_ fixture: LibraryFixture) throws -> UUID {
 		let item = try #require(store.add("radarr"))
-		installations[item.id] = try #require(servers[fixture])
+		let server = try #require(servers[fixture])
+		installations[item.id] = server
 		store.rename(item.id, to: fixture.rawValue.capitalized)
 		return item.id
 	}

@@ -87,7 +87,9 @@ extension MovieDetail {
 			if let details = movie.value, let date = movie.snapshotDate,
 				files.snapshotDate.map({ $0 < date }) ?? true, let present = details.summary.filePresent {
 				let rows: [MovieFile]? = present ? details.metadata.movieFile.map { [$0] } : []
-				return FileSnapshot(present: present, rows: rows)
+				return FileSnapshot(
+					present: present, rows: rows, showingCachedFiles: rows != nil && movie.problem != nil && files.problem != nil
+				)
 			}
 			let rows = files.value
 			return FileSnapshot(
