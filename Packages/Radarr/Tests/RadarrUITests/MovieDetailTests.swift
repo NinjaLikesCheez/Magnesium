@@ -82,6 +82,16 @@ private actor DetailTransport: RadarrTransport {
 		return session
 	}
 
+	@Test(arguments: ["Family Movies", "Cinema 4K"])
+	func collectionActionsKeepTheInstallationForIdenticalMovieIDs(_ name: String) async throws {
+		let session = try await configured(DetailTransport())
+		let covers = try #require(session.covers)
+		let detail = MovieDetail(id: 9, session: session, covers: covers, name: name)
+		let members = detail.collectionMembers(tmdb: 42)
+		#expect(members.name == name)
+		#expect(members.tmdb == 42)
+	}
+
 	private let replacement = """
 		{"id":9,"hasFile":true,"movieFileId":2,"movieFile":{"id":2,"movieId":9,"relativePath":"B.mkv",
 		 "dateAdded":"2025-02-01T00:00:00Z"}}
