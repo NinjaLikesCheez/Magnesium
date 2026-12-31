@@ -12,6 +12,8 @@ private actor TagServer: RadarrTransport {
 	let version: String
 	init(_ version: String = "7.1.2.11103") { self.version = version }
 	func occupy() { indexers = "[23]" }
+	private var onReadback: (@MainActor @Sendable () -> Void)?
+	func duringReadback(_ action: @escaping @MainActor @Sendable () -> Void) { onReadback = action }
 
 	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
 		let url = try #require(request.url)
@@ -21,7 +23,12 @@ private actor TagServer: RadarrTransport {
 		let route = (request.httpMethod ?? "") + " " + url.path
 		if request.httpMethod != "GET" { writes.append(route) }
 		switch route {
-		case "GET /movies/api/v3/tag": body = #"[{"id":7,"label":"\#(label)"}]"#
+		case "GET /movies/api/v3/tag":
+			body = #"[{"id":7,"label":"\#(label)"}]"#
+			if !writes.isEmpty, let action = onReadback {
+				onReadback = nil
+				await action()
+			}
 		case "GET /movies/api/v3/tag/detail":
 			body = #"""
 				[{"id":7,"label":"\#(label)","indexerIds":\#(indexers),"notificationIds":[],"movieIds":[],
@@ -48,6 +55,11 @@ private actor TagServer: RadarrTransport {
 		case "PUT /movies/api/v3/tag/7":
 			let data = try #require(request.httpBody)
 			let update = try JSONDecoder().decode(MovieAddChoices.Tag.self, from: data)
+			if update.label == "reserved" {
+				status = 422
+				body = "[]"
+				break
+			}
 			#expect(update.id == 7 && update.label == "night")
 			label = update.label
 			throw URLError(.timedOut)
@@ -133,6 +145,41 @@ private actor TagServer: RadarrTransport {
 		#expect(await first.tagManager.submit(.tag(7, "Night"), from: snapshot))
 		#expect(first.tagManager.snapshot?.tags.first?.label == "night")
 		#expect(second.tagManager.snapshot?.tags.first?.label == "harbor")
+		#expect(await server.writes == ["PUT /movies/api/v3/tag/7"])
+	}
+
+	@Test func validationRejectionAllowsCorrectionInSameDraft() async throws {
+		let server = TagServer()
+		let session = try await load(server)
+		let model = session.tagManager
+		let snapshot = try #require(model.snapshot)
+		var draft = TagManager.Draft(snapshot: snapshot, tagID: 7, label: "reserved")
+		#expect(await !model.submit(draft.change, from: draft.snapshot))
+		#expect(model.problem == .rejected)
+		#expect(await server.writes == ["PUT /movies/api/v3/tag/7"])
+		model.problem = nil
+		draft.label = "night"
+		#expect(model.canSubmit(draft.change, from: draft.snapshot))
+		#expect(await model.submit(draft.change, from: draft.snapshot))
+		#expect(model.snapshot?.tags.first?.label == "night")
+		#expect(await server.writes == ["PUT /movies/api/v3/tag/7", "PUT /movies/api/v3/tag/7"])
+	}
+
+	@Test func tagEventInvalidatesMatchingRenameReadback() async throws {
+		let server = TagServer()
+		let session = try await load(server)
+		let model = session.tagManager
+		let snapshot = try #require(model.snapshot)
+		await server.duringReadback { session.recordActivity(.tag) }
+		#expect(await !model.submit(.tag(7, "night"), from: snapshot))
+		#expect(model.problem == .uncertain)
+		#expect(model.stale)
+		#expect(model.snapshot?.tags.first?.label == "harbor")
+		model.acknowledge()
+		#expect(model.uncertain)
+		await model.refresh()
+		#expect(model.snapshot?.tags.first?.label == "night")
+		#expect(model.uncertain)
 		#expect(await server.writes == ["PUT /movies/api/v3/tag/7"])
 	}
 

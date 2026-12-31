@@ -80,7 +80,21 @@ private struct TagFieldControl: View {
 			Picker(field.title, selection: $field.integer) {
 				ForEach(field.options.keys.sorted(), id: \.self) { id in Text(field.options[id] ?? "").tag(id) }
 			}
-		case "tag": TextField("\(field.title) (comma-separated)", text: $field.terms)
+		case "tag":
+			ForEach(field.terms.indices, id: \.self) { index in
+				HStack {
+					TextField("\(field.title) \(index + 1)", text: Binding(
+						get: { field.terms.indices.contains(index) ? field.terms[index] : "" },
+						set: { if field.terms.indices.contains(index) { field.terms[index] = $0 } }
+					))
+					Button("Remove term \(index + 1)", systemImage: "minus.circle", role: .destructive) {
+						field.terms.remove(at: index)
+					}
+					.labelStyle(.iconOnly)
+					.buttonStyle(.plain)
+				}
+			}
+			Button("Add term for \(field.title)", systemImage: "plus") { field.terms.append("") }
 		default: Text("Unsupported field")
 		}
 	}
