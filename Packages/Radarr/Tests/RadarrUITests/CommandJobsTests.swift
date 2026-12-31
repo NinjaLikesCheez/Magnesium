@@ -536,3 +536,56 @@ struct ManualTick: Sendable {
 		#expect(await second.calls == ["POST command"])
 	}
 }
+
+extension CommandJobsTests {
+	@Test func queueRemovalRemainsProvisionalUntilRadarrConfirmsCancellation() async throws {
+		let spy = CommandSpy([.status("queued"), .http(200), .status("queued"), .status("cancelled")])
+		let session = try await configured(spy)
+		let jobs = session.commands
+		await jobs.submit(request)
+		let queued = try #require(jobs.searchJobs.first)
+		await jobs.cancel(queued)
+		let removed = try #require(jobs.searchJobs.first)
+		#expect(removed.removedFromQueueOnly)
+		#expect(removed.statusText != "Cancelled on Radarr")
+		#expect(removed.statusText.localizedCaseInsensitiveContains("queue"))
+		#expect(removed.statusText.localizedCaseInsensitiveContains("restart"))
+		#expect(removed.canDismiss && !removed.canCancel && !removed.needsObservation)
+		#expect(removed.canCheckStatus)
+		await jobs.reconcile(removed)
+		let stale = try #require(jobs.searchJobs.first)
+		#expect(stale.removedFromQueueOnly && stale.reservesMovies)
+		#expect(stale.statusText == removed.statusText)
+		#expect(stale.canCheckStatus)
+		await jobs.reconcile(stale)
+		let confirmed = try #require(jobs.searchJobs.first)
+		#expect(confirmed.statusText == "Cancelled on Radarr")
+		#expect(!confirmed.removedFromQueueOnly && !confirmed.reservesMovies)
+		#expect(!confirmed.canCheckStatus)
+		await jobs.reconcile(confirmed)
+		#expect(await spy.calls == ["POST command", "DELETE 7", "GET 7", "GET 7"])
+	}
+
+	@Test func manualStatusCheckRestoresRunningSearchWithoutReplayingWrites() async throws {
+		let spy = CommandSpy([.status("queued"), .http(200), .status("started")])
+		let session = try await configured(spy)
+		let jobs = session.commands
+		await jobs.submit(request)
+		let queued = try #require(jobs.searchJobs.first)
+		await jobs.cancel(queued)
+		let removed = try #require(jobs.searchJobs.first)
+		#expect(removed.removedFromQueueOnly && removed.reservesMovies)
+		#expect(removed.canCheckStatus)
+		#expect(removed.statusText != "Cancelled on Radarr")
+		await jobs.cancel(removed)
+		await jobs.submit(request)
+		#expect(await spy.calls == ["POST command", "DELETE 7"])
+		await jobs.reconcile(removed)
+		let running = try #require(jobs.searchJobs.first)
+		#expect(running.id == queued.id && running.state == .running)
+		#expect(running.statusText == "Running")
+		#expect(running.needsObservation && running.reservesMovies && !running.canCancel)
+		#expect(running.canCheckStatus)
+		#expect(await spy.calls == ["POST command", "DELETE 7", "GET 7"])
+	}
+}
