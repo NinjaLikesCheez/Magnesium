@@ -5,25 +5,42 @@ struct FormatConditions: View {
 	@Binding var draft: CustomFormat
 	let catalog: FormatCatalog
 
+	func binding(for condition: TagCondition) -> Binding<TagCondition> {
+		Binding(get: {
+			draft.specifications.first { $0.editorID == condition.editorID } ?? condition
+		}, set: { updated in
+			guard let index = draft.specifications.firstIndex(where: { $0.editorID == condition.editorID }) else { return }
+			draft.specifications[index] = updated
+		})
+	}
+
 	var body: some View {
-		ForEach(draft.specifications.indices, id: \.self) { index in
-			let condition = draft.specifications[index]
-			let binding = $draft.specifications[index]
+		ForEach(draft.specifications, id: \.editorID) { condition in
+			let binding = self.binding(for: condition)
 			Section(condition.title) {
 				TextField("Condition name", text: binding.name)
 				Toggle("Required", isOn: binding.required)
 				Toggle("Negate", isOn: binding.negate)
 				if let template = catalog.schema.first(where: { $0.implementation == condition.implementation }) {
-					ForEach(condition.fields.indices, id: \.self) { position in
-						if let schema = template.fields.first(where: { $0.key == condition.fields[position].key }) {
-							FormatField(schema: schema, field: binding.fields[position])
+					ForEach(template.fields, id: \.key) { schema in
+						if let field = condition.fields.first(where: { $0.key == schema.key }) {
+							FormatField(schema: schema, field: Binding(get: {
+								binding.wrappedValue.fields.first { $0.key == field.key } ?? field
+							}, set: { updated in
+								var value = binding.wrappedValue
+								guard let index = value.fields.firstIndex(where: { $0.key == field.key }) else { return }
+								value.fields[index] = updated
+								binding.wrappedValue = value
+							}))
 						}
 					}
 				}
 				if !catalog.supports(condition) {
 					Text("Missing name or unsupported condition. Saving is disabled.")
 				}
-				Button("Remove Condition", role: .destructive) { draft.specifications.remove(at: index) }
+				Button("Remove Condition", role: .destructive) {
+					draft.specifications.removeAll { $0.editorID == condition.editorID }
+				}
 			}
 		}
 		Section {

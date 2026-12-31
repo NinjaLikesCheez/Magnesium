@@ -38,6 +38,7 @@ package struct CustomFormat: Codable, Equatable, Identifiable, Sendable, CustomS
 			var row = try? JSONDecoder().decode(Self.self, from: Data(text.utf8)), !row.specifications.isEmpty
 		else { throw RadarrError.validation }
 		row.id = 0
+		for index in row.specifications.indices { row.specifications[index].expandImportedFields() }
 		return row
 	}
 
@@ -52,10 +53,11 @@ package struct CustomFormat: Codable, Equatable, Identifiable, Sendable, CustomS
 
 	package var comparisonName: String { name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
 
+	package var lossless: Bool { extra.isEmpty && specifications.allSatisfy(\.validFormatCondition) }
+
 	func matches(_ other: Self) -> Bool {
-		var copy = self
-		copy.id = other.id
-		return copy == other
+		lossless && other.lossless && name == other.name && includeWhenRenaming == other.includeWhenRenaming
+			&& specifications.elementsEqual(other.specifications) { $0.matchesFormat($1) }
 	}
 }
 
@@ -71,11 +73,18 @@ package enum FormatChange: Equatable, Sendable {
 		}
 	}
 
-	package func remaining(in catalog: FormatCatalog, createdID: Int?) -> Set<Int> {
+	package func remaining(in catalog: FormatCatalog, createdID: Int?, reviewedProfiles: Set<Int>) -> Set<Int> {
 		switch self {
 		case .save(let draft):
 			let target = draft.id == 0 ? createdID : draft.id
-			return catalog.rows.contains { $0.id == target && draft.matches($0) } ? [] : ids
+			guard let target, catalog.rows.contains(where: { $0.id == target && draft.matches($0) }) else { return ids }
+			if draft.id == 0 {
+				let verified = catalog.profiles.filter { profile in
+					profile.formatItems.filter { $0.format == target }.map(\.score) == [0]
+				}
+				guard reviewedProfiles.isSubset(of: verified.map(\.id)) else { return ids }
+			}
+			return []
 		case .rename(let ids, let include):
 			return ids.subtracting(catalog.rows.filter { $0.includeWhenRenaming == include }.map(\.id))
 		case .delete(let ids):
@@ -92,7 +101,15 @@ package struct FormatCatalog: Equatable, Sendable {
 		}
 		package let id: Int
 		package let name: String
+		package let minFormatScore, cutoffFormatScore, minUpgradeFormatScore: Int
 		package let formatItems: [Item]
+
+		func permitsDeletion(_ ids: Set<Int>) -> Bool {
+			guard !formatItems.contains(where: { ids.contains($0.format) && $0.score != 0 }) else { return false }
+			// QualityProfileService resets even an already empty profile on deletion.
+			return formatItems.contains { !ids.contains($0.format) }
+				|| (minFormatScore == 0 && cutoffFormatScore == 0 && minUpgradeFormatScore == 1)
+		}
 	}
 	package let rows: [CustomFormat]
 	package let schema: [TagCondition]
@@ -113,12 +130,11 @@ package struct FormatCatalog: Equatable, Sendable {
 		let targets = rows.filter { change.ids.contains($0.id) }
 		switch change {
 		case .save(let draft):
-			return (draft.id == 0 || targets.count == 1) && draft != targets.first && !draft.comparisonName.isEmpty
+			return draft.lossless && (draft.id == 0 || targets.first?.lossless == true)
+				&& draft != targets.first && !draft.comparisonName.isEmpty
 				&& !collision(draft) && !draft.specifications.isEmpty && draft.specifications.allSatisfy(supports)
 		case .delete(let ids):
-			return !ids.isEmpty && targets.count == ids.count && !profiles.contains { profile in
-				profile.formatItems.contains { ids.contains($0.format) && $0.score != 0 }
-			}
+			return !ids.isEmpty && targets.count == ids.count && profiles.allSatisfy { $0.permitsDeletion(ids) }
 		case .rename(let ids, let value):
 			return targets.count == ids.count && targets.contains { $0.includeWhenRenaming != value }
 		}

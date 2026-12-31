@@ -10,7 +10,7 @@ struct CustomFormats: View {
 	@State private var editingToken: UUID?
 	private var expired: Bool { editingToken != nil && editingToken != model.token }
 	@State private var confirmation: Review?
-	@State private var draft: CustomFormat?
+	private var draft: CustomFormat? { model.draft }
 	@State private var source = ""
 	@State private var invalid = false
 	@State private var importing = false
@@ -22,8 +22,9 @@ struct CustomFormats: View {
 				Text(name).font(.headline)
 				if model.busy { ProgressView("Checking Radarr…") }
 				if let problem = model.problem ?? (model.stale || expired ? .changed : nil) {
-					ErrorPanelCard(error: problem, primaryButtonTitle: draft == nil ? "Reload" : "Discard Edits and Reload") {
-						clear()
+					ErrorPanelCard(error: problem, primaryButtonTitle: "Reload") {
+						selected = []
+						editingToken = nil
 						Task { await model.refresh() }
 					}
 					if problem == .uncertain {
@@ -48,6 +49,7 @@ struct CustomFormats: View {
 		}
 		.privacySensitive()
 		.navigationTitle("Custom Formats")
+		.onChange(of: draft) { _, _ in preview = nil }
 		.task { await model.refresh(preservingDraft: editingToken != nil) }
 		.radarrUpdates(session, .formats, busy: {
 			model.busy || confirmation != nil
@@ -57,7 +59,7 @@ struct CustomFormats: View {
 			titleVisibility: .visible, presenting: confirmation
 		) { request in
 			Button(request.action, role: request.destructive ? .destructive : nil) {
-				clear()
+				if draft == nil { clear() }
 				Task { await model.submit(request) }
 			}
 			Button("Cancel", role: .cancel) {}
@@ -68,7 +70,7 @@ struct CustomFormats: View {
 
 	private func clear() {
 		editingToken = nil
-		draft = nil
+		model.draft = nil
 		selected = []
 		importing = false
 		source = ""
@@ -81,8 +83,9 @@ struct CustomFormats: View {
 			TextField("Paste format JSON", text: $source, axis: .vertical).autocorrectionDisabled()
 			if invalid { Text("Enter one valid Radarr format with conditions, up to 1 MB.") }
 			Button("Preview Import") {
-				draft = try? CustomFormat.importing(source)
+				model.draft = try? CustomFormat.importing(source)
 				invalid = draft == nil
+				if !invalid { importing = false; source = "" }
 			}
 			Button("Cancel", role: .cancel) { clear() }
 		}
@@ -91,13 +94,15 @@ struct CustomFormats: View {
 	@ViewBuilder private func list(_ catalog: FormatCatalog) -> some View {
 		Section {
 			if selected.isEmpty {
-				Button("New Format", systemImage: "plus") { editingToken = model.token; draft = CustomFormat() }
-				Button("Import JSON", systemImage: "square.and.arrow.down") { editingToken = model.token; importing = true }
+				Button("New Format", systemImage: "plus") { model.draft = CustomFormat() }
+				Button("Import JSON", systemImage: "square.and.arrow.down") { importing = true }
 			} else {
 				reviewButton("Include When Renaming", .rename(selected, true))
 				reviewButton("Exclude When Renaming", .rename(selected, false))
 				reviewButton("Delete Selected", .delete(selected), role: .destructive)
-				if !catalog.allows(.delete(selected)) { Text("Clear nonzero profile scores in Radarr before deleting.") }
+				if !catalog.allows(.delete(selected)) {
+					Text("Deletion would remove a nonzero score or reset profile thresholds. Review profiles in Radarr.")
+				}
 				Button("Clear Selection") { clear() }
 			}
 		}
@@ -113,7 +118,7 @@ struct CustomFormats: View {
 						.font(.subheadline).foregroundStyle(.secondary)
 					Text(catalog.impact(row.id)).font(.footnote)
 					if selected.isEmpty {
-						Button("Edit or Share") { editingToken = model.token; draft = row }
+						Button("Edit or Share") { model.draft = row }
 							.buttonStyle(.plain).foregroundStyle(.tint)
 					}
 				}
@@ -122,8 +127,14 @@ struct CustomFormats: View {
 	}
 
 	@ViewBuilder private func editor(_ row: CustomFormat, _ catalog: FormatCatalog) -> some View {
-		let binding = Binding(get: { draft ?? row }, set: { draft = $0; preview = nil })
-		Section(importing ? "Import Preview" : "Format") {
+		let binding = Binding(get: { draft ?? row }, set: { value in
+			guard draft?.id == row.id, model.editable else { return }
+			model.draft = value
+			preview = nil
+		})
+		Section(row.id == 0 ? "New Format Preview" : "Format") {
+			if model.conflictingDraft { Text("The original changed. Export or discard your draft before editing again.") }
+			if !row.lossless { Text("Unsupported or incomplete data. You can export this format but can’t save it.") }
 			TextField("Format name", text: binding.name)
 			if catalog.collision(row) { Text("That name is already in use. Choose another name.") }
 			Toggle("Include When Renaming", isOn: binding.includeWhenRenaming)
@@ -132,7 +143,7 @@ struct CustomFormats: View {
 		FormatConditions(draft: binding, catalog: catalog)
 		Section {
 			reviewButton("Review Save", .save(row))
-			Button("Cancel", role: .cancel) { clear() }
+			Button("Discard Draft", role: .destructive) { clear() }
 			Button("Preview Export") { preview = try? row.exported() }
 		}
 		if let preview {
@@ -153,7 +164,7 @@ struct CustomFormats: View {
 
 private extension FormatCatalog {
 	func impact(_ id: Int) -> String {
-		if id == 0 { return "Radarr adds this format to all quality profiles." }
+		if id == 0 { return "Radarr adds this format to all quality profiles with a score of zero." }
 		let scores = profiles.compactMap { profile -> String? in
 			guard let item = profile.formatItems.first(where: { $0.format == id }) else { return nil }
 			return "\(profile.name): \(item.score)"

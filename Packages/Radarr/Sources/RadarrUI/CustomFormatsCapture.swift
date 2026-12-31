@@ -50,7 +50,10 @@
 					"fields":[{"name":"value","label":"Expression","type":"textbox","value":""}]}]
 					"""#
 			case "/api/v3/qualityprofile":
-				body = #"[{"id":9,"name":"Theater","formatItems":[{"format":1,"score":80},{"format":2,"score":0}]}]"#
+				body = #"""
+					[{"id":9,"name":"Theater","minFormatScore":0,"cutoffFormatScore":80,"minUpgradeFormatScore":1,
+					"formatItems":[{"format":1,"score":80},{"format":2,"score":0}]}]
+					"""#
 			default: throw URLError(.unsupportedURL)
 			}
 			return (Data(body.utf8), reply)

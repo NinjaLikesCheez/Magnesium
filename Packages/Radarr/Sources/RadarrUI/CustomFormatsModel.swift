@@ -11,7 +11,7 @@ extension CustomFormats {
 
 	@MainActor @Observable final class Model {
 		enum Problem: VisualError {
-			case load, unsupported, changed, uncertain
+			case load, unsupported, changed, rejected, uncertain
 			var title: String { "Custom Formats" }
 			var systemName: String { "exclamationmark.triangle" }
 			var subtitle: String {
@@ -19,6 +19,7 @@ extension CustomFormats {
 				case .load: "Couldn’t load formats and profiles. Displayed values may be out of date."
 				case .unsupported: "This installation doesn’t provide custom format settings."
 				case .changed: "Settings may have changed. Reload and review before making changes."
+				case .rejected: "Radarr rejected this format. Check the name and conditions before reviewing again."
 				case .uncertain: "Some changes aren’t confirmed. Check Radarr. Nothing will be sent again."
 				}
 			}
@@ -29,6 +30,19 @@ extension CustomFormats {
 		private var revision: UUID?
 		private var pending: FormatChange?
 		private var createdID: Int?
+		private var reviewedProfiles: Set<Int> = []
+		private var original: CustomFormat?
+		var draft: CustomFormat? {
+			didSet {
+				if draft != oldValue { token = UUID() }
+				if draft?.id != oldValue?.id { original = snapshot?.rows.first { $0.id == draft?.id } }
+				if problem == .rejected { problem = nil }
+			}
+		}
+		var conflictingDraft: Bool {
+			guard let draft, draft.id != 0 else { return false }
+			return original == nil || snapshot?.rows.first { $0.id == draft.id } != original
+		}
 		private(set) var token = UUID()
 		private(set) var busy = false
 		private(set) var snapshot: FormatCatalog?
@@ -43,10 +57,11 @@ extension CustomFormats {
 
 		private var current: Bool { session?.generation == generation }
 		var stale: Bool { snapshot != nil && revision != session?.formatRevision }
-		var editable: Bool { current && !busy && !stale && problem == nil && snapshot != nil }
+		var editable: Bool { current && !busy && !stale && (problem == nil || problem == .rejected) && snapshot != nil }
 
 		func review(_ change: FormatChange) -> Review? {
 			guard editable, snapshot?.allows(change) == true else { return nil }
+			if let draft, change != .save(draft) || conflictingDraft { return nil }
 			return Review(id: token, change: change)
 		}
 
@@ -62,7 +77,7 @@ extension CustomFormats {
 			do {
 				let fresh = try await session.withClient { try await $0.formatCatalog() }
 				guard current, start == session.formatRevision else { throw CancellationError() }
-				if preservingDraft && fresh != snapshot {
+				if preservingDraft && pending == nil && fresh != snapshot {
 					problem = .changed
 					return
 				}
@@ -70,8 +85,11 @@ extension CustomFormats {
 				snapshot = fresh
 				revision = start
 				if let pending {
-					unconfirmed = pending.remaining(in: fresh, createdID: createdID)
-					if unconfirmed.isEmpty { clearPending() }
+					unconfirmed = pending.remaining(in: fresh, createdID: createdID, reviewedProfiles: reviewedProfiles)
+					if unconfirmed.isEmpty {
+						if case .save(let saved) = pending, saved == draft { draft = nil }
+						clearPending()
+					}
 				}
 				problem = pending == nil ? nil : .uncertain
 			} catch {
@@ -83,6 +101,7 @@ extension CustomFormats {
 		private func clearPending() {
 			pending = nil
 			createdID = nil
+			reviewedProfiles = []
 			pendingRows = []
 			unconfirmed = []
 		}
@@ -111,11 +130,19 @@ extension CustomFormats {
 			} catch is CancellationError {
 				problem = .changed
 				return
+			} catch is RadarrError {
+				// Only single saves have definitive rejection. A batch may have partially applied.
+				if case .save = request.change {
+					token = UUID()
+					problem = .rejected
+					return
+				}
 			} catch {
-				// Even a conflict can follow a partial deletion. Never resubmit the batch.
+				// Reconcile ambiguous transport and response failures without replay.
 			}
 			token = UUID()
 			pending = request.change
+			reviewedProfiles = Set(snapshot.profiles.map(\.id))
 			unconfirmed = request.change.ids
 			if case .save(let draft) = request.change {
 				pendingRows = [draft]

@@ -39,6 +39,10 @@ class ContractShapes:
             self.assertEqual(schema['content']['application/json']['schema'], rows('CustomFormatSpecificationSchema'))
         fixture = TOOLS.parent / 'Sources/RadarrUI/CustomFormatsCapture.swift'
         self.assertTrue(fixture.exists(), 'Missing custom format preview')
+        profile = fixture.read_text().split('case "/api/v3/qualityprofile":')[1].split('default:')[0]
+        keys = {'minFormatScore', 'cutoffFormatScore', 'minUpgradeFormatScore'}
+        self.assertTrue(keys <= spec['components']['schemas']['QualityProfileResource']['properties'].keys())
+        self.assertTrue(all(f'"{key}"' in profile for key in keys), 'Missing score thresholds')
         formats = json.loads(fixture.read_text().split('let formats = #"""')[1].split('"""#')[0])
         self.assertGreaterEqual(len({row['id'] for row in formats}), 2)
         for row in formats:

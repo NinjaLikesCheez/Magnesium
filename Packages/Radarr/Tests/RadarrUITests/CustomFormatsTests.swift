@@ -1,5 +1,6 @@
 import Foundation
 import RadarrAPI
+import SwiftUI
 import Testing
 
 @testable import RadarrUI
@@ -10,7 +11,30 @@ private actor FormatServer: RadarrTransport {
 	private(set) var writes: [String] = []
 	var score = 0
 	func markInUse() { score = 50 }
-	let condition = #"{"name":"Title","implementation":"Title","required":false,"negate":false,"fields":[]}"#
+	let condition = #"""
+		{"name":"Title","implementation":"Title","required":false,"negate":false,
+		"fields":[{"name":"value","value":"wide"}]}
+		"""#
+	var threshold: String?
+	func changeThreshold(_ key: String) { threshold = key }
+	enum Mode { case normal, deleteAll, reject, missingProfile, missingItem, wrongScore, changedValue }
+	var mode = Mode.normal
+	func simulate(_ mode: Mode) { self.mode = mode }
+
+	private var profiles: String {
+		var limits = ["minFormatScore": 0, "cutoffFormatScore": 0, "minUpgradeFormatScore": 1]
+		if let threshold { limits[threshold] = 5 }
+		let keys = limits.map { "\"\($0.key)\":\($0.value)" }.sorted().joined(separator: ",")
+		let ids = saved != nil && mode == .missingProfile ? [9] : [9, 10]
+		let rows = ids.map { id in
+			var items = removed && mode == .deleteAll ? [] : [#"{"format":2,"score":\#(score)}"#]
+			if saved != nil && !(id == 10 && mode == .missingItem) {
+				items.append(#"{"format":3,"score":\#(id == 10 && mode == .wrongScore ? 1 : 0)}"#)
+			}
+			return #"{"id":\#(id),"name":"Cinema",\#(keys),"formatItems":[\#(items.joined(separator: ","))]}"#
+		}
+		return "[" + rows.joined(separator: ",") + "]"
+	}
 	var removed = false
 	var saved: [CustomFormat]?
 	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
@@ -22,19 +46,30 @@ private actor FormatServer: RadarrTransport {
 		switch route {
 		case "GET /movies/api/v3/customformat/schema": body = "[\(condition)]"
 		case "GET /movies/api/v3/customformat":
+			if removed && mode == .deleteAll { body = "[]"; break }
 			if let saved { return try response(saved, url: url, status: 200) }
 			let rows = (removed ? [2] : [1, 2]).map { id in
 				#"{"id":\#(id),"name":"Wide \#(id)","includeCustomFormatWhenRenaming":false,"specifications":[\#(condition)]}"#
 			}
 			body = "[" + rows.joined(separator: ",") + "]"
 		case "GET /movies/api/v3/qualityprofile":
-			body = #"[{"id":9,"name":"Cinema","formatItems":[{"format":2,"score":\#(score)}]}]"#
+			body = profiles
 		case "POST /movies/api/v3/customformat", "PUT /movies/api/v3/customformat/3":
+			if mode == .reject { return try response([String](), url: url, status: 400) }
 			let data = try #require(request.httpBody)
 			var object = try JSONDecoder().decode([String: FilterValue].self, from: data)
 			let create = request.httpMethod == "POST"
 			#expect(object["id"] == (create ? nil : .integer(3)))
 			object["id"] = .integer(3)
+			if case .list(let list) = object["specifications"], case .object(var spec) = list.first {
+				spec["implementationName"] = .text("Release Title")
+				spec["infoLink"] = .text("https://example.invalid/title")
+				spec["fields"] = .list([.object([
+					"name": .text("value"), "type": .text("textbox"), "label": .text("Expression"),
+					"value": .text(mode == .changedValue ? "different" : "wide"),
+				])])
+				object["specifications"] = .list([.object(spec)])
+			}
 			let row = try JSONDecoder().decode(CustomFormat.self, from: JSONEncoder().encode(object))
 			saved = [row]
 			return try response(row, url: url, status: create ? 201 : 202)
@@ -50,6 +85,7 @@ private actor FormatServer: RadarrTransport {
 			let payload = try JSONDecoder().decode([String: [Int]].self, from: #require(request.httpBody))
 			#expect(payload == ["ids": [1, 2]])
 			removed = true
+			if mode == .deleteAll { body = "{}"; break }
 			throw URLError(.timedOut)
 		default: Issue.record("Unexpected format route"); throw URLError(.unsupportedURL)
 		}
@@ -94,12 +130,18 @@ private actor FormatServer: RadarrTransport {
 		let server = FormatServer(version)
 		let session = try await load(server)
 		let model = session.customFormats
-		let first = try #require(model.snapshot?.rows.first)
-		var draft = try CustomFormat.importing(first.exported())
+		let compact = #"""
+			{"name":"Wide 1","includeCustomFormatWhenRenaming":false,"specifications":[
+			{"name":"Title","implementation":"Title","required":false,"negate":false,"fields":{"value":"wide"}}]}
+			"""#
+		var draft = try CustomFormat.importing(compact)
+		#expect(draft.specifications.first?.fields.first?.value == .text("wide"))
 		#expect(model.review(.save(draft)) == nil)
 		draft.name = "New"
+		model.draft = draft
 		let create = try #require(model.review(.save(draft)))
 		await model.submit(create)
+		#expect(model.draft == nil)
 		draft = try #require(model.snapshot?.rows.first)
 		#expect(draft.id == 3)
 		draft.specifications[0].negate = true
@@ -122,6 +164,103 @@ private actor FormatServer: RadarrTransport {
 		await session.customFormats.submit(review)
 		#expect(session.customFormats.problem == .changed)
 		#expect(await server.writes.isEmpty)
+	}
+
+	@Test(arguments: ["minFormatScore", "cutoffFormatScore", "minUpgradeFormatScore"])
+	func thresholdOnlyDriftAndReset(_ key: String) async throws {
+		let server = FormatServer("7.1.2.11103")
+		let session = try await load(server)
+		let model = session.customFormats
+		let review = try #require(model.review(.delete([1, 2])))
+		await server.changeThreshold(key)
+		await model.submit(review)
+		#expect(model.problem == .changed)
+		await model.refresh()
+		#expect(model.review(.delete([2])) == nil)
+		#expect(model.review(.delete([1])) != nil)
+		#expect(await server.writes.isEmpty)
+	}
+
+	@Test(arguments: ["6.4.4.10685", "7.1.2.11103"])
+	func successfulBulkDelete(_ version: String) async throws {
+		let server = FormatServer(version)
+		let session = try await load(server)
+		await server.simulate(.deleteAll)
+		let model = session.customFormats
+		let review = try #require(model.review(.delete([1, 2])))
+		await model.submit(review)
+		#expect(model.problem == nil)
+		#expect(model.snapshot?.rows.isEmpty == true)
+		#expect(await server.writes == ["DELETE /movies/api/v3/customformat/bulk"])
+	}
+
+	@Test(arguments: [FormatServer.Mode.missingItem, .missingProfile, .wrongScore, .changedValue])
+	private func incompleteCreation(_ mode: FormatServer.Mode) async throws {
+		let server = FormatServer("7.1.2.11103")
+		let session = try await load(server)
+		let model = session.customFormats
+		var draft = try CustomFormat.importing(#require(model.snapshot?.rows.first).exported())
+		draft.name = "New"
+		model.draft = draft
+		let review = try #require(model.review(.save(draft)))
+		await server.simulate(mode)
+		await model.submit(review)
+		await model.refresh()
+		await model.submit(review)
+		#expect(model.problem == .uncertain)
+		#expect(model.draft == draft)
+		#expect(await server.writes.count == 1)
+		if mode != .changedValue {
+			await server.simulate(.normal)
+			await model.refresh()
+			#expect(model.problem == nil)
+			#expect(model.draft == nil)
+		}
+	}
+
+	@Test func removedBindingCannotEditItsSuccessor() async throws {
+		let session = try await load(FormatServer("7.1.2.11103"))
+		let model = session.customFormats
+		let catalog = try #require(model.snapshot)
+		let template = try #require(catalog.schema.first)
+		var draft = CustomFormat()
+		draft.specifications = [template.formatTemplate, template.formatTemplate]
+		model.draft = draft
+		let editor = FormatConditions(draft: Binding(get: { model.draft ?? CustomFormat() }, set: { model.draft = $0 }),
+			catalog: catalog)
+		let stale = editor.binding(for: draft.specifications[0])
+		model.draft?.specifications.removeFirst()
+		stale.wrappedValue.name = "Late update"
+		#expect(model.draft?.specifications.first?.name == draft.specifications[1].name)
+	}
+
+	@Test func rejectedDraftSurvivesPreflightAndValidation() async throws {
+		let server = FormatServer("7.1.2.11103")
+		let session = try await load(server)
+		let model = session.customFormats
+		var draft = try CustomFormat.importing(#require(model.snapshot?.rows.first).exported())
+		draft.name = "New"
+		model.draft = draft
+		let review = try #require(model.review(.save(draft)))
+		await server.changeThreshold("minFormatScore")
+		await model.submit(review)
+		#expect(model.draft == draft)
+		#expect(model.problem == .changed)
+		await model.refresh()
+		await model.submit(review)
+		#expect(await server.writes.isEmpty)
+		#expect(model.draft == draft)
+		await server.simulate(.reject)
+		let next = try #require(model.review(.save(draft)))
+		await model.submit(next)
+		#expect(model.problem == .rejected)
+		#expect(model.draft == draft)
+		#expect(model.unconfirmed.isEmpty)
+		let retry = try #require(model.review(.save(draft)))
+		model.draft = nil
+		await model.submit(retry)
+		#expect(model.problem == nil)
+		#expect(await server.writes.count == 1)
 	}
 
 	@Test func collisionAndChangedImpactBlockDispatch() async throws {

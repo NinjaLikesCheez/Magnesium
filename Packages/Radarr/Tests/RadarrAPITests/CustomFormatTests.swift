@@ -10,6 +10,34 @@ import Testing
 		"extra":{"deep":[false]},"fields":[{"name":"value","value":"wide","future":[1,null]}]}]}
 		"""#
 
+	@Test(arguments: [
+		#""future":{"deep":[1]},"#,
+		#""selectOptions":[{"value":1,"future":{"nested":true}}],"#,
+		#""label":{"future":1},"#,
+	])
+	func refusesLossyFieldData(_ metadata: String) throws {
+		let source = #"""
+			{"name":"Wide","includeCustomFormatWhenRenaming":false,"specifications":[
+			{"name":"Title","implementation":"Title","required":false,"negate":true,
+			"fields":[{\#(metadata)"name":"value","value":"wide"}]}]}
+			"""#
+		let draft = try CustomFormat.importing(source)
+		let catalog = FormatCatalog(rows: [], schema: draft.specifications, profiles: [])
+		#expect(!catalog.allows(.save(draft)))
+	}
+
+	@Test func nestedCompactValueIsNotWritable() throws {
+		let source = #"""
+			{"name":"Wide","includeCustomFormatWhenRenaming":false,"specifications":[
+			{"name":"Title","implementation":"Title","required":false,"negate":true,
+			"fields":{"value":{"future":[null,1]}}}]}
+			"""#
+		let draft = try CustomFormat.importing(source)
+		let catalog = FormatCatalog(rows: [], schema: draft.specifications, profiles: [])
+		#expect(!catalog.allows(.save(draft)))
+		#expect(try draft.exported().contains("future"))
+	}
+
 	@Test func portableRoundTrip() throws {
 		var draft = try CustomFormat.importing(document)
 		#expect(draft.id == 0)
