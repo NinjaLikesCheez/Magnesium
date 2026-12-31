@@ -6,6 +6,7 @@ import RadarrAPI
 @MainActor @Observable final class HistoryChanges {
 	enum Outcome { case sending, accepted, uncertain }
 	var outcomes: [Int: Outcome] = [:]
+	private(set) var unresolved: [Int: HistoryEvent] = [:]
 	private var pending: [UUID: HistoryEvent] = [:]
 	private var predecessors: [UUID: Set<Int>] = [:]
 	private(set) var ambiguous = Set<UUID>()
@@ -17,14 +18,29 @@ import RadarrAPI
 
 	func isPending(_ event: HistoryEvent) -> Bool {
 		pending.values.contains { $0.sameDownload(as: event) }
+			|| unresolvedConflict(with: [ImportSourceReservation(downloadID: event.downloadId, paths: [])])
 	}
 
 	// Match the download independently of movie attribution. No path is known from History.
-	func conflicts(with sources: [ImportSourceReservation]) -> Bool {
-		pending.values.contains { event in
+	func conflicts(with sources: [ImportSourceReservation], reportsFailure: Bool = true) -> Bool {
+		if reportsFailure && unresolvedConflict(with: sources) { return true }
+		return pending.values.contains { event in
 			let download = ImportSourceReservation(downloadID: event.downloadId, paths: [])
 			return sources.contains(where: download.conflicts)
 		}
+	}
+
+	private func unresolvedConflict(with sources: [ImportSourceReservation]) -> Bool {
+		unresolved.values.contains { event in
+			let download = ImportSourceReservation(downloadID: event.downloadId, paths: [])
+			return sources.contains(where: download.conflicts)
+		}
+	}
+
+	// Release only the cross-action exclusion. Never make this grab replayable.
+	func acknowledge(_ event: HistoryEvent) {
+		guard unresolved[event.id]?.matchesGrab(event) == true else { return }
+		unresolved[event.id] = nil
 	}
 
 	func reserve(_ event: HistoryEvent) -> UUID {
@@ -40,6 +56,7 @@ import RadarrAPI
 
 	func finish(_ attempt: UUID) {
 		guard let event = pending.removeValue(forKey: attempt) else { return }
+		if outcomes[event.id] == .uncertain { unresolved[event.id] = event }
 		predecessors[attempt] = nil
 		ambiguous.remove(attempt)
 		if outcomes[event.id] == .sending { outcomes[event.id] = nil }
@@ -162,6 +179,17 @@ extension MovieHistory {
 
 		func outcome(_ id: Int) -> HistoryChanges.Outcome? {
 			generation == session.generation ? session.historyChanges.outcomes[id] : nil
+		}
+
+		var unresolvedFailures: [HistoryEvent] {
+			guard generation == session.generation else { return [] }
+			return session.historyChanges.unresolved.values.filter { movieID == nil || $0.movieId == movieID }
+				.sorted { $0.id > $1.id }
+		}
+
+		func acknowledge(_ event: HistoryEvent) {
+			guard generation == session.generation else { return }
+			session.historyChanges.acknowledge(event)
 		}
 
 		func canMark(_ id: Int) -> Bool {
