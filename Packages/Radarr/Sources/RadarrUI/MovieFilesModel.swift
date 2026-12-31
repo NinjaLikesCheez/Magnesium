@@ -29,6 +29,8 @@ extension MovieFiles {
 	@Observable @MainActor final class Model: Identifiable {
 		private let detail: MovieDetail.Model
 		private let session: RadarrSession
+		private let deletionOwner = UUID()
+		private var unresolvedDeletion: [MovieFile] = []
 		private let movieRevision: UUID
 		private let filesRevision: UUID
 		private let diskRevision: UUID?
@@ -122,12 +124,18 @@ extension MovieFiles {
 
 		private func submit(_ rows: [MovieFile], change: FileCorrection?, options: FileOptions?) async {
 			guard !busy, submitted.isEmpty, let activity else { return }
-			guard current, activity == session.activityRevision, detail.edits.reserveFiles(movie.id) else {
+			let paths = rows.compactMap { $0.reviewedPath(in: movie.path) }
+			guard paths.count == rows.count, current, activity == session.activityRevision,
+				detail.edits.reserveFiles(movie.id, deleting: change == nil ? paths : [], owner: deletionOwner) else {
 				problem = .stale
 				return
 			}
 			busy = true
-			defer { busy = false; detail.edits.releaseFiles(movie.id) }
+			defer {
+				if submitted.isEmpty { detail.edits.retainFileDeletion(deletionOwner, unresolved: []) }
+				detail.edits.releaseFiles(movie.id)
+				busy = false
+			}
 			do {
 				let fresh = try await session.withClient { [movie] client in
 					let details = try await client.movie(movie.id)
@@ -156,6 +164,7 @@ extension MovieFiles {
 				return
 			}
 			submitted = rows
+			if change == nil { unresolvedDeletion = rows }
 			correction = change
 			cancelReview()
 			await readBack()
@@ -165,7 +174,6 @@ extension MovieFiles {
 			guard fresh.tmdbId == movie.tmdbId, fresh.movieFileId == movie.movieFileId, fresh.hasFile == movie.hasFile,
 				fresh.monitored == movie.monitored, Self.valid(disk, movie.id),
 				fresh.path.map({ Data($0.utf8) }) == movie.path.map({ Data($0.utf8) }) else { return false }
-			if rows.contains(where: { $0.path?.isEmpty != false }), movie.path?.isEmpty != false { return false }
 			return rows.allSatisfy { original in
 				guard let file = disk.first(where: { $0.id == original.id }) else { return false }
 				return file.sameFile(as: original) && file.indexerFlags == original.indexerFlags
@@ -214,7 +222,8 @@ extension MovieFiles {
 					outcomes[id] = correction == nil ? .absent : .changed
 					continue
 				}
-				if !file.sameFile(as: original) {
+				let sameFolder = fresh.summary.path.map { Data($0.utf8) } == movie.path.map { Data($0.utf8) }
+				if !sameFolder || !file.sameFile(as: original) {
 					outcomes[id] = .changed
 				} else if let correction {
 					outcomes[id] = correction.matches(file) ? .corrected : .unknown
@@ -222,6 +231,50 @@ extension MovieFiles {
 					outcomes[id] = .present
 				}
 			}
+			if !unresolvedDeletion.isEmpty {
+				unresolvedDeletion.removeAll { file in
+					guard let id = file.id else { return false }
+					return outcomes[id] == .absent || outcomes[id] == .present
+				}
+				detail.edits.retainFileDeletion(deletionOwner, unresolved: unresolvedDeletion.compactMap {
+					$0.reviewedPath(in: movie.path)
+				})
+			}
+		}
+	}
+}
+
+private extension MovieFile {
+	// Resolve only for exclusion. The preflight compares both original wire fields byte for byte.
+	func reviewedPath(in folder: String?) -> String? {
+		if let path, !path.isEmpty { return Self.absoluteFile(path) ? path : nil }
+		guard let folder, let relativePath, !relativePath.isEmpty,
+			!relativePath.hasPrefix("/"), !relativePath.hasPrefix("\\"), !relativePath.contains(":"),
+			!relativePath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+		let separator = folder.contains("\\") ? "\\" : "/"
+		let prefix = folder.hasSuffix("/") || folder.hasSuffix("\\") ? folder : folder + separator
+		guard !folder.isEmpty, !folder.hasSuffix(":"), Self.absoluteFile(prefix, folder: true) else { return nil }
+		let resolved = prefix + relativePath
+		return Self.absoluteFile(resolved) ? resolved : nil
+	}
+
+	static func absoluteFile(_ path: String, folder: Bool = false) -> Bool {
+		guard path.rangeOfCharacter(from: .controlCharacters) == nil else { return false }
+		let value = path.replacingOccurrences(of: "\\", with: "/")
+		let parts = value.components(separatedBy: "/")
+		let start: Int
+		if value.hasPrefix("//") {
+			guard parts.count >= 5 else { return false }
+			start = 2
+		} else if path.hasPrefix("/") {
+			start = 1
+		} else {
+			guard let drive = value.first, drive.isASCII, drive.isLetter,
+				value.dropFirst().hasPrefix(":/") else { return false }
+			start = 1
+		}
+		return parts.dropFirst(start).dropLast(folder ? 1 : 0).allSatisfy {
+			!$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0 != "." && $0 != ".." && !$0.contains(":")
 		}
 	}
 }
