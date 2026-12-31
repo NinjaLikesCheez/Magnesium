@@ -20,6 +20,21 @@ import Testing
 		#expect(rule.isValid(available: [7]))
 	}
 
+	@Test func editingOneTermPreservesLiteralCommasWhitespaceAndEmptyTerms() throws {
+		let data = Data(#"""
+			{"implementation":"TitleSpecification","fields":[
+			{"type":"tag","value":["a,b",""," old "," padded ",""]}]}
+			"""#.utf8)
+		var condition = try JSONDecoder().decode(TagCondition.self, from: data)
+		try #require(condition.fields.first?.supported == true)
+		try #require(condition.fields[0].terms == ["a,b", "", " old ", " padded ", ""])
+		condition.fields[0].terms[2] = "new,term"
+		let encoded = try JSONEncoder().encode(condition)
+		let object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+		let fields = try #require(object["fields"] as? [[String: Any]])
+		#expect(fields.first?["value"] as? [String] == ["a,b", "", "new,term", " padded ", ""])
+	}
+
 	@Test func schemaConditionRequiresExistingTag() throws {
 		let data = Data(#"""
 			{"implementation":"TagSpecification","implementationName":"Tag","fields":[

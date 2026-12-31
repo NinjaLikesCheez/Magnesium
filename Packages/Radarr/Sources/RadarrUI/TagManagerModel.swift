@@ -80,9 +80,14 @@ extension TagManager {
 
 		private func read(_ session: RadarrSession) async -> TagCatalog? {
 			stale = true
+			let revision = session.tagRevision
 			do {
 				let catalog = try await session.withClient { try await $0.tagCatalog() }
 				guard current else { return nil }
+				guard revision == session.tagRevision else {
+					problem = .changed
+					return nil
+				}
 				snapshot = Snapshot(catalog: catalog)
 				stale = false
 				problem = nil
@@ -124,7 +129,11 @@ extension TagManager {
 				// Only a read can establish the outcome. Never retry a mutation.
 			} catch {
 				guard current else { return false }
-				if case .removeTag = change, error as? RadarrError == .http(409) {
+				if error as? RadarrError == .validation, session.tagRevision == revision {
+					// The identical preflight still backs this draft; allow an explicit correction.
+					snapshot = review
+					problem = .rejected
+				} else if case .removeTag = change, error as? RadarrError == .http(409) {
 					_ = await read(session)
 					problem = .inUse
 				} else {

@@ -84,16 +84,12 @@ package struct TagField: Equatable, Sendable {
 		}
 		set { properties["value"] = .integer(newValue) }
 	}
-	package var terms: String {
+	package var terms: [String] {
 		get {
-			guard case .list(let values) = properties["value"] else { return "" }
+			guard case .list(let values) = properties["value"] else { return [] }
 			return values.compactMap { if case .text(let term) = $0 { return term } else { return nil } }
-				.joined(separator: ", ")
 		}
-		set {
-			let terms = newValue.split(separator: ",", omittingEmptySubsequences: false)
-			properties["value"] = .list(terms.map { .text($0.trimmingCharacters(in: .whitespaces)) })
-		}
+		set { properties["value"] = .list(newValue.map(FilterValue.text)) }
 	}
 	package var options: [Int: String] {
 		guard case .list(let values) = properties["selectOptions"] else { return [:] }
