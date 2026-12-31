@@ -31,12 +31,16 @@ import RadarrAPI
 		if outcomes[event.id] == .sending { outcomes[event.id] = nil }
 	}
 
-	func observe(_ rows: [HistoryEvent]) {
+	var pendingAttempts: Set<UUID> { Set(pending.keys) }
+
+	func observe(_ rows: [HistoryEvent], startedWith attempts: Set<UUID>) {
 		// Timelines are newest first. A sibling may see the successor without listing the grab.
-		for grab in pending.values {
+		for (attempt, grab) in pending {
 			guard let latest = rows.first(where: { $0.id == grab.id || $0.sameDownload(as: grab) }),
 				!latest.matchesGrab(grab) else { continue }
-			// A delayed page containing the old grab cannot undo this evidence.
+			// A read started before reservation may contain only a predecessor. Without
+			// the grab in that response, it cannot establish ordering for this attempt.
+			guard attempts.contains(attempt) || rows.contains(where: { $0.id == grab.id }) else { continue }
 			superseded.insert(grab.id)
 		}
 	}
@@ -81,6 +85,7 @@ extension MovieHistory {
 			guard !Task.isCancelled, generation == session.generation, page == 1 || page == nextPage else { return }
 			let request = UUID()
 			let version = session.historyChanges.revision
+			let attempts = session.historyChanges.pendingAttempts
 			token = request
 			loadingRevision = version
 			defer { if token == request { token = nil } }
@@ -99,7 +104,7 @@ extension MovieHistory {
 					return
 				}
 				rows.append(contentsOf: result.records.filter { ids.insert($0.id).inserted })
-				session.historyChanges.observe(rows)
+				session.historyChanges.observe(rows, startedWith: attempts)
 				items = rows
 				if let selected, let current = rows.first(where: { $0.id == selected }) {
 					snapshot = current
