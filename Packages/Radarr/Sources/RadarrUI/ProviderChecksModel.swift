@@ -60,12 +60,19 @@ extension ProviderChecks {
 			guard ready, let draft, let original, draft.fields.allSatisfy({ ProviderField(row: $0).valid }),
 				!edits.values.contains(.replace("********")) else { return false }
 			// Do not forward saved secrets to a newly entered endpoint, proxy or script.
-			let stored = original.fields.map { ProviderField(row: $0) }.contains {
-				$0.sensitive && $0.populated && edits[$0.name] == nil && $0.kind != "oauth"
-			}
-			return !stored || !zip(original.fields, draft.fields).contains { before, after in
+			let fields = zip(original.fields, draft.fields)
+			let stored = fields.contains { before, after in
 				let field = ProviderField(row: before)
-				return !field.sensitive && before != after && field.name != "categories"
+				guard field.sensitive, field.populated else { return false }
+				guard let edit = edits[field.name] else { return true }
+				return before == after || after["value"] != .text(edit.input)
+			}
+			return !stored || !fields.contains { before, after in
+				let field = ProviderField(row: before)
+				guard before != after else { return false }
+				if field.credentialOnly && edits[field.name] != nil { return false }
+				return kind != .indexer || !original.supportsCategories || field.name != "categories"
+					|| field.sensitive || ProviderField(row: after).sensitive
 			}
 		}
 		var authorizationURL: URL? {
@@ -88,7 +95,7 @@ extension ProviderChecks {
 		}
 
 		func edit(_ field: ProviderField, secret: ProviderSecret) {
-			guard ready else { return }
+			guard ready, field.sensitive, field.supported, original?.fields.contains(field.row) == true else { return }
 			edits[field.name] = secret == .unchanged ? nil : secret
 			set(field.name, secret == .unchanged ? field.value : .text(secret.input))
 		}
@@ -104,7 +111,8 @@ extension ProviderChecks {
 		func invalidate() { token = UUID(); authorizing = false; activity = nil }
 
 		func load() async {
-			guard !busy, generation == session.generation else { return }
+			guard !busy, !Task.isCancelled, generation == session.generation else { return }
+			let ticket = token
 			select(nil)
 			busy = true
 			defer { busy = false }
@@ -113,10 +121,14 @@ extension ProviderChecks {
 			problem = nil
 			do {
 				let fresh = try await session.withClient { [kind] in try await $0.providers(kind) }
-				guard generation == session.generation, revision == session.activityRevision else { problem = .stale; return }
+				guard ticket == token, generation == session.generation, !Task.isCancelled else { return }
+				guard revision == session.activityRevision else { problem = .stale; return }
 				rows = fresh
 				activity = revision
-			} catch { problem = .unavailable }
+			} catch {
+				guard ticket == token, generation == session.generation, !Task.isCancelled else { return }
+				problem = revision == session.activityRevision ? .unavailable : .stale
+			}
 		}
 
 		func run(_ operation: Operation) async {
@@ -130,7 +142,8 @@ extension ProviderChecks {
 			defer { busy = false }
 			do {
 				let fresh = try await session.withClient { [kind] in try await $0.providers(kind) }
-				guard reviewed == fresh, current, ticket == token else { problem = .stale; return }
+				guard ticket == token, generation == session.generation, !Task.isCancelled else { return }
+				guard reviewed == fresh, current else { problem = .stale; return }
 				let outcome: (String, [FilterValue]) = try await session.withMutation(
 					activity: activity, isCurrent: { self.token == ticket && self.current },
 					{ [kind] client in
@@ -150,12 +163,17 @@ extension ProviderChecks {
 					try await client.testProvider(item, kind: kind)
 					return ("Test passed", [])
 				})
-				guard current, ticket == token else { problem = .uncertain; return }
+				guard ticket == token, generation == session.generation else { return }
+				guard current else { problem = .uncertain; return }
 				result = outcome.0
 				if operation == .categories { options = outcome.1 }
-			} catch is RadarrWriteError { problem = .uncertain } catch RadarrError.validation {
-				problem = .invalid
-			} catch { problem = current ? .unavailable : .stale }
+			} catch {
+				guard ticket == token, generation == session.generation else { return }
+				if error is RadarrWriteError { problem = .uncertain; return }
+				guard !Task.isCancelled else { return }
+				guard current else { problem = .stale; return }
+				problem = error as? RadarrError == .validation ? .invalid : .unavailable
+			}
 		}
 	}
 }

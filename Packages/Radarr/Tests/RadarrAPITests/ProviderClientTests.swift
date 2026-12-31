@@ -43,9 +43,14 @@ struct ProviderClientTests {
 		return try JSONDecoder().decode(ProviderResource.self, from: Data(json.utf8))
 	}
 
-	@Test func maskedAndCleared() async throws {
+	// v6.4.4.10685: literal or JSON-encoded empty object. v7.1.2.11103: NoContent.
+	@Test(arguments: ["{}", "\"{}\""])
+	func radarr6TestResponse(_ body: String) async throws {
+		try await Reply(route: "test", status: 200, body: body).client().testProvider(draft(), kind: .indexer)
+	}
+
+	@Test func radarr7NoContentAndClearedCredential() async throws {
 		var item = try draft()
-		try await Reply(route: "test", status: 200, body: "{}").client().testProvider(item, kind: .indexer)
 		item.set("apiKey", .text(""))
 		try await Reply(route: "test", status: 204, body: "", expected: "").client().testProvider(item, kind: .indexer)
 	}
