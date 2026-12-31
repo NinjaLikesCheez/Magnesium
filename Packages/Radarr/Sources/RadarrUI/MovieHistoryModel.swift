@@ -6,8 +6,40 @@ import RadarrAPI
 @MainActor @Observable final class HistoryChanges {
 	enum Outcome { case sending, accepted, uncertain }
 	var outcomes: [Int: Outcome] = [:]
+	private var pending: [UUID: HistoryEvent] = [:]
+	private(set) var superseded = Set<Int>()
 	var revision = UUID()
 	@ObservationIgnored weak var queue: MovieQueue.Model?
+
+	func isPending(_ event: HistoryEvent) -> Bool {
+		pending.values.contains { $0.sameDownload(as: event) }
+	}
+
+	func reserve(_ event: HistoryEvent) -> UUID {
+		let attempt = UUID()
+		pending[attempt] = event
+		outcomes[event.id] = .sending
+		return attempt
+	}
+
+	func authorizes(_ attempt: UUID, for event: HistoryEvent) -> Bool {
+		pending[attempt]?.matchesGrab(event) == true && !superseded.contains(event.id)
+	}
+
+	func finish(_ attempt: UUID) {
+		guard let event = pending.removeValue(forKey: attempt) else { return }
+		if outcomes[event.id] == .sending { outcomes[event.id] = nil }
+	}
+
+	func observe(_ rows: [HistoryEvent]) {
+		// Timelines are newest first. A sibling may see the successor without listing the grab.
+		for grab in pending.values {
+			guard let latest = rows.first(where: { $0.id == grab.id || $0.sameDownload(as: grab) }),
+				!latest.matchesGrab(grab) else { continue }
+			// A delayed page containing the old grab cannot undo this evidence.
+			superseded.insert(grab.id)
+		}
+	}
 }
 
 extension MovieHistory {
@@ -62,6 +94,7 @@ extension MovieHistory {
 					return
 				}
 				rows.append(contentsOf: result.records.filter { ids.insert($0.id).inserted })
+				session.historyChanges.observe(rows)
 				items = rows
 				if let selected, let current = rows.first(where: { $0.id == selected }) {
 					snapshot = current
@@ -96,11 +129,12 @@ extension MovieHistory {
 		}
 
 		func canMark(_ id: Int) -> Bool {
-			outcome(id) == nil && eligibleGrab(id) != nil
+			guard outcome(id) == nil, let grab = eligibleGrab(id) else { return false }
+			return !session.historyChanges.isPending(grab)
 		}
 
 		private func eligibleGrab(_ id: Int) -> HistoryEvent? {
-			guard !loading, !stale, generation == session.generation,
+			guard !loading, !stale, generation == session.generation, !session.historyChanges.superseded.contains(id),
 				let items, let index = items.firstIndex(where: { $0.id == id }) else { return nil }
 			let event = items[index]
 			// Only the latest attempt for this movie/download pair can still be actionable.
@@ -111,14 +145,14 @@ extension MovieHistory {
 		}
 
 		func markFailed(_ event: HistoryEvent) async {
-			guard !Task.isCancelled, outcome(event.id) == nil,
+			guard !Task.isCancelled, outcome(event.id) == nil, !session.historyChanges.isPending(event),
 				eligibleGrab(event.id)?.matchesGrab(event) == true else { return }
 			let changes = session.historyChanges
 			let validatedRevision = changes.revision
-			changes.outcomes[event.id] = .sending
+			let attempt = changes.reserve(event)
 			problem = nil
 			// Reserve the event across both timelines while checking for changes made outside this session.
-			defer { if changes.outcomes[event.id] == .sending { changes.outcomes[event.id] = nil } }
+			defer { changes.finish(attempt) }
 			do {
 				let latest = try await session.withClient { [pageSize] client in
 					try await client.history(page: 1, pageSize: pageSize, movieID: event.movieId, downloadID: event.downloadId)
@@ -138,6 +172,7 @@ extension MovieHistory {
 				// Credentials can suspend while a refresh supersedes the validated grab.
 				try await session.withMutation(isCurrent: {
 					changes.revision == validatedRevision && self.outcome(event.id) == .sending
+						&& changes.authorizes(attempt, for: event)
 						&& self.eligibleGrab(event.id)?.matchesGrab(event) == true
 				}, { try await $0.markFailed(historyID: event.id) })
 				changes.outcomes[event.id] = .accepted
