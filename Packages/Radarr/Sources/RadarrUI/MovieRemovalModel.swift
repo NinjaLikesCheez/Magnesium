@@ -19,6 +19,12 @@ extension MovieRemoval {
 		var addImportExclusion = false
 		private(set) var pending: Review?
 		private(set) var submitted: Review?
+		private var deletingFolders: [MovieSummary] = []
+		func overlapsDeletion(_ source: ImportSourceReservation) -> Bool {
+			guard busy || uncertain else { return false }
+			return source.conflicts(with: .init(downloadID: nil, paths: deletingFolders.map(\.path)))
+		}
+
 		private(set) var busy = false
 		private(set) var removed: Set<Int>?
 		private(set) var remaining: [MovieSummary] = []
@@ -70,6 +76,10 @@ extension MovieRemoval {
 				selection.allSatisfy({ edits.pending[$0] == nil && (!deleteFiles || !edits.locationUnverified($0)) }),
 				!selection.isEmpty, selected.count == selection.count, tmdbIDs.count == selection.count, !missingDeletionPath
 			else { return false }
+			if deleteFiles {
+				let trees = ImportSourceReservation(downloadID: nil, paths: selected.map(\.path))
+				if session.commands.importSourceBusy(trees) || edits.overlapsMove(trees) { return false }
+			}
 			return tmdbIDs.allSatisfy {
 				$0 > 0 && Int32(exactly: $0) != nil && session.additions[$0] == nil && session.exclusions[$0] == nil
 			}
@@ -99,6 +109,7 @@ extension MovieRemoval {
 			}
 			busy = true
 			problem = nil
+			deletingFolders = pending.deleteFiles ? selected : []
 			edits.removal = self
 			defer {
 				busy = false

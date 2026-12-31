@@ -94,7 +94,7 @@ struct CollectionsScreen: View {
 				Button("Cancel", role: .cancel) { reviewing = nil }
 			} else {
 				Button("Review Collection Refresh", systemImage: "arrow.clockwise") {
-					reviewing = store.reviewRefresh()
+					Task { reviewing = await store.reviewRefresh() }
 				}.disabled(!store.canChangeCollections)
 			}
 		}

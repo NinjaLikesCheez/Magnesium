@@ -201,10 +201,11 @@ private actor RemovalTransport: RadarrTransport {
 		let model = MovieRemoval.Model(library: list, rows: try #require(list.movies))
 		model.selection = [7]
 		model.review()
-		list.session.exclusions[70] = .uncertain
+		let exclusion = list.session.exclusions.reserve(70)
+		list.session.exclusions.markUncertain(70, attempt: exclusion)
 		await model.confirm()
 		#expect(model.problem == .stale)
-		list.session.exclusions[70] = nil
+		list.session.exclusions.release(70, attempt: exclusion, confirmation: .excluded)
 		model.review()
 		await list.refresh()
 		await model.confirm()
