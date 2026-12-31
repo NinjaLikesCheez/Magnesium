@@ -67,6 +67,16 @@ struct HubDecoder {
 	}
 }
 
+private final class HubDeadline: Sendable {
+	private let instant = Mutex(ContinuousClock.now + .seconds(12))
+
+	var isActive: Bool { instant.withLock { $0 > .now } }
+
+	func refresh() {
+		instant.withLock { $0 = .now + .seconds(36) }
+	}
+}
+
 extension SessionTransport: RadarrEventTransport {
 	func listen(_ request: URLRequest, receive: @Sendable (RadarrEvent) async -> Void) async throws {
 		let configuration = URLSessionConfiguration.ephemeral
@@ -88,13 +98,13 @@ extension SessionTransport: RadarrEventTransport {
 	}
 
 	private func read(_ socket: URLSessionWebSocketTask, receive: @Sendable (RadarrEvent) async -> Void) async throws {
-		let deadline = Mutex(ContinuousClock.now + .seconds(12))
+		let deadline = HubDeadline()
 		try await withThrowingTaskGroup(of: Void.self) { group in
 			group.addTask {
 				defer { socket.cancel() }
 				while !Task.isCancelled {
 					try await Task.sleep(for: .seconds(12))
-					guard deadline.withLock({ $0 > .now }) else { throw RadarrError.transport }
+					guard deadline.isActive else { throw RadarrError.transport }
 					try await socket.send(.string("{\"type\":6}\u{1e}"))
 				}
 			}
@@ -106,7 +116,7 @@ extension SessionTransport: RadarrEventTransport {
 			while !Task.isCancelled {
 				guard case .string(let text) = try await socket.receive() else { throw RadarrError.invalidResponse }
 				let events = try decoder.append(text)
-				deadline.withLock { $0 = .now + .seconds(36) }
+				deadline.refresh()
 				for event in events {
 					try Task.checkCancellation()
 					await receive(event)
