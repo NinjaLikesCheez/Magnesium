@@ -129,7 +129,7 @@ struct MovieDetail: View {
 				MovieSettingsEditor(session: session, edits: model.edits, id: id, name: name)
 			} label: {
 				Label("Edit movie", systemImage: "slider.horizontal.3")
-			}.disabled(model.edits.saving.contains(id))
+			}.disabled(!model.edits.canEdit(id))
 			LabeledContent("Release status", value: summary.releaseStatus ?? "Unknown")
 			let availability = summary.isAvailable.map { $0 ? "Available" : "Not yet available" }
 			LabeledContent("Radarr availability", value: availability ?? "Unknown")

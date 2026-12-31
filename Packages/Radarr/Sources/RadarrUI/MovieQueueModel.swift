@@ -53,7 +53,10 @@ extension MovieQueue {
 			self.pageSize = pageSize
 		}
 
-		var needsSearchRefresh: Bool { loadedRevision?.commands != session.commands.refreshID }
+		var needsSearchRefresh: Bool {
+			loadedRevision?.commands != session.commands.refreshID
+				|| loadedRevision?.localActivity != session.historyChanges.activityRevision
+		}
 
 		var activityItems: [QueueItem]? {
 			guard current, !reviewing, !loading, failedPage == nil, pendingActivity == nil,

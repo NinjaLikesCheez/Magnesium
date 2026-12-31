@@ -6,10 +6,18 @@ import Testing
 
 private actor BulkTransport: RadarrTransport {
 	private(set) var writes: [Data] = []
+	private(set) var mutations: [String] = []
+	private let importStatus: String
+
+	private var preflight: ManualTick?
 	private var removed = false
 	private var extraRoot: String?
 	private var afterDiskCheck = false
 	private(set) var checkedDisk = false
+
+	init(importStatus: String = "queued") { self.importStatus = importStatus }
+
+	func pauseNextRead(_ tick: ManualTick) { preflight = tick }
 
 	func addRoot(_ path: String, afterDiskCheck: Bool) {
 		extraRoot = path
@@ -21,6 +29,24 @@ private actor BulkTransport: RadarrTransport {
 	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
 		let url = try #require(request.url)
 		if url.lastPathComponent == "status" { return try await Probe().send(request) }
+		if let method = request.httpMethod, method != "GET" { mutations.append(method) }
+		if url.lastPathComponent == "command" {
+			if importStatus == "timeout" { throw URLError(.timedOut) }
+			let data = try #require(request.httpBody)
+			let payload = try #require(String(data: data, encoding: .utf8))
+			let reply = #"{"name":"ManualImport","id":7,"status":"\#(importStatus)","body":\#(payload)}"#
+			let response = try #require(HTTPURLResponse(url: url, statusCode: 201, httpVersion: nil, headerFields: nil))
+			return (Data(reply.utf8), response)
+		}
+		if request.httpMethod == "GET", let preflight {
+			self.preflight = nil
+			await preflight.wait()
+			throw URLError(.timedOut)
+		}
+		return try movieResponse(request, url: url)
+	}
+
+	private func movieResponse(_ request: URLRequest, url: URL) throws -> (Data, URLResponse) {
 		let sent = !writes.isEmpty
 		func movie(_ id: Int) -> String {
 			let root = sent && id == 1 ? "New" : "Old"
@@ -44,11 +70,16 @@ private actor BulkTransport: RadarrTransport {
 				roots.append(#"{"id":3,"path":"\#(extraRoot)","accessible":true}"#)
 			}
 			body = "[" + roots.joined(separator: ",") + "]"
-		case "1", "2": body = movie(url.lastPathComponent == "1" ? 1 : 2)
+		case "1", "2", "3": body = movie(try #require(Int(url.lastPathComponent)))
 		case "folder": body = #"{"folder":"F\#(url.deletingLastPathComponent().lastPathComponent)"}"#
-		case "moviefile":
-			let id = url.query == "movieId=1" ? 1 : 2
-			body = "[\(file(id, sent && id == 1 ? "New" : "Old"))]"
+		case "moviefile", "rename":
+			let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+			let id = try #require(items?.first(where: { $0.name == "movieId" })?.value.flatMap(Int.init))
+			if url.lastPathComponent == "rename" {
+				body = #"[{"movieId":\#(id),"movieFileId":\#(id),"existingPath":"a.mkv","newPath":"b.mkv"}]"#
+			} else {
+				body = "[\(file(id, sent && id == 1 ? "New" : "Old"))]"
+			}
 		case "filesystem":
 			checkedDisk = true
 			let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
@@ -60,6 +91,7 @@ private actor BulkTransport: RadarrTransport {
 				case "/Old/F1/" where !sent: file(1, "Old")
 				case "/New/F1/" where sent: file(1, "New")
 				case "/Old/F2/": file(2, "Old")
+				case "/Old/F3/": file(3, "Old")
 				default: ""
 				}
 				body = #"{"directories":[],"files":[\#(files)]}"#
@@ -88,6 +120,81 @@ private actor BulkTransport: RadarrTransport {
 		let movies = try #require(list.movies)
 		for movie in movies.prefix(2) { list.bulkSelection[movie.id] = movie }
 		return list
+	}
+
+	private func manualImport() throws -> CommandRequest {
+		let json = #"""
+		{"path":"/Inbox/B","size":12,"movieId":2,"movie":{"id":2},"indexerFlags":0,
+		"quality":{"quality":{"id":7,"name":"HD"}},"languages":[{"id":1,"name":"English"}],"rejections":[]}
+		"""#
+		let row = try JSONDecoder().decode(ImportCandidate.self, from: Data(json.utf8))
+		var edit = ImportEdit(row)
+		edit.included = true
+		let target = try #require(DownloadScan(.folder("/Inbox")))
+		let review = try #require(ReviewedImport(
+			revision: UUID(), target: target, mode: .move, edits: [edit], rows: [row], previous: [2: 2]))
+		return .manualImport(review)
+	}
+
+	private func moveReview(_ list: Movies.Model) async throws -> BulkMovieEdit.Review {
+		let context = try await list.bulkContext(moving: true)
+		var draft = BulkMovieEdit.Draft()
+		draft.root = 2
+		draft.move = true
+		return try context.review(draft)
+	}
+
+	@Test(arguments: ["queued", "started", "timeout"])
+	func pendingImportBlocksReviewedMoves(status: String) async throws {
+		let server = BulkTransport(importStatus: status)
+		let list = try await library(server)
+		let bulk = try await moveReview(list)
+		let move = try #require(bulk.entries.first { $0.id == 2 })
+		let request = try manualImport()
+		await list.session.commands.submit(request)
+		let job = try #require(list.session.commands.jobs[request])
+		let expected: CommandJob.State = switch status {
+		case "queued": .queued
+		case "started": .running
+		default: .submissionUncertain
+		}
+		try #require(job.state == expected)
+		#expect(list.edits.canEdit(1))
+		#expect(!list.edits.canEdit(2))
+		let result = await list.edits.submitBulk(bulk)
+		#expect(!result.submitted)
+		let saved = await list.edits.submit(move)
+		#expect(!saved)
+		#expect(list.edits.problems.isEmpty)
+		#expect(await server.mutations == ["POST"])
+	}
+
+	enum Writer: Sendable { case move, bulkMove }
+
+	@Test(arguments: [Writer.move, .bulkMove])
+	func activeWriterBlocksManualImport(_ writer: Writer) async throws {
+		let server = BulkTransport()
+		let list = try await library(server)
+		let bulk = try await moveReview(list)
+		let move = try #require(bulk.entries.first { $0.id == 2 })
+		let request = try manualImport()
+		let gate = ManualTick()
+		await server.pauseNextRead(gate)
+		let task = Task {
+			defer { gate.ticks.continuation.finish() }
+			switch writer {
+			case .move: await list.edits.submit(move)
+			case .bulkMove: await list.edits.submitBulk(bulk)
+			}
+		}
+		let read = try await gate.next()
+		#expect(!list.edits.canManageFiles(2))
+		#expect(list.edits.canManageFiles(3))
+		await list.session.commands.submit(request)
+		#expect(list.session.commands.jobs[request] == nil)
+		read.resume()
+		await task.value
+		#expect(await server.mutations.isEmpty)
 	}
 
 	@Test func scopeDoesNotFollowFiltersOrSilentlyShrink() async throws {
@@ -191,6 +298,20 @@ private actor BulkTransport: RadarrTransport {
 		if late { #expect(await server.checkedDisk) }
 		#expect(await server.writes.isEmpty)
 		#expect(list.edits.problems[1] == .conflict)
+	}
+
+	@Test(arguments: [true, false]) func bulkPathChangeExpiresOnlySelectedEvidence(_ move: Bool) async throws {
+		let server = BulkTransport()
+		let list = try await library(server)
+		let context = try await list.bulkContext(moving: move)
+		var draft = BulkMovieEdit.Draft()
+		draft.root = 2
+		draft.move = move
+		let review = try context.review(draft)
+		let result = await list.edits.submitBulk(review)
+		#expect(result.submitted)
+		#expect(Set(list.edits.diskRevisions.keys) == [1, 2])
+		#expect(await server.writes.count == 1)
 	}
 
 	@Test(arguments: [true, false]) func partialMoveIsCheckedWithoutReplay(_ move: Bool) async throws {
