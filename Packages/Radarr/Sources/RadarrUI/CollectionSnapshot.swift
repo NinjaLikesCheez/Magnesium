@@ -25,13 +25,21 @@ struct CollectionPlan: Sendable {
 		for item in items {
 			guard let members = item.movies else { targets.complete = false; continue }
 			for member in members {
-				if let key = member.tmdbId, let movie = snapshot.library[key] {
+				guard let key = member.tmdbId, key > 0, Int32(exactly: key) != nil else {
+					targets.complete = false
+					continue
+				}
+				if let movie = snapshot.library[key] {
+					if member.isExisting == false || movie.id <= 0 || Int32(exactly: movie.id) == nil {
+						targets.complete = false
+					}
 					targets.movieIDs[key] = movie.id
 				} else if member.isExisting != false {
 					targets.complete = false
 				}
 			}
 		}
+		if Set(targets.movieIDs.values).count != targets.movieIDs.count { targets.complete = false }
 		return targets
 	}
 
