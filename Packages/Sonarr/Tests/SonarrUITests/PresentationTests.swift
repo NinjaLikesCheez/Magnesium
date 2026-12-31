@@ -64,29 +64,6 @@ import Testing
 	#expect(show.subtitle == "2024 · Continuing")
 }
 
-@Test func heroFadeFollowsWrappingTitlesAndStaysInsideArtwork() {
-	let compact = HeroFade.fadeStart(height: 296, caption: 50)
-	let wrapped = HeroFade.fadeStart(height: 296, caption: 130)
-	#expect(wrapped < compact)
-	#expect(compact > 0 && compact <= 0.55)
-	#expect(HeroFade.fadeStart(height: 0, caption: 500) == 0)
-}
-
-@MainActor @Test func seriesArtworkCollapsesAtTheCurrentBarHeightAndReopensOnPull() {
-	let artwork = SeriesArtwork()
-	artwork.barHeight = 110
-	artwork.bottom = 111
-	#expect(!artwork.collapsed)
-	artwork.bottom = 110
-	#expect(artwork.collapsed)
-	artwork.barHeight = 64
-	#expect(!artwork.collapsed)
-	artwork.bottom = 0
-	#expect(artwork.collapsed)
-	artwork.bottom = 460
-	#expect(!artwork.collapsed)
-}
-
 @Test func backdropRequestTracksChangesWithinOneSeries() throws {
 	let first = try #require(URL(string: "https://example.invalid/first.jpg"))
 	let second = try #require(URL(string: "https://example.invalid/second.jpg"))

@@ -27,6 +27,7 @@ PACKAGES = test_modules()
 DEPENDENTS = {
     "Common": {"CommonUI", "TorrentCore", "Magnesium"},
     "CommonUI": {"RadarrUI", "SonarrUI", "TorrentUI"},
+    "CommonArrUI": {"RadarrUI", "SonarrUI"},
     "MagnesiumModule": {"RadarrUI", "SonarrUI", "TorrentUI", "Magnesium"},
     "RadarrAPI": {"RadarrUI"},
     "SonarrAPI": {"SonarrUI"},

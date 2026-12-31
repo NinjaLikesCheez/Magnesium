@@ -1,7 +1,6 @@
 import CommonArrUI
-import Foundation
-import ImageIO
 import RadarrAPI
+import SwiftUI
 
 struct MovieCover: Sendable, Hashable {
 	let movieID: Int
@@ -46,6 +45,20 @@ extension MovieCovers {
 		self.init(installationID: session.installationID, generation: generation) { @MainActor [weak session] cover in
 			guard let session, session.generation == generation else { throw CancellationError() }
 			return try await session.withClient { try await $0.cover(cover.movieID, kind: cover.kind) }
+		}
+	}
+}
+
+struct MoviePoster: View {
+	let movieID: Int
+	let revision: String?
+	let covers: MovieCovers
+
+	var body: some View {
+		let poster = MovieCover(movieID: movieID, revision: revision)
+		let fetch = covers.fetch
+		ArtworkPoster(cache: covers.cache, key: covers.key(poster), placeholder: "film") {
+			try await fetch(poster)
 		}
 	}
 }
