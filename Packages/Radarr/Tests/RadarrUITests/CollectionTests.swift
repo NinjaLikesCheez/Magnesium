@@ -5,6 +5,7 @@ import Testing
 @testable import RadarrUI
 
 private actor FranchiseTransport: RadarrTransport {
+	nonisolated let credential = UUID().uuidString
 	private(set) var writes = 0
 	private(set) var commands = 0
 	private var offline = false
@@ -14,6 +15,11 @@ private actor FranchiseTransport: RadarrTransport {
 	private var added = false
 	private var emptyMembersKnown: Bool?
 	private var bulkUpdated = false
+	private var adding = false
+	func addDuringBulk() { adding = true }
+	private(set) var movieWrites: [Int] = []
+	private var duringEdit: (@Sendable () async -> Void)?
+	func onEdit(_ action: @escaping @Sendable () async -> Void) { duringEdit = action }
 	func useBulkFixture(known: Bool) { emptyMembersKnown = known }
 	private var duringPreflight: (@Sendable () async -> Void)?
 	func onPreflight(_ action: @escaping @Sendable () async -> Void) { duringPreflight = action }
@@ -24,19 +30,28 @@ private actor FranchiseTransport: RadarrTransport {
 		if request.httpMethod == "PUT" {
 			writes += 1
 			bulkUpdated = true
+			added = adding
 		}
-		let members = known ? "[]" : "null"
+		let members = adding ? #"[{"tmdbId":3,"isExisting":\#(added)}]"# : (known ? "[]" : "null")
 		return #"""
-			[{"id":9,"tmdbId":42,"movies":[{"tmdbId":1,"isExisting":true}]},
-			{"id":10,"tmdbId":43,"movies":\#(members)}]
+			[{"id":82,"tmdbId":81,"movies":[{"tmdbId":1,"isExisting":true}]},
+			{"id":81,"tmdbId":82,"movies":\#(members)}]
 			"""#
 	}
 
-	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
-		let url = try #require(request.url)
-		var status = 200
-		let body: String
-		let item = #"""
+	private func edit(_ request: URLRequest) async throws -> String {
+		let data = try #require(request.httpBody)
+		let payload = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+		let id = try #require((payload["movieIds"] as? [Int])?.first)
+		movieWrites.append(id)
+		let action = duringEdit
+		duringEdit = nil
+		await action?()
+		return #"[{"id":\#(id),"monitored":true}]"#
+	}
+
+	private var item: String {
+		#"""
 			{"id":9,"tmdbId":42,"monitored":\#(monitored),"searchOnAdd":true,"tags":[],
 			"qualityProfileId":2,"rootFolderPath":"/Films","minimumAvailability":"released","movies":[
 			{"title":"Orbit","tmdbId":1,"isExisting":true},
@@ -45,6 +60,15 @@ private actor FranchiseTransport: RadarrTransport {
 			{"tmdbId":4,"status":"released","isExcluded":true},
 			{"tmdbId":5,"status":"announced","isExcluded":false},{}]}
 			"""#
+	}
+
+	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+		let url = try #require(request.url)
+		if request.value(forHTTPHeaderField: "X-Api-Key") != credential {
+			Issue.record("Collection request used a different installation’s credential")
+		}
+		var status = 200
+		let body: String
 		switch url.lastPathComponent {
 		case "status": return try await Probe(basePath: "").send(request)
 		case "collection":
@@ -62,14 +86,18 @@ private actor FranchiseTransport: RadarrTransport {
 			#expect(request.httpMethod == "GET")
 			added = monitored
 			body = #"{"id":33,"status":"completed","name":"RefreshCollections"}"#
+		case "81", "82":
+			body = #"{"id":\#(url.lastPathComponent),"monitored":false}"#
+		case "editor": body = try await edit(request)
 		case "movie":
-			let extra = added ? #",{"id":83,"tmdbId":3,"hasFile":false}"# : ""
+			let extra = added ? #",{"id":83,"tmdbId":3,"hasFile":false,"monitored":true}"# : ""
+			let existing = adding ? !bulkUpdated : bulkUpdated
 			switch url.query {
 			case "tmdbId=3": body = "[]"
 			case "tmdbId=2": body = #"[{"id":82,"tmdbId":2}]"#
 			default:
 				body = #"""
-					[{"id":81,"tmdbId":1,"hasFile":true,"monitored":\#(bulkUpdated)},
+					[{"id":81,"tmdbId":1,"hasFile":true,"monitored":\#(existing)},
 					{"id":82,"tmdbId":2,"hasFile":false}\#(extra)]
 					"""#
 			}
@@ -100,11 +128,12 @@ private actor FranchiseTransport: RadarrTransport {
 @Suite @MainActor struct CollectionTests {
 	private let transport = FranchiseTransport()
 
-	private func connected() async throws -> RadarrSession {
+	private func connected(using fixture: FranchiseTransport? = nil) async throws -> RadarrSession {
+		let transport = fixture ?? self.transport
 		let session = RadarrSession(installationID: UUID(), store: VaultDouble(), transport: transport)
 		let form = ConnectionForm.Model(session: session)
 		form.address = "https://server.invalid"
-		form.secret = UUID().uuidString
+		form.secret = transport.credential
 		await form.test()
 		try #require(form.save())
 		await session.collections.reload()
@@ -230,6 +259,78 @@ private actor FranchiseTransport: RadarrTransport {
 		#expect((store.pending == nil) == known)
 		#expect(store.bulkRefreshNotice == known)
 		#expect(await transport.commands == 0)
+		if !known {
+			await session.edits.save(81, change: .monitored(true))
+			#expect(await transport.movieWrites.isEmpty)
+			store.dismissPending()
+			#expect(session.edits.saving.isEmpty)
+		}
+	}
+}
+
+extension CollectionTests {
+	@Test func additionsDoNotExpandBulkMonitoringTargets() async throws {
+		await transport.useBulkFixture(known: true)
+		await transport.addDuringBulk()
+		let session = try await connected()
+		let store = session.collections
+		let items = try #require(store.snapshot?.items)
+		await store.save(CollectionPlan(items: items, changes: .init(monitorMovies: false)))
+		#expect(await transport.writes == 1)
+		#expect(store.snapshot?.library[1]?.monitored == false)
+		#expect(store.snapshot?.library[3]?.monitored == true)
+		#expect(store.pending == nil)
+		#expect(store.bulkRefreshNotice)
+	}
+
+	@Test func collectionPreflightReservesOnlyItsMoviesInItsOwnSession() async throws {
+		await transport.useBulkFixture(known: true)
+		let session = try await connected()
+		let other = FranchiseTransport()
+		await other.useBulkFixture(known: true)
+		let second = try await connected(using: other)
+		let items = try #require(session.collections.snapshot?.items)
+		let plan = CollectionPlan(items: items, changes: .init(monitorMovies: true))
+		let otherItems = try #require(second.collections.snapshot?.items)
+		let otherPlan = CollectionPlan(items: otherItems, changes: .init(monitorMovies: true))
+		let first = transport
+		await transport.onPreflight {
+			await session.edits.save(81, change: .monitored(true))
+			await session.edits.save(82, change: .monitored(true))
+			await second.collections.save(otherPlan)
+			#expect(await first.writes == 0)
+			#expect(await other.writes == 1)
+		}
+		await session.collections.save(plan)
+		#expect(await transport.movieWrites == [82])
+		#expect(await transport.writes == 1)
+		#expect(await other.writes == 1)
+		#expect(await other.movieWrites.isEmpty)
+		#expect(session.edits.saving.isEmpty)
+		#expect(second.edits.saving.isEmpty)
+	}
+
+	@Test func movieWriterBlocksOverlappingCollectionUntilReleased() async throws {
+		await transport.useBulkFixture(known: true)
+		let session = try await connected()
+		let items = try #require(session.collections.snapshot?.items)
+		let plan = CollectionPlan(items: items, changes: .init(monitorMovies: true))
+		await transport.onEdit { await session.collections.save(plan) }
+		await session.edits.save(81, change: .monitored(true))
+		#expect(await transport.movieWrites == [81])
+		#expect(await transport.writes == 0)
+		await session.collections.save(plan)
+		#expect(await transport.writes == 1)
+	}
+
+	@Test func lookupFailurePreservesActiveDetail() async throws {
+		let session = try await connected()
+		let route = CollectionMembers.Model(session: session)
+		await route.open(2)
+		await route.open(99)
+		#expect(route.problem == .unavailable)
+		route.problem = nil
+		#expect(route.destination == .detail(82))
 	}
 
 	@Test func bulkPreviewIncludesOtherMonitoredCollectionsAndKeepsTheirSearchSetting() async throws {
