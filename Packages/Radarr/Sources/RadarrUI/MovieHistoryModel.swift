@@ -45,8 +45,13 @@ extension MovieHistory {
 			self.pageSize = pageSize
 		}
 
-		func load(page: Int = 1) async {
+		func refreshVisible() async {
+			await load(window: visiblePages(count: items?.count, pageSize: pageSize))
+		}
+
+		func load(page: Int = 1, window: Int = 1) async {
 			guard !Task.isCancelled, generation == session.generation, page == 1 || page == nextPage else { return }
+			let pageSize = self.pageSize * window
 			let request = UUID()
 			let version = session.historyChanges.revision
 			token = request
@@ -72,7 +77,7 @@ extension MovieHistory {
 					snapshot = current
 				}
 				total = result.totalRecords
-				nextPage = result.records.count == pageSize && rows.count < result.totalRecords ? page + 1 : nil
+				nextPage = result.records.count == pageSize && rows.count < result.totalRecords ? page + window : nil
 				revision = version
 				failedPage = nil
 				problem = nil

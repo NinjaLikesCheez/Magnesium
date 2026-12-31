@@ -29,7 +29,7 @@ extension MovieQueue {
 		private let generation: UUID
 		private let pageSize: Int
 		private var request: UUID?
-		private var searchRevision: UUID?
+		private var loadedRevision: RadarrSession.ActivityRevision?
 		private var pendingActivity: UUID?
 		private(set) var items: [QueueItem]?
 		private(set) var nextPage: Int?
@@ -53,11 +53,11 @@ extension MovieQueue {
 			self.pageSize = pageSize
 		}
 
-		var needsSearchRefresh: Bool { searchRevision != session.commands.refreshID }
+		var needsSearchRefresh: Bool { loadedRevision?.commands != session.commands.refreshID }
 
 		var activityItems: [QueueItem]? {
-			guard current, !reviewing, !loading, failedPage == nil, !needsSearchRefresh,
-				pendingActivity == nil else { return nil }
+			guard current, !reviewing, !loading, failedPage == nil, pendingActivity == nil,
+				loadedRevision == session.activityRevision else { return nil }
 			return items
 		}
 
@@ -78,7 +78,13 @@ extension MovieQueue {
 			await load()
 		}
 
-		func load(page: Int = 1) async {
+		func refreshVisible() async {
+			guard !loading, !reviewing else { return }
+			// Refresh the loaded prefix atomically, including a selection beyond the first page.
+			await load(window: visiblePages(count: items?.count, pageSize: pageSize))
+		}
+
+		func load(page: Int = 1, window: Int = 1) async {
 			guard current, !reviewing,
 				page == 1 || (page == nextPage && !needsSearchRefresh && pendingActivity == nil)
 			else {
@@ -86,8 +92,9 @@ extension MovieQueue {
 				return
 			}
 			session.historyChanges.queue = self
+			let pageSize = self.pageSize * window
 			let token = UUID()
-			let revision = session.commands.refreshID
+			let revision = session.activityRevision
 			request = token
 			defer { if request == token { request = nil } }
 			var rebuilding = false
@@ -132,13 +139,11 @@ extension MovieQueue {
 					lastRebuiltIDs = result.records.map(\.id)
 					number += 1
 				}
-				nextPage = more ? page + 1 : nil
+				nextPage = more ? page + window : nil
 				items = rows
-				if page == 1 { searchRevision = revision }
+				if page == 1 { loadedRevision = revision }
 				// A partial refresh cannot establish that the inspected download disappeared.
-				if let selected {
-					selectedItem = rows.first { $0.id == selected } ?? (more ? selectedItem : nil)
-				}
+				if let selected { selectedItem = rows.first { $0.id == selected } ?? (more ? selectedItem : nil) }
 				failedPage = nil
 				pendingActivity = nil
 				problem = nil
@@ -148,14 +153,18 @@ extension MovieQueue {
 			}
 		}
 
-		private func recordFailure(_ error: any Error, page: Int, revision: UUID?) {
+		private func recordFailure(_ error: any Error, page: Int, revision: RadarrSession.ActivityRevision?) {
 			failedPage = page
-			if let revision { searchRevision = revision }
+			if let revision { loadedRevision = revision }
 			if let failure = error as? RadarrError, failure == .http(404) || failure == .http(405) {
 				problem = .unsupported
 			} else {
 				problem = ConnectionForm.Model.Problem(error)
 			}
+		}
+
+		var actionIsCurrent: Bool {
+			current && reviewing && pendingActivity == nil && loadedRevision == session.activityRevision
 		}
 
 		// GET by ID isn't implemented. Ask for a single coherent snapshot rather than
@@ -166,14 +175,13 @@ extension MovieQueue {
 			failedPage = 1
 			let size = max(items?.count ?? 0, pageSize)
 			let activity = pendingActivity
-			// A full snapshot covers searches completed before the read, not during it.
-			let revision = session.commands.refreshID
+			let revision = session.activityRevision
 			let rows = try await session.withClient { try await $0.queueSnapshot(size: size) }
 			guard current else { throw CancellationError() }
 			// A superseded snapshot can neither authorize a write nor establish its outcome.
-			guard activity == pendingActivity, revision == session.commands.refreshID else { return nil }
+			guard activity == pendingActivity, revision == session.activityRevision else { return nil }
 			pendingActivity = nil
-			searchRevision = revision
+			loadedRevision = revision
 			items = rows
 			nextPage = nil
 			failedPage = nil

@@ -50,9 +50,12 @@ struct MovieHistory: View {
 			Button("Refresh history", systemImage: "arrow.clockwise") { requestedPage = 1 }.disabled(model.loading)
 		}
 		.refreshable { await model.load() }
+		.radarrUpdates(model.session, .history, busy: { model.loading }, refresh: {
+			if model.selected == nil { await model.refreshVisible() }
+		})
 		.task(id: phase == .active ? model.session.historyChanges.revision : nil) {
-			guard phase == .active, !model.loadingCurrentRevision, model.stale else { return }
-			await model.load()
+			guard phase == .active, !model.loadingCurrentRevision, model.stale || requestedPage == nil else { return }
+			await model.refreshVisible()
 		}
 		.task(id: phase == .active ? requestedPage : nil) {
 			guard phase == .active, let requestedPage else { return }
@@ -62,6 +65,9 @@ struct MovieHistory: View {
 		.navigationDestination(item: $model.selected) { id in
 			if let event = model.snapshot, event.id == id {
 				HistoryInspection(model: model, event: event)
+					.radarrUpdates(model.session, .history, busy: {
+						model.loading || model.outcome(id) == .sending
+					}, refresh: { await model.refreshVisible() })
 			}
 		}
 		#if os(iOS)

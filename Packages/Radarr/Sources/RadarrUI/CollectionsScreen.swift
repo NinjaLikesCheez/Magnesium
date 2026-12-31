@@ -122,6 +122,7 @@ struct CollectionLoading: ViewModifier {
 		let store = session.collections
 		content
 			.refreshable { await store.reload() }
+			.radarrUpdates(session, .collections, busy: { store.liveRefreshBlocked }, refresh: { await store.reload() })
 			.task(id: phase == .active ? session.commands.refreshID : nil) {
 				if phase == .active { await store.reload() }
 			}

@@ -10,6 +10,9 @@ actor ImportSpy: RadarrTransport {
 	private(set) var calls: [String] = []
 	private(set) var bodies: [Data] = []
 	private(set) var queries: [[URLQueryItem]] = []
+	private var pause: (route: String, tick: ManualTick)?
+
+	func suspendNext(_ route: String, tick: ManualTick) { pause = (route, tick) }
 
 	init(_ replies: [(Int, String)]) { self.replies = replies }
 
@@ -21,10 +24,30 @@ actor ImportSpy: RadarrTransport {
 		if let body = request.httpBody { bodies.append(body) }
 		try #require(!replies.isEmpty)
 		let (code, body) = replies.removeFirst()
+		if let pause, calls.last == pause.route {
+			self.pause = nil
+			await pause.tick.wait()
+		}
 		if code == 0 { throw URLError(.timedOut) }
 		let response = try #require(HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: nil))
 		return (Data(body.utf8), response)
 	}
+}
+
+@MainActor func revokeDuringCredential(
+	_ session: RadarrSession, event: RadarrEvent, submit: @escaping @MainActor () async -> Void
+) async throws {
+	let tick = ManualTick()
+	session.mutationCredentialWait = { await tick.wait() }
+	defer { session.mutationCredentialWait = nil }
+	let task = Task {
+		defer { tick.ticks.continuation.finish() }
+		await submit()
+	}
+	let credential = try await tick.next()
+	session.recordActivity(event)
+	credential.resume()
+	await task.value
 }
 
 @Suite @MainActor struct ImportInspectionTests {
@@ -126,6 +149,42 @@ actor ImportSpy: RadarrTransport {
 			URLQueryItem(name: "downloadId", value: "abc"), URLQueryItem(name: "filterExistingFiles", value: "true"),
 		]])
 		#expect(await spy.calls == ["GET manualimport"])
+	}
+
+	@Test(arguments: [true, false])
+	func activityDuringCredentialPreventsScan(fromQueue: Bool) async throws {
+		let spy = ImportSpy([(200, "[]"), (200, queue(download))])
+		let session = try await configured(spy)
+		let item = try JSONDecoder().decode(QueueItem.self, from: Data(download.utf8))
+		let source: ImportSource = fromQueue ? .download(item) : .folder("/Inbox")
+		let model = ImportInspection.Model(session: session, source: source)
+		await model.load()
+		let approval = try #require(model.scan)
+		try await revokeDuringCredential(session, event: .queue) { await model.confirm(approval) }
+		#expect(model.stale)
+		#expect(model.job == nil)
+		#expect(await spy.calls == (fromQueue ? ["GET manualimport", "GET queue"] : ["GET manualimport"]))
+	}
+
+	@Test func queueEventDuringTargetCheckPreventsScan() async throws {
+		let item = try JSONDecoder().decode(QueueItem.self, from: Data(download.utf8))
+		let spy = ImportSpy([(200, "[]"), (200, queue(download))])
+		let session = try await configured(spy)
+		let model = ImportInspection.Model(session: session, source: .download(item))
+		await model.load()
+		let scan = try #require(model.scan)
+		let tick = ManualTick()
+		await spy.suspendNext("GET queue", tick: tick)
+		let submission = Task {
+			defer { tick.ticks.continuation.finish() }
+			await model.confirm(scan)
+		}
+		let response = try await tick.next()
+		session.recordActivity(.queue)
+		response.resume()
+		await submission.value
+		#expect(model.stale && model.job == nil)
+		#expect(await spy.calls == ["GET manualimport", "GET queue"])
 	}
 
 	@Test func changedQueueTargetPreventsScan() async throws {

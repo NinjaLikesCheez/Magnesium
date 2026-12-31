@@ -47,6 +47,7 @@ struct MovieDetail: View {
 					.onAppear { screen(.detail(model)) }
 				#endif
 				.refreshable { await model.refresh() }
+				.radarrUpdates(session, .movies, busy: { model.liveRefreshBlocked }, refresh: { await model.refreshVisible() })
 				.task(id: phase == .active ? session.commands.refreshID : nil) {
 					if phase == .active { await model.refresh() }
 				}

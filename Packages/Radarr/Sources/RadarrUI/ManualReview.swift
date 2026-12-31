@@ -100,6 +100,7 @@ import RadarrAPI
 		busy = true
 		defer { busy = false }
 		let token = revision
+		let activity = preview.session.activityRevision
 		do {
 			let source = preview.source
 			let filter = preview.filterExistingFiles
@@ -125,9 +126,9 @@ import RadarrAPI
 				try await $0.reprocess(selected, options: options)
 			}
 			guard current, token == revision, mode == review.mode, !Task.isCancelled else { return }
-			guard rows == results else { throw RadarrError.invalidResponse }
+			guard activity == preview.session.activityRevision, rows == results else { throw RadarrError.invalidResponse }
 			invalidate()
-			await preview.submit(review, matching: snapshot)
+			await preview.submit(review, matching: snapshot, activity: activity)
 		} catch {
 			invalidate()
 			report(error)

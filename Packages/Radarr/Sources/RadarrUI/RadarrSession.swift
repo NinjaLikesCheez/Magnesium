@@ -16,6 +16,8 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	let installationID: UUID
 	private let store: any Keychain
 	private let transport: (any RadarrTransport)?
+	private let updateSleep: RadarrUpdates.Sleep
+	@ObservationIgnored private(set) lazy var updates = RadarrUpdates(session: self, sleep: updateSleep)
 	private var connection: Connection?
 	private(set) var generation = UUID()
 	private(set) var covers: MovieCovers?
@@ -27,6 +29,22 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	private(set) var grabs = ReleaseGrabs()
 	private(set) var blocklistChanges = BlocklistChanges()
 	@ObservationIgnored private(set) lazy var commands = CommandJobs(session: self)
+	struct ActivityRevision: Equatable {
+		let queue: UUID
+		let movie: UUID
+		let commands: UUID
+	}
+	private var queueRevision = UUID()
+	private var movieRevision = UUID()
+	var activityRevision: ActivityRevision {
+		ActivityRevision(queue: queueRevision, movie: movieRevision, commands: commands.refreshID)
+	}
+
+	func recordActivity(_ event: RadarrEvent) {
+		if event == .queue || event == .connected { queueRevision = UUID() }
+		if event == .movie || event == .connected { movieRevision = UUID() }
+	}
+
 	@ObservationIgnored private(set) lazy var collections = CollectionsScreen.Model(session: self)
 	@ObservationIgnored private(set) lazy var rootFolders = RootFolders.Model(session: self)
 	@ObservationIgnored private(set) lazy var edits = MovieEdits(session: self)
@@ -40,7 +58,11 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	var isConfigured: Bool { connection != nil }
 	var address: String { connection?.address ?? "" }
 
-	init(installationID: UUID, store: any Keychain = SystemKeychain(), transport: (any RadarrTransport)? = nil) {
+	init(
+		installationID: UUID, store: any Keychain = SystemKeychain(), transport: (any RadarrTransport)? = nil,
+		updateSleep: @escaping RadarrUpdates.Sleep = { try await Task.sleep(for: $0) }
+	) {
+		self.updateSleep = updateSleep
 		self.installationID = installationID
 		self.store = store
 		self.transport = transport
@@ -91,6 +113,8 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	}
 
 	private func apply(_ record: Connection?, storage: Storage = .ready) {
+		updates.invalidate()
+		updates = RadarrUpdates(session: self, sleep: updateSleep)
 		additions.removeAll()
 		collections.invalidate()
 		collections = CollectionsScreen.Model(session: self)
@@ -128,12 +152,23 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 		return try await perform(connection, operation)
 	}
 
+	@ObservationIgnored var mutationCredentialWait: (@Sendable () async -> Void)?
+
 	/// Preserve accepted or uncertain writes even if the initiating view disappeared.
 	func withMutation<Value: Sendable>(
+		activity: ActivityRevision? = nil, isCurrent: @escaping @MainActor @Sendable () -> Bool = { true },
 		_ operation: @escaping @Sendable (RadarrClient) async throws -> Value
 	) async throws -> Value {
 		guard let connection else { throw RadarrError.invalidKey }
-		return try await perform(connection, mutation: true, operation)
+		let revision = generation
+		return try await perform(connection, mutation: true) { [weak self] client in
+			var guarded = client
+			guarded.authorizeWrite = { [weak self] in
+				guard let self, self.generation == revision, isCurrent() else { return false }
+				return activity == nil || activity == self.activityRevision
+			}
+			return try await operation(guarded)
+		}
 	}
 
 	fileprivate func perform<Value: Sendable>(
@@ -142,9 +177,11 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 		try Task.checkCancellation()
 		guard let url = URL(string: record.address, encodingInvalidCharacters: false) else { throw RadarrError.invalidURL }
 		let revision = generation
+		let wait = mutation ? mutationCredentialWait : nil
 		let client = try RadarrClient(
 			baseURL: url,
 			apiKey: { [weak self] in
+				await wait?()
 				guard await self?.generation == revision else { throw CancellationError() }
 				return record.secret
 			}, transport: transport)

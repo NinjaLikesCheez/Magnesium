@@ -37,6 +37,7 @@ extension CollectionsScreen {
 		var bulkRefreshNotice = false
 		private(set) var stale = false
 		private var read: UUID?
+		var liveRefreshBlocked: Bool { saving || read != nil }
 		var problem: Problem?
 
 		init(session: RadarrSession) { self.session = session }
@@ -52,6 +53,7 @@ extension CollectionsScreen {
 			guard let session, !saving, !Task.isCancelled else { return }
 			let token = UUID()
 			read = token
+			defer { if read == token { read = nil } }
 			do {
 				let value = try await session.withClient { try await CollectionSnapshot.read($0) }
 				guard read == token, !Task.isCancelled else { return }

@@ -7,7 +7,17 @@ struct MovieQueue: View {
 	@Environment(\.scenePhase) private var phase
 	@State private var model: Model
 	@State private var requestedPage: Int?
-	@State private var review: QueueReview?
+	// The sheet can be open before a write starts. Observe it independently of the queue's write lock.
+	@MainActor @Observable final class Presentation {
+		var review: QueueReview?
+
+		// Dismissing an unsubmitted review must also wake a deferred command refresh.
+		func refreshID(for model: Model) -> UUID? {
+			review == nil ? model.session.commands.refreshID : nil
+		}
+	}
+	@State private var presentation = Presentation()
+	private var busy: Bool { presentation.review != nil || model.reviewing || model.loading }
 	let name: String
 
 	init(session: RadarrSession, name: String) {
@@ -43,13 +53,13 @@ struct MovieQueue: View {
 			}
 		}
 		.navigationTitle("Queue")
-		.sheet(item: $review) { review in
+		.sheet(item: $presentation.review) { review in
 			QueueActionSheet(review: review, name: name)
 		}
 		.toolbar {
 			SearchJobsButton(commands: model.session.commands)
 			Button("Queue actions", systemImage: "checklist") {
-				review = QueueReview(queue: model, rows: visible)
+				presentation.review = QueueReview(queue: model, rows: visible)
 			}
 			.disabled(model.loading || visible.isEmpty)
 			Button("Refresh queue", systemImage: "arrow.clockwise") { retry(1) }.disabled(model.loading)
@@ -68,12 +78,16 @@ struct MovieQueue: View {
 			}
 		}
 		.refreshable { await model.load() }
-		.task(id: phase == .active ? model.session.commands.refreshID : nil) {
-			guard phase == .active else { return }
-			await model.refreshAfterSearch()
-		}
-		.onChange(of: phase) { _, current in
-			if current == .active, !model.needsSearchRefresh, requestedPage == nil, model.selected == nil { retry(1) }
+		.radarrUpdates(model.session, .queue, busy: { busy }, refresh: {
+			if model.selected == nil { await model.refreshVisible() }
+		})
+		.task(id: phase == .active ? presentation.refreshID(for: model) : nil) {
+			guard phase == .active, presentation.review == nil else { return }
+			if model.needsSearchRefresh {
+				await model.refreshAfterSearch()
+			} else if requestedPage == nil, model.selected == nil {
+				await model.refreshVisible()
+			}
 		}
 		.task(id: phase == .active ? requestedPage : nil) {
 			guard phase == .active, let requestedPage else { return }
@@ -83,7 +97,11 @@ struct MovieQueue: View {
 		.navigationDestination(item: $model.selected) { id in
 			if let row = model.selectedItem, row.id == id {
 				QueueInspection(item: row, session: model.session, covers: model.covers) {
-					review = QueueReview(queue: model, rows: [row])
+					presentation.review = QueueReview(queue: model, rows: [row])
+				}
+				.radarrUpdates(model.session, .queue, busy: { busy }, refresh: { await model.refreshVisible() })
+				.task(id: phase == .active) {
+					if phase == .active, presentation.review == nil { await model.refreshVisible() }
 				}
 			} else {
 				ContentUnavailableView(QueueReview.Result.absent.rawValue, systemImage: "tray")

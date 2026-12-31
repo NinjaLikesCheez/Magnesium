@@ -75,6 +75,27 @@ private actor QueueTransport: RadarrTransport {
 		return MovieQueue.Model(session: session, pageSize: 2)
 	}
 
+	@Test @MainActor func liveSyncKeepsInspectedPageAndDefersDuringReview() async throws {
+		let transport = QueueTransport([
+			#"{"page":1,"pageSize":2,"totalRecords":4,"records":[{"id":1},{"id":2}]}"#,
+			#"{"page":2,"pageSize":2,"totalRecords":4,"records":[{"id":3},{"id":4}]}"#,
+			#"{"page":1,"pageSize":4,"totalRecords":4,"records":[{"id":1},{"id":2},{"id":3,"title":"New"},{"id":4}]}"#,
+		])
+		let queue = try await model(transport)
+		await queue.load()
+		await queue.load(page: 2)
+		queue.selected = 3
+		queue.reviewing = true
+		await queue.refreshVisible()
+		#expect(await transport.requests.count == 2)
+		queue.reviewing = false
+		await queue.refreshVisible()
+		#expect(queue.items?.map(\.id) == [1, 2, 3, 4])
+		#expect(queue.selectedItem?.title == "New")
+		#expect(queue.nextPage == 3)
+		#expect(await transport.writes.isEmpty)
+	}
+
 	@Test @MainActor func pagesByQueueIDDespiteStaleTotalsAndRetriesTheFailedPage() async throws {
 		let first = #"{"page":1,"pageSize":2,"totalRecords":0,"records":[{"id":1,"movieId":7},{"id":2,"movieId":7}]}"#
 		let last = #"{"page":2,"pageSize":2,"totalRecords":99,"records":[{"id":3,"title":"Unknown"}]}"#
@@ -145,6 +166,21 @@ private actor QueueTransport: RadarrTransport {
 	}
 
 	private let related = #"{"id":4,"status":"downloadClientUnavailable","movieId":7,"title":"Harbor HD"}"#
+
+	@Test @MainActor func resyncDuringCredentialPreventsBulkDeletion() async throws {
+		let start = page(pending, other)
+		let transport = QueueTransport([start, start])
+		let queue = try await model(transport)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		try await revokeDuringCredential(queue.session, event: .connected) {
+			await review.confirm(.remove(.init(block: .block)), selection: [1, 2])
+		}
+		#expect(await transport.writes.isEmpty)
+		#expect(await transport.requests.count == 2)
+		#expect(review.reply == .none)
+		#expect(review.results == [1: .notSent, 2: .notSent])
+	}
 
 	@Test @MainActor func removalRevealsHiddenPendingReleaseWithoutAttributingAnOutcomeToIt() async throws {
 		// Radarr returns only the best pending release per movie, even during preflight.

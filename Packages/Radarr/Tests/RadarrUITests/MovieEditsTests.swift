@@ -88,6 +88,29 @@ private actor EditTransport: RadarrTransport {
 		return (list, detail)
 	}
 
+	@Test func liveRefreshDuringSaveDoesNotOverwriteTheEdit() async throws {
+		let transport = EditTransport(.suspended)
+		let (list, detail) = try await screens(transport)
+		let save = Task {
+			await list.edits.save(9, change: change)
+			transport.started.continuation.finish()
+		}
+		var iterator = transport.started.stream.makeAsyncIterator()
+		let held = try #require(await iterator.next())
+		#expect(list.liveRefreshBlocked)
+		#expect(detail.liveRefreshBlocked)
+		await list.refreshVisible()
+		await detail.refreshVisible()
+		#expect(await transport.operations == ["movie", "9", "9", "editor"])
+		held.resume()
+		await save.value
+		#expect(!list.liveRefreshBlocked)
+		#expect(!detail.liveRefreshBlocked)
+		#expect(list.selected == 9)
+		#expect(list.movies?.first?.monitored == false)
+		#expect(detail.movie.value?.summary.monitored == false)
+	}
+
 	@Test func unmonitorKeepsSameFileRenameAndCalculatedFormatsWhenRefreshFails() async throws {
 		let transport = EditTransport(.downloaded)
 		let (list, detail) = try await screens(transport)

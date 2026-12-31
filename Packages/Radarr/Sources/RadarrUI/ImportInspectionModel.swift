@@ -21,21 +21,25 @@ extension ImportInspection {
 			return Confirmation(revision: revision, target: target)
 		}
 
-		func submit(_ review: ReviewedImport, matching snapshot: Confirmation) async {
+		func submit(
+			_ review: ReviewedImport, matching snapshot: Confirmation, activity: RadarrSession.ActivityRevision
+		) async {
 			guard !Task.isCancelled, scan == snapshot, review.target == snapshot.target else { return }
 			revision = UUID()
 			stale = true
-			await commands.submit(.manualImport(review))
+			await commands.submit(.manualImport(review), activity: activity)
 		}
 
 		func confirm(_ approval: Confirmation) async {
 			guard !Task.isCancelled, scan == approval else { return }
 			checking = true
 			defer { checking = false }
+			let activity = session.activityRevision
 			if case .download(let item) = source {
 				do {
 					let rows = try await session.withClient { try await $0.queueSnapshot() }
-					guard let row = rows.first(where: { $0.id == item.id }), row.sameEntry(as: item),
+					guard activity == session.activityRevision,
+						let row = rows.first(where: { $0.id == item.id }), row.sameEntry(as: item),
 						DownloadScan(.download(row)) == approval.target else { throw RadarrError.invalidResponse }
 				} catch {
 					guard current, !Task.isCancelled else { return }
@@ -47,7 +51,7 @@ extension ImportInspection {
 			guard current, !Task.isCancelled, revision == approval.revision, items != nil else { return }
 			revision = UUID()
 			stale = true
-			await commands.submit(.downloadedMoviesScan(approval.target))
+			await commands.submit(.downloadedMoviesScan(approval.target), activity: activity)
 		}
 
 		private var request: UUID?

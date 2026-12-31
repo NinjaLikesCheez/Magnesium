@@ -126,6 +126,7 @@ extension QueueItem {
 	}
 
 	private func submit(_ action: QueueAction, chosen: [QueueItem], selection: Set<Int>) async {
+		let activity = queue.session.activityRevision
 		guard let snapshot = await refresh(), queue.current, !cancelled else { return }
 		for row in chosen where results[row.id] == .notSent {
 			guard let current = snapshot[row.id], row.sameEntry(as: current), current.supports(action) else {
@@ -141,10 +142,17 @@ extension QueueItem {
 		let history = queue.session.historyChanges
 		let blocklist = queue.session.blocklistChanges
 		do {
-			try await queue.session.withMutation { [submitted] client in
-				try await client.applyQueueAction(action, ids: submitted)
-			}
+			try await queue.session.withMutation(
+				activity: activity, isCurrent: { self.queue.actionIsCurrent && !self.cancelled },
+				{ [submitted] client in try await client.applyQueueAction(action, ids: submitted) }
+			)
 			reply = .accepted
+		} catch is CancellationError {
+			// No dispatch: even a bulk operation has no effects to reconcile.
+			for id in submitted { results[id] = .notSent }
+			submitted.removeAll()
+			collateral.removeAll()
+			return
 		} catch RadarrError.http(405) {
 			reply = .unsupported
 		} catch {

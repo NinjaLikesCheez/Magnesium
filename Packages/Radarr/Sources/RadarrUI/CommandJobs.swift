@@ -89,14 +89,14 @@ struct CommandJob: Identifiable, Equatable {
 		outcomes.removeAll()
 	}
 
-	func submit(_ request: CommandRequest, movies: [String] = []) async {
+	func submit(_ request: CommandRequest, movies: [String] = [], activity: RadarrSession.ActivityRevision? = nil) async {
 		guard let session, session.isConfigured, !Task.isCancelled, jobs[request] == nil else { return }
 		if request == .refreshCollections && !session.collections.canChangeCollections { return }
 		if let scan = request.scan, scanJob(for: scan) != nil { return }
 		let job = CommandJob(request: request, movies: movies)
 		jobs[request] = job
 		do {
-			let command = try await session.withMutation { try await $0.submit(request) }
+			let command = try await session.withMutation(activity: activity) { try await $0.submit(request) }
 			accept(command, for: job)
 		} catch {
 			guard jobs[request]?.id == job.id else { return }
@@ -124,6 +124,7 @@ struct CommandJob: Identifiable, Equatable {
 		guard let session, jobs[job.request] == job, job.canDismiss,
 			case .manualImport(let review) = job.request, checkingImports.insert(job.id).inserted else { return }
 		defer { checkingImports.remove(job.id) }
+		let activity = session.activityRevision
 		var result = ImportOutcome()
 		for file in review.files {
 			guard !Task.isCancelled, jobs[job.request] == job else { return }
@@ -133,6 +134,10 @@ struct CommandJob: Identifiable, Equatable {
 		}
 		let queue = try? await session.withClient { try await $0.queueSnapshot() }
 		guard !Task.isCancelled, jobs[job.request] == job else { return }
+		guard activity == session.activityRevision else {
+			outcomes[job.id] = nil
+			return
+		}
 		result.queueCount = queue?.filter { row in
 			if let download = review.target.downloadClientId { return row.downloadId == download }
 			return review.files.contains { $0.movieId == row.movieId }
@@ -165,6 +170,11 @@ struct CommandJob: Identifiable, Equatable {
 			if let current = jobs[job.request] { await reconcile(current) }
 			wake = UUID()
 		}
+	}
+
+	func eventsChanged() {
+		// Restart only a sleeping observer; a storm must not starve in-flight GETs.
+		if needsObservation, reads.isEmpty { wake = UUID() }
 	}
 
 	/// The active root owns this task. Cancelling it stops only GETs, never the server job.

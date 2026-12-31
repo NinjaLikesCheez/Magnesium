@@ -68,9 +68,15 @@ struct WantedMovies: View {
 			Button("Refresh wanted movies", systemImage: "arrow.clockwise") { retry(1) }.disabled(model.loading)
 		}
 		.refreshable { await model.load() }
+		.radarrUpdates(model.session, .movies, busy: { model.loading }, refresh: { await model.refreshVisible() })
 		.onChange(of: model.filter) { request = nil }
 		.task(id: phase == .active ? LoadKey(filter: model.filter, revision: model.session.commands.refreshID) : nil) {
-			if phase == .active { await model.refreshAfterSearch() }
+			guard phase == .active else { return }
+			if model.needsSearchRefresh {
+				await model.refreshAfterSearch()
+			} else if request == nil {
+				await model.refreshVisible()
+			}
 		}
 		.task(id: phase == .active ? request : nil) {
 			guard phase == .active, let request else { return }

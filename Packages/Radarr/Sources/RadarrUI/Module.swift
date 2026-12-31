@@ -75,6 +75,7 @@ struct RadarrModule: MagnesiumFeatureModule {
 				}
 				.environment(\.radarrInstallationName, name)
 				.modifier(CommandObservation(commands: session.commands))
+				.radarrUpdates(session, .commands) { [commands = session.commands] in commands.eventsChanged() }
 				.environment(\.radarrName, name)
 			}
 		}

@@ -1,3 +1,4 @@
+import Common
 import Foundation
 import RadarrAPI
 import Testing
@@ -43,6 +44,72 @@ extension ImportInspectionTests {
 
 	private func tracked(_ rows: String) -> String {
 		rows.replacingOccurrences(of: #""path":"#, with: #""downloadId":"one","path":"#)
+	}
+
+	#if DEBUG
+		@Test func nightFerryCaptureOffersReplacementReview() async throws {
+			let session = RadarrSession(installationID: UUID(), store: InMemoryKeychain(), transport: ImportCaptureTransport())
+			let editor = ConnectionForm.Model(session: session)
+			editor.address = "https://capture.invalid"
+			editor.secret = UUID().uuidString
+			await editor.test()
+			try #require(editor.save())
+			let preview = ImportInspection.Model(session: session, source: .folder("/Inbox"))
+			await preview.load()
+			let model = try #require(ManualReview(preview))
+			await model.load()
+			model.edits[0].included = true
+			model.edits[0].movieId = 5
+			await model.reprocess()
+			#expect(model.approval?.previous == [5: 51])
+		}
+	#endif
+
+	@Test(arguments: [RadarrEvent.queue, .movie, .command])
+	func activityDuringFinalReprocessRevokesImport(_ change: RadarrEvent) async throws {
+		let download = #"{"id":8,"downloadId":"one","status":"completed","outputPath":"/Inbox"}"#
+		let item = try JSONDecoder().decode(QueueItem.self, from: Data(download.utf8))
+		let queue = #"{"page":1,"pageSize":50,"totalRecords":1,"records":[\#(download)]}"#
+		let completed = #"{"name":"MoviesSearch","id":7,"status":"completed","body":{"movieIds":[5]}}"#
+		let (model, spy) = try await manual([
+			(200, tracked(checked)), (200, existing), (200, "[]"), (200, tracked(candidates)),
+			(200, queue), (200, existing), (200, "[]"), (200, tracked(checked)), (201, completed),
+		], source: .download(item))
+		model.edits[1].movieId = 5
+		await model.reprocess()
+		let approval = try #require(model.approval)
+		let tick = ManualTick()
+		await spy.suspendNext("POST manualimport", tick: tick)
+		let submission = Task {
+			defer { tick.ticks.continuation.finish() }
+			await model.confirm(approval)
+		}
+		let response = try await tick.next()
+		if change == .command {
+			await model.preview.commands.submit(.moviesSearch([5]))
+		} else {
+			model.preview.session.recordActivity(change)
+		}
+		response.resume()
+		await submission.value
+		#expect(model.problem != nil)
+		#expect(model.approval == nil)
+		#expect(model.preview.job == nil)
+		#expect(await spy.calls.filter { $0 == "POST command" }.count == (change == .command ? 1 : 0))
+	}
+
+	@Test func activityDuringCredentialPreventsManualImport() async throws {
+		let (model, spy) = try await manual([
+			(200, checked), (200, existing), (200, "[]"), (200, candidates),
+			(200, existing), (200, "[]"), (200, checked),
+		])
+		model.edits[1].movieId = 5
+		await model.reprocess()
+		let approval = try #require(model.approval)
+		try await revokeDuringCredential(model.preview.session, event: .movie) { await model.confirm(approval) }
+		#expect(model.preview.stale)
+		#expect(model.preview.job == nil)
+		#expect(await !spy.calls.contains("POST command"))
 	}
 
 	@Test func removedQueueEntryCannotAuthorizeImport() async throws {
@@ -192,6 +259,33 @@ extension ImportInspectionTests {
 		#expect(commands.outcomes[job.id]?.files[4] == .previousPresent)
 		await commands.checkImport(job)
 		#expect(commands.outcomes[job.id]?.files[4] == .readFailed)
+		#expect(await spy.calls.filter { $0 == "POST command" }.count == 1)
+	}
+
+	@Test(arguments: [RadarrEvent.movie, .queue])
+	func supersededImportReadbackCannotReportMatchingFilesOrQueue(_ event: RadarrEvent) async throws {
+		let (model, spy) = try await manual([
+			(200, checked), (200, "[]"), (200, "[]"), (200, candidates), (200, "[]"), (200, "[]"),
+			(200, checked), (201, receipt), (200, #"[{"id":6,"movieId":4,"size":8}]"#), (200, "[]"),
+			(200, #"{"page":1,"pageSize":50,"totalRecords":0,"records":[]}"#),
+		])
+		model.edits[1].movieId = 5
+		model.mode = .move
+		await model.reprocess()
+		let approval = try #require(model.approval)
+		await model.confirm(approval)
+		let job = try #require(model.preview.job)
+		let tick = ManualTick()
+		await spy.suspendNext("GET queue", tick: tick)
+		let check = Task {
+			defer { tick.ticks.continuation.finish() }
+			await model.preview.commands.checkImport(job)
+		}
+		let response = try await tick.next()
+		model.preview.session.recordActivity(event)
+		response.resume()
+		await check.value
+		#expect(model.preview.commands.outcomes[job.id] == nil)
 		#expect(await spy.calls.filter { $0 == "POST command" }.count == 1)
 	}
 

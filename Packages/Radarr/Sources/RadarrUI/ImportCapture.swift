@@ -31,7 +31,7 @@
 	// Open Solar Orchard or inspect /Inbox, then tap Scan and Import… and stop at the warning.
 	#Preview("Import · scan confirmation") { ImportCapture() }
 
-	private struct ImportCaptureTransport: RadarrTransport {
+	struct ImportCaptureTransport: RadarrTransport {
 		func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
 			guard let url = request.url, url.host == "capture.invalid",
 				let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
@@ -69,7 +69,8 @@
 			case ("GET", "/api/v3/qualitydefinition"):
 				body = #"[{"quality":{"id":4,"name":"HDTV-720p"}},{"quality":{"id":7,"name":"Bluray-1080p"}}]"#
 			case ("GET", "/api/v3/moviefile"):
-				body = url.query == "movieId=5" ? #"[{"movieId":5,"id":51,"size":420000000}]"# : "[]"
+				body = url.query == "movieId=5"
+					? #"[{"movieId":5,"id":51,"size":420000000,"path":"/Library/Night Ferry.mkv"}]"# : "[]"
 			case ("POST", "/api/v3/manualimport"):
 				guard let data = request.httpBody, var rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]]
 				else { throw URLError(.badServerResponse) }

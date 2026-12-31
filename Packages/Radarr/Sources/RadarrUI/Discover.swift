@@ -4,6 +4,7 @@ import RadarrAPI
 import SwiftUI
 
 struct Discover: View {
+	@Environment(\.scenePhase) private var phase
 	@State private var model: Model
 	@State private var retry = UUID()
 	@State private var check: Task<Void, Never>?
@@ -57,8 +58,11 @@ struct Discover: View {
 		}
 		.navigationTitle("Discover")
 		.toolbar { Button("Refresh", systemImage: "arrow.clockwise") { retry = UUID() }.disabled(model.busy) }
-		.task(id: retry) { await model.refresh() }
+		.task(id: phase == .active ? retry : nil) { if phase == .active { await model.refresh() } }
 		.refreshable { await model.refresh() }
+		.radarrUpdates(model.session, .movies, busy: { model.busy || model.review != nil }, refresh: {
+			await model.refresh()
+		})
 		.onDisappear { check?.cancel() }
 		.sheet(item: $model.review) { review in
 			if let first = review.movies.first {
