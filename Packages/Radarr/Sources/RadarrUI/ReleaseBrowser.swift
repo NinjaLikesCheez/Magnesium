@@ -61,7 +61,7 @@ struct ReleaseBrowser: View {
 		}
 		.navigationDestination(item: $model.selected) { id in
 			if let row = model.selectedItem, row.id == id {
-				ReleaseInspection(row: row, stale: model.isStale)
+				ReleaseInspection(row: row, stale: model.isStale, review: model.review)
 			} else {
 				ContentUnavailableView("Release no longer listed", systemImage: "magnifyingglass")
 			}
@@ -132,6 +132,7 @@ private struct ReleaseRow: View {
 private struct ReleaseInspection: View {
 	let row: ReleaseResult
 	let stale: Bool
+	let review: ReleaseReview.Model?
 	var body: some View {
 		List {
 			if stale { Label("Results may be outdated", systemImage: "exclamationmark.triangle") }
@@ -141,6 +142,11 @@ private struct ReleaseInspection: View {
 				if let reasons = row.rejections {
 					ForEach(reasons.indices, id: \.self) { Text(reasons[$0]) }
 				}
+			}
+			if let review {
+				ReleaseReview(model: review)
+			} else {
+				Text("Results changed. Return to the list and select a release again.")
 			}
 			Section("Release") {
 				if let name = row.quality?.quality?.name { LabeledContent("Quality", value: name) }

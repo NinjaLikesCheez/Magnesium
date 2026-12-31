@@ -53,6 +53,11 @@ import RadarrAPI
 			}
 		}
 	}
+
+	func invalidateActivity() {
+		revision = UUID()
+		queue?.invalidateActivity()
+	}
 }
 
 extension MovieHistory {
@@ -209,7 +214,7 @@ extension MovieHistory {
 				return
 			}
 			guard generation == session.generation else { return }
-			changes.revision = UUID()
+			changes.invalidateActivity()
 			// An unopened queue has no cache and loads on its first appearance.
 			let activeQueue = changes.queue
 			async let queue: Void? = activeQueue?.load()

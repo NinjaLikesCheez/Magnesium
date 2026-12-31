@@ -338,7 +338,7 @@ import Testing
 			 "size":5100000000,"ageMinutes":22.5,"protocol":"torrent","seeders":0,"leechers":null,
 			 "languages":[{"name":"English"}],"indexerFlags":["Freeleech"],"customFormatScore":-5,
 			 "customFormats":[{"name":"Stereo"}],"rejections":["Below cutoff"],"mappedMovieId":9},
-			 {"guid":"shared","indexerId":2,"title":"Orbit"},{"guid":"shared","indexerId":2}]
+			 {"guid":"shared","indexerId":2,"title":"Orbit"},{"guid":"shared","indexerId":2,"title":"Orbit"}]
 			"""
 		let spy = Spy(Data(raw.utf8))
 		let api = try client(spy)

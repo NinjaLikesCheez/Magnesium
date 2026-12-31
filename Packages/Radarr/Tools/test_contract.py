@@ -26,6 +26,22 @@ def rows(name):
 
 
 class ContractShapes:
+    def test_release_grab_contract(self):
+        spec = json.loads(self.spec.read_bytes())
+        self.assert_operation(spec, "post", "release", self.release_responses, "ReleaseResource")
+        fields = spec["components"]["schemas"]["ReleaseResource"]["properties"]
+        fixtures = (TOOLS / "ReleaseCapture.md").read_text().split("```json")
+        self.assertEqual(len(fixtures), 3, "Provide reports and reviewed requests")
+        reports, requests = (json.loads(block.split("```")[0]) for block in fixtures[1:])
+        self.assertEqual(len(requests), len(reports))
+        for report, body in zip(reports, requests):
+            self.assertTrue(body.keys() <= fields.keys())
+            expected = {key: report[key] for key in ("guid", "indexerId")}
+            expected["movieId"] = body["movieId"]
+            if report.get("mappedMovieId", body["movieId"]) != body["movieId"]:
+                expected.update(shouldOverride=True, quality=report["quality"], languages=report["languages"])
+            self.assertEqual(body, expected)
+
     def test_release_read_contract(self):
         spec = json.loads(self.spec.read_bytes())
         endpoint = spec["paths"]["/api/v3/release"]["get"]
