@@ -7,8 +7,13 @@ import Testing
 private actor QueueTransport: RadarrTransport {
 	var pages: [String?]
 	private(set) var requests: [String] = []
+	private(set) var writes: [URLRequest] = []
+	let writeStatus: Int
 	private var pause: AsyncStream<CheckedContinuation<Void, Never>>.Continuation?
-	init(_ pages: [String?]) { self.pages = pages }
+	init(_ pages: [String?], writeStatus: Int = 200) {
+		self.pages = pages
+		self.writeStatus = writeStatus
+	}
 
 	func suspendNextResponse() -> AsyncStream<CheckedContinuation<Void, Never>> {
 		let (stream, continuation) = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
@@ -19,7 +24,11 @@ private actor QueueTransport: RadarrTransport {
 	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
 		let url = try #require(request.url)
 		if url.lastPathComponent == "status" { return try await Probe().send(request) }
-		#expect(url.lastPathComponent == "queue")
+		if request.httpMethod == "GET" {
+			#expect(url.lastPathComponent == "queue")
+		} else {
+			writes.append(request)
+		}
 		requests.append(url.query ?? "")
 		guard !pages.isEmpty, let body = pages.removeFirst() else { throw URLError(.notConnectedToInternet) }
 		if let pause {
@@ -29,7 +38,8 @@ private actor QueueTransport: RadarrTransport {
 				pause.finish()
 			}
 		}
-		let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+		let status = request.httpMethod == "GET" ? 200 : writeStatus
+		let response = try #require(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil))
 		return (Data(body.utf8), response)
 	}
 }
@@ -55,7 +65,7 @@ private actor QueueTransport: RadarrTransport {
 		#expect(rows[6].messages == ["Check", "Match"])
 	}
 
-	@MainActor private func model(_ transport: QueueTransport) async throws -> MovieQueue.Model {
+	@MainActor private func model(_ transport: any RadarrTransport) async throws -> MovieQueue.Model {
 		let session = RadarrSession(installationID: UUID(), store: VaultDouble(), transport: transport)
 		let editor = ConnectionForm.Model(session: session)
 		editor.address = "https://server.invalid/movies"
@@ -92,6 +102,272 @@ private actor QueueTransport: RadarrTransport {
 		#expect(queue.nextPage == nil)
 		let requests = await transport.requests
 		#expect(requests.map { $0.contains("page=2&") } == [false, true, true, false, false])
+	}
+
+	@Test func eligibilityUsesPendingStatusAndClientCapability() throws {
+		let raw = """
+			[{"id":1,"movieId":7,"status":"delay"},
+			 {"id":2,"movieId":7,"status":"downloadClientUnavailable"},
+			 {"id":3,"movieId":7,"status":"paused","downloadId":"a","downloadClientHasPostImportCategory":true},
+			 {"id":4,"status":"completed","downloadId":"b"},
+			 {"id":5,"status":"future"},{"id":0,"status":"delay","movieId":7},
+			 {"id":6,"status":"delay","movieId":7,"downloadId":"c"}]
+			"""
+		let rows = try JSONDecoder().decode([QueueItem].self, from: Data(raw.utf8))
+		func eligible(_ action: QueueAction) -> [Int] { rows.filter { $0.supports(action) }.map(\.id) }
+		#expect(eligible(.grab) == [1, 2])
+		#expect(eligible(.remove(.init())) == [1, 2, 3])
+		#expect(eligible(.remove(.init(client: .delete))) == [3, 4])
+		#expect(eligible(.remove(.init(client: .category))) == [3])
+		#expect(eligible(.remove(.init(block: .block))) == [1, 2, 3])
+		#expect(eligible(.remove(.init(block: .replace))) == [3])
+	}
+
+	private let pending = #"{"id":1,"status":"delay","movieId":7,"title":"Harbor"}"#
+	private let other = #"{"id":2,"status":"delay","movieId":9,"title":"North"}"#
+	private let active = #"{"id":3,"status":"paused","downloadId":"sample","movieId":7}"#
+
+	private func page(_ entries: String...) -> String {
+		let records = entries.joined(separator: ",")
+		return #"{"page":1,"pageSize":2,"totalRecords":\#(entries.count),"records":[\#(records)]}"#
+	}
+
+	@Test @MainActor func blockWithoutReplacementDisclosesFailureOnlyForTrackedTargets() async throws {
+		let queue = try await model(QueueTransport([page(pending, active)]))
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let action = QueueAction.remove(.init(block: .block))
+		let mixed = review.preview(action, selection: [1, 3]).consequences
+		#expect(mixed.contains("marks tracked downloads as failed"))
+		#expect(mixed.contains("without requesting replacements"))
+		#expect(!mixed.contains("ignored"))
+		#expect(!review.preview(action, selection: [1]).consequences.contains("failed"))
+	}
+
+	private let related = #"{"id":4,"status":"downloadClientUnavailable","movieId":7,"title":"Harbor HD"}"#
+
+	@Test @MainActor func removalRevealsHiddenPendingReleaseWithoutAttributingAnOutcomeToIt() async throws {
+		// Radarr returns only the best pending release per movie, even during preflight.
+		let start = page(pending)
+		let transport = QueueTransport([start, start, "", page(related)])
+		let queue = try await model(transport)
+		await queue.load()
+		queue.selected = 1
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let action = QueueAction.remove(.init())
+		let preview = review.preview(action, selection: [1])
+		#expect(preview.collateral.isEmpty)
+		#expect(preview.consequences.contains("may also clear unselected pending releases"))
+		#expect(preview.consequences.contains("even those not shown"))
+
+		await review.confirm(action, selection: [1])
+
+		#expect(await transport.writes.map { $0.url?.lastPathComponent } == ["1"])
+		#expect(queue.items?.map(\.id) == [4])
+		#expect(queue.selectedItem == nil)
+		#expect(review.collateral.isEmpty)
+		#expect(review.results == [1: .absent])
+		#expect(review.results[1]?.rawValue == "No longer shown in the queue")
+	}
+
+	@Test(arguments: [QueueAction.grab, .remove(.init(block: .block))]) @MainActor
+	func individualReviewTracksUnselectedPendingReleasesWithoutSubmittingThem(action: QueueAction) async throws {
+		let start = page(pending, related)
+		let transport = QueueTransport([start, start, "", nil, page(), page(related)])
+		let queue = try await model(transport)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: [try #require(queue.items?.first)])
+		let preview = review.preview(action, selection: [1])
+		#expect(preview.targets.map(\.id) == [1])
+		#expect(preview.collateral.map(\.id) == [4])
+		#expect(preview.consequences.contains("unselected"))
+		await review.confirm(action, selection: [1])
+		#expect(review.collateral.map(\.id) == [4])
+		#expect(review.results == [1: .unknown, 4: .unknown])
+		await review.recheck()
+		#expect(review.results == [1: .absent, 4: .absent])
+		await review.recheck()
+		#expect(review.results == [1: .absent, 4: .present])
+		#expect(await transport.writes.map { $0.url?.lastPathComponent } == ["1"])
+	}
+
+	@Test @MainActor func bulkRemovalObservesOnlyRelatedPendingRowsOutsideTheRequest() async throws {
+		let first = page(pending, active).replacingOccurrences(of: "\"totalRecords\":2", with: "\"totalRecords\":4")
+		let last = page(related, other).replacingOccurrences(of: "\"page\":1", with: "\"page\":2")
+		let full = page(pending, active, related, other).replacingOccurrences(of: "\"pageSize\":2", with: "\"pageSize\":4")
+		let after = page(active, other).replacingOccurrences(of: "\"pageSize\":2", with: "\"pageSize\":4")
+		let transport = QueueTransport([first, last, full, "{}", after])
+		let queue = try await model(transport)
+		await queue.load()
+		await queue.load(page: 2)
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let action = QueueAction.remove(.init())
+		#expect(review.preview(action, selection: [1]).collateral.map(\.id) == [4])
+		#expect(review.preview(action, selection: [1, 4]).collateral.isEmpty)
+		#expect(review.preview(action, selection: [3]).collateral.isEmpty)
+		await review.confirm(action, selection: [1, 3])
+		#expect(review.results == [1: .absent, 3: .present, 4: .absent])
+		let writes = await transport.writes
+		#expect(writes.count == 1)
+		let body = try #require(writes.first?.httpBody)
+		#expect(try JSONDecoder().decode([String: [Int]].self, from: body) == ["ids": [1, 3]])
+	}
+
+	@Test @MainActor func preflightFindsNewCollateralAndDetectsReusedIDs() async throws {
+		let changed = related.replacingOccurrences(of: "Harbor HD", with: "West")
+		let transport = QueueTransport([page(pending, other), page(pending, related), "", page(changed)])
+		let queue = try await model(transport)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let action = QueueAction.remove(.init())
+		#expect(review.preview(action, selection: [1]).collateral.isEmpty)
+		await review.confirm(action, selection: [1])
+		#expect(review.results == [1: .absent, 4: .changed])
+		#expect(await transport.writes.count == 1)
+	}
+
+	@Test @MainActor func cancellationAndReusedIDsNeverWrite() async throws {
+		let transport = QueueTransport([page(pending), page(pending.replacingOccurrences(of: "Harbor", with: "West"))])
+		let queue = try await model(transport)
+		await queue.load()
+		let rows = try #require(queue.items)
+		let cancelled = QueueReview(queue: queue, rows: rows)
+		cancelled.cancel()
+		await cancelled.confirm(.grab, selection: [1])
+		#expect(await transport.requests.count == 1)
+		let review = QueueReview(queue: queue, rows: rows)
+		await review.confirm(.grab, selection: [1])
+		#expect(review.results == [1: .stale])
+		#expect(await transport.writes.isEmpty)
+	}
+
+	@Test @MainActor func mixedSelectionAndLostReplyRecheckWithoutReplay() async throws {
+		let start = page(pending, active)
+		let transport = QueueTransport([start, start, nil, nil, page(active)])
+		let queue = try await model(transport)
+		await queue.load()
+		queue.selected = 1
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let original = queue.session.activityRevision
+		await review.confirm(.grab, selection: [1, 3])
+		#expect(queue.session.activityRevision != original)
+		#expect(queue.activityItems == nil)
+		#expect(await transport.requests.count == 4)
+		#expect(review.results == [1: .unknown, 3: .ineligible])
+		#expect(review.reply == .uncertain)
+		#expect(review.problem != nil)
+		#expect(queue.failedPage == 1)
+		await review.confirm(.grab, selection: [1])
+		await review.recheck()
+		#expect(review.results == [1: .absent, 3: .ineligible])
+		#expect(review.reply == .uncertain)
+		#expect(queue.selected == 1 && queue.selectedItem == nil)
+		#expect(queue.failedPage == nil)
+		#expect(await transport.writes.map { $0.url?.lastPathComponent } == ["1"])
+	}
+
+	@Test(arguments: [200, 404, 405]) @MainActor
+	func historyInvalidationSurvivesFailedReadback(status: Int) async throws {
+		let start = page(active)
+		let transport = QueueTransport([start, start, "", nil], writeStatus: status)
+		let queue = try await model(transport)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let history = queue.session.historyChanges.revision
+		await review.confirm(.remove(.init(block: .block)), selection: [3])
+		#expect((history != queue.session.historyChanges.revision) == (status == 200))
+		#expect(await transport.writes.count == 1)
+	}
+
+	@Test(arguments: [QueueAction.grab, .remove(.init(block: .block))]) @MainActor
+	func uncertainWriteInvalidatesAffectedListsOnlyOnce(action: QueueAction) async throws {
+		let start = page(pending)
+		let queue = try await model(QueueTransport([start, start, nil, nil, page()]))
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let history = queue.session.historyChanges.revision
+		await review.confirm(action, selection: [1])
+		#expect(review.reply == .uncertain)
+		#expect(history != queue.session.historyChanges.revision)
+		let revised = queue.session.historyChanges.revision
+		await review.recheck()
+		#expect(revised == queue.session.historyChanges.revision)
+	}
+
+	@Test @MainActor func bulkSuccessDoesNotAssumeEveryEntryDisappeared() async throws {
+		let start = page(pending, other)
+		let transport = QueueTransport([start, start, "{}", page(other)])
+		let queue = try await model(transport)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		await review.confirm(.remove(.init()), selection: [1, 2])
+		#expect(review.reply == .accepted)
+		#expect(review.results == [1: .absent, 2: .present])
+		#expect(queue.items?.map(\.id) == [2])
+		#expect(await transport.writes.map { $0.url?.lastPathComponent } == ["bulk"])
+	}
+
+	@Test @MainActor func bulkGrabCanPartiallySucceedBefore404() async throws {
+		let start = page(pending, other)
+		let transport = QueueTransport([start, start, "", page(other)], writeStatus: 404)
+		let queue = try await model(transport)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		await review.confirm(.grab, selection: [1, 2])
+		#expect(review.reply == .uncertain)
+		#expect(review.results == [1: .absent, 2: .present])
+		#expect(await transport.writes.count == 1)
+	}
+
+	@Test @MainActor func ambiguousTrackedDownloadOrQueueIDStopsClientDeletion() async throws {
+		for collision in [active, active.replacingOccurrences(of: "\"id\":3", with: "\"id\":4")] {
+			let transport = QueueTransport([page(active), page(active, collision)])
+			let queue = try await model(transport)
+			await queue.load()
+			let review = QueueReview(queue: queue, rows: try #require(queue.items))
+			await review.confirm(.remove(.init(client: .delete)), selection: [3])
+			#expect(await transport.writes.isEmpty)
+			#expect(review.reply == .none)
+		}
+	}
+
+	@Test @MainActor func invalidatedRecheckCannotReportAnOldQueueOutcome() async throws {
+		let start = page(pending)
+		let transport = QueueTransport([start, start, "", start, start, page()])
+		let queue = try await model(transport)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		await review.confirm(.remove(.init()), selection: [1])
+		try #require(review.results == [1: .present])
+
+		var pendingRead = await transport.suspendNextResponse().makeAsyncIterator()
+		let recheck = Task { await review.recheck() }
+		let response = try #require(await pendingRead.next())
+		await queue.load()
+		await queue.load()
+		#expect(await transport.requests.count == 5)
+		response.resume()
+		await recheck.value
+
+		#expect(review.results == [1: .unknown])
+		#expect(queue.items?.isEmpty == true)
+		#expect(queue.failedPage == nil)
+		#expect(await transport.requests.count == 6)
+		#expect(await transport.writes.count == 1)
+	}
+
+	@Test @MainActor func replacingInstallationDuringPreflightPreventsDispatch() async throws {
+		let transport = QueueTransport([page(pending), page(pending)])
+		let queue = try await model(transport)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		var pendingRead = await transport.suspendNextResponse().makeAsyncIterator()
+		let submission = Task { await review.confirm(.grab, selection: [1]) }
+		let response = try #require(await pendingRead.next())
+		queue.session.invalidateForRemoval(removed: true)
+		response.resume()
+		await submission.value
+		#expect(await transport.writes.isEmpty)
 	}
 
 	@Test @MainActor func filtersLeaveMissingAndConflictingMatchesInspectable() throws {
@@ -229,5 +505,232 @@ private actor QueueTransport: RadarrTransport {
 		await queue.load(page: 2)
 		#expect(queue.items?.map(\.id) == [2])
 		#expect(queue.nextPage == nil)
+	}
+
+	@Test @MainActor func changedOutputBytesPreventRemoval() async throws {
+		func row(_ path: String) -> String {
+			page(#"{"id":3,"status":"paused","movieId":7,"downloadId":"sample","outputPath":"\#(path)"}"#)
+		}
+		let spy = QueueTransport([row("/Caf\u{e9}"), row("/Cafe\u{301}")])
+		let queue = try await model(spy)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		await review.confirm(.remove(.init(client: .delete)), selection: [3])
+		#expect(review.results == [3: .stale])
+		#expect(await spy.writes.isEmpty)
+		#expect(queue.session.commands.uncertainRemovals.isEmpty)
+	}
+
+	@Test(arguments: [true, false]) @MainActor
+	func unresolvedRemovalRequiresAcknowledgement(lost: Bool) async throws {
+		let start = page(active)
+		let spy = QueueTransport([start, start, lost ? nil : "", nil])
+		let queue = try await model(spy)
+		await queue.load()
+		let rows = try #require(queue.items)
+		let commands = queue.session.commands
+		let review = QueueReview(queue: queue, rows: rows)
+		var waiting = await spy.suspendNextResponse().makeAsyncIterator()
+		let submit = Task { await review.confirm(.remove(.init()), selection: [3]) }
+		let gate = try #require(await waiting.next())
+		let competing = CommandJobs.QueueRemoval(id: UUID(), rows: rows)
+		#expect(!commands.reserve(competing))
+		gate.resume()
+		await submit.value
+		#expect(review.reply == (lost ? .uncertain : .accepted))
+		let retry = QueueReview(queue: queue, rows: rows)
+		await retry.confirm(.remove(.init()), selection: [3])
+		#expect(retry.results == [3: .busy])
+		#expect(await spy.writes.count == 1)
+		let unresolved = try #require(commands.uncertainRemovals.first)
+		commands.acknowledge(unresolved)
+		#expect(commands.reserve(competing))
+		commands.finish(competing, submitted: [], unresolved: [])
+	}
+
+	@Test @MainActor func invalidationDuringCredentialStopsBulkRemoval() async throws {
+		let start = page(pending, other)
+		let spy = QueueTransport([start, start, page()])
+		let queue = try await model(spy)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let tick = ManualTick()
+		queue.session.mutationCredentialWait = { await tick.wait() }
+		let submit = Task {
+			defer { tick.ticks.continuation.finish() }
+			await review.confirm(.remove(.init()), selection: [1, 2])
+		}
+		let gate = try await tick.next()
+		queue.session.mutationCredentialWait = nil
+		queue.invalidateActivity()
+		gate.resume()
+		await submit.value
+		#expect(await spy.writes.isEmpty)
+		#expect(review.reply == .none)
+		#expect(review.results == [1: .notSent, 2: .notSent])
+	}
+
+	@Test(arguments: [false, true]) @MainActor
+	func replacingConnectionDuringBulkRemoval(afterDispatch: Bool) async throws {
+		let start = page(pending, other)
+		let spy = QueueTransport([start, start, "{}"])
+		let queue = try await model(spy)
+		let session = queue.session
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let editor = ConnectionForm.Model(session: session)
+		editor.address = "https://replacement.invalid/movies"
+		editor.secret = UUID().uuidString
+		await editor.test()
+		let tick = ManualTick()
+		session.mutationCredentialWait = { await tick.wait() }
+		let action = QueueAction.remove(.init(block: .block))
+		let task = Task {
+			defer { tick.ticks.continuation.finish() }
+			await review.confirm(action, selection: [1, 2])
+		}
+		var gate = try await tick.next()
+		if afterDispatch {
+			var pendingWrite = await spy.suspendNextResponse().makeAsyncIterator()
+			gate.resume()
+			gate = try #require(await pendingWrite.next())
+		}
+		session.mutationCredentialWait = nil
+		#expect(editor.save())
+		let history = session.historyChanges.revision
+		gate.resume()
+		await task.value
+		await review.recheck()
+		await review.confirm(action, selection: [1, 2])
+		#expect(review.reply == (afterDispatch ? .uncertain : .none))
+		let outcome: QueueReview.Result = afterDispatch ? .unknown : .notSent
+		#expect(review.results == [1: outcome, 2: outcome])
+		#expect(session.historyChanges.revision == history)
+		#expect(await spy.writes.count == (afterDispatch ? 1 : 0))
+	}
+}
+
+extension QueueTests {
+	@Test(arguments: [QueueAction.grab, .remove(.init())]) @MainActor
+	func competingModelsReservePendingMovieBeforePreflight(action: QueueAction) async throws {
+		let start = page(pending, related)
+		let transport = QueueTransport([start, start, start, "", page()])
+		let queue = try await model(transport)
+		let sibling = MovieQueue.Model(session: queue.session, pageSize: 2)
+		await queue.load()
+		await sibling.load()
+		let first = QueueReview(queue: queue, rows: try #require(queue.items))
+		let rows = try #require(sibling.items)
+		var gate = await transport.suspendNextResponse().makeAsyncIterator()
+		let task = Task { await first.confirm(action, selection: [1]) }
+		let resume = try #require(await gate.next())
+		for competing in [QueueAction.grab, .remove(.init())] {
+			for id in [1, 4] {
+				let rival = QueueReview(queue: sibling, rows: rows)
+				await rival.confirm(competing, selection: [id])
+				#expect(rival.results == [id: .busy])
+			}
+		}
+		#expect(await transport.requests.count == 3)
+		resume.resume()
+		await task.value
+		#expect(first.results == [1: .absent, 4: .absent])
+		#expect(await transport.writes.count == 1)
+		#expect(queue.session.commands.uncertainRemovals.isEmpty)
+	}
+
+	@Test @MainActor func lostReplyReservesOnlySubmittedRowsUntilAbsence() async throws {
+		let transport = QueueTransport([page(active, pending), page(pending), nil, nil, page()])
+		let queue = try await model(transport)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		await review.confirm(.remove(.init()), selection: [1, 3])
+		#expect(review.reply == .uncertain)
+		#expect(review.results == [1: .unknown, 3: .stale])
+		let commands = queue.session.commands
+		#expect(commands.uncertainRemovals.flatMap(\.rows).map(\.id) == [1])
+		#expect(!commands.sourceBusy(ImportSourceReservation(downloadID: "sample", paths: ["/Inbox"])))
+		await review.recheck()
+		#expect(review.results == [1: .absent, 3: .stale])
+		#expect(commands.uncertainRemovals.isEmpty)
+		#expect(await transport.writes.count == 1)
+	}
+
+	@Test(arguments: [false, true]) @MainActor
+	func readbackReleasesAbsentRowsEvenAfterLostReply(lost: Bool) async throws {
+		let start = page(active, other)
+		let transport = QueueTransport([start, start, lost ? nil : "{}", page(active)])
+		let queue = try await model(transport)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		await review.confirm(.remove(.init()), selection: [2, 3])
+		#expect(review.results == [2: .absent, 3: .present])
+		let commands = queue.session.commands
+		#expect(commands.uncertainRemovals.flatMap(\.rows).map(\.id) == [3])
+		#expect(commands.sourceBusy(ImportSourceReservation(downloadID: "sample", paths: ["/Inbox"])))
+		#expect(await transport.writes.count == 1)
+	}
+}
+
+private actor DownloadConflictTransport: RadarrTransport {
+	private(set) var writes: [String] = []
+
+	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+		let url = try #require(request.url)
+		if url.lastPathComponent == "status" { return try await Probe().send(request) }
+		let body: String
+		switch (request.httpMethod, url.lastPathComponent) {
+		case ("GET", "history"):
+			body = """
+				{"page":1,"pageSize":2,"totalRecords":1,"records":[
+				{"id":9,"movieId":7,"movie":{"id":7},"downloadId":"ABC","eventType":"grabbed"}]}
+				"""
+		case ("GET", "queue"):
+			body = """
+				{"page":1,"pageSize":2,"totalRecords":1,"records":[
+				{"id":3,"movieId":7,"status":"paused","downloadId":"abc"}]}
+				"""
+		default:
+			writes.append(url.path)
+			body = "{}"
+		}
+		let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+		return (Data(body.utf8), response)
+	}
+}
+
+extension QueueTests {
+	@Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+	func sameDownloadExcludesCompetingWriteDuringCredentials(historyFirst: Bool) async throws {
+		let spy = DownloadConflictTransport()
+		let queue = try await model(spy)
+		let history = MovieHistory.Model(session: queue.session, pageSize: 2)
+		await queue.load()
+		await history.load()
+		let event = try #require(history.items?.first)
+		try #require(history.canMark(event.id))
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let action = QueueAction.remove(.init(block: .block))
+		let tick = ManualTick()
+		queue.session.mutationCredentialWait = { await tick.wait() }
+		let first = Task {
+			defer { tick.ticks.continuation.finish() }
+			if historyFirst { await history.markFailed(event) } else { await review.confirm(action, selection: [3]) }
+		}
+		let gate = try await tick.next()
+		queue.session.mutationCredentialWait = nil
+		if historyFirst {
+			await review.confirm(action, selection: [3])
+			#expect(review.results == [3: .busy])
+		} else {
+			#expect(!history.canMark(event.id))
+			await history.markFailed(event)
+			#expect(history.outcome(event.id) == nil)
+		}
+		#expect(await spy.writes.isEmpty)
+		gate.resume()
+		await first.value
+		let endpoint = historyFirst ? "history/failed/9" : "queue/3"
+		#expect(await spy.writes == ["/movies/api/v3/\(endpoint)"])
 	}
 }

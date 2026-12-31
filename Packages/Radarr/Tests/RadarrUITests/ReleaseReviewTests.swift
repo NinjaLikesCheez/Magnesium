@@ -117,6 +117,34 @@ private actor GrabTransport: RadarrTransport {
 		return review
 	}
 
+	@Test func grabDuringQueuePreflightDefersActivityWithoutUsingTheOldSnapshot() async throws {
+		let spy = GrabTransport(200, queueStatus: "delay")
+		let connection = try await session(spy)
+		let queue = MovieQueue.Model(session: connection)
+		await queue.load()
+		let action = QueueReview(queue: queue, rows: try #require(queue.items))
+		let browser = ReleaseBrowser.Model(session: connection)
+		await browser.load(.movie(8))
+		browser.selected = browser.items?.first?.id
+		let review = try #require(browser.review)
+		await review.loadMovies()
+		let confirmation = try #require(review.confirmation)
+		var suspended = await spy.suspendQueue().makeAsyncIterator()
+		let submission = Task { await action.confirm(.grab, selection: [1]) }
+		let response = try #require(await suspended.next())
+		await review.submit(confirmation)
+		await review.checkActivity()
+		#expect(review.attempt?.state == .accepted)
+		#expect(review.attempt?.queueMatch == nil)
+		#expect(await spy.reads.filter { $0 == "queue" }.count == 2)
+		response.resume()
+		await submission.value
+		#expect(action.reply == .none)
+		#expect(queue.items?.first?.status == "downloading")
+		#expect(await spy.reads.filter { $0 == "queue" }.count == 3)
+		#expect(await spy.writes.count == 1)
+	}
+
 	@Test(.timeLimit(.minutes(1)), arguments: [false, true])
 	func supersededQueueReadIsNotEvidence(cancelReplacement: Bool) async throws {
 		let spy = GrabTransport(0)

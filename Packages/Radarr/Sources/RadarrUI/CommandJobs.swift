@@ -55,9 +55,64 @@ struct CommandJob: Identifiable, Equatable {
 
 	init(session: RadarrSession) { self.session = session }
 
+	struct QueueRemoval: Identifiable {
+		let id: UUID
+		var rows: [QueueItem]
+		var pendingMovies: Set<Int> { Set(rows.filter(\.pendingRelease).compactMap(\.matchedID)) }
+		var uncertain = false
+		func sources(for ids: Set<Int>? = nil) -> [ImportSourceReservation] {
+			rows.compactMap { row in
+				guard !row.pendingRelease else { return nil }
+				if let ids, !ids.contains(row.id) { return nil }
+				return ImportSourceReservation(downloadID: row.downloadId, paths: [row.outputPath])
+			}
+		}
+	}
+	private var removals: [UUID: QueueRemoval] = [:]
+	var uncertainRemovals: [QueueRemoval] { removals.values.filter(\.uncertain) }
+
+	func sourceBusy(_ source: ImportSourceReservation) -> Bool {
+		if removals.values.contains(where: { $0.sources().contains(where: source.conflicts) }) { return true }
+		return false
+	}
+
+	func removalBusy(for event: HistoryEvent) -> Bool {
+		let download = ImportSourceReservation(downloadID: event.downloadId, paths: [])
+		return removals.values.contains { $0.sources().contains(where: download.conflicts) }
+	}
+
+	func reserve(_ removal: QueueRemoval) -> Bool {
+		// A pending action can clear other releases for the movie, including hidden ones.
+		let movies = removal.pendingMovies
+		let ids = Set(removal.rows.map(\.id))
+		guard !removals.values.contains(where: { existing in
+			!movies.isDisjoint(with: existing.pendingMovies) || existing.rows.contains { ids.contains($0.id) }
+		}), !removal.sources().contains(where: { sourceBusy($0) }) else { return false }
+		if !removal.rows.isEmpty { removals[removal.id] = removal }
+		return true
+	}
+
+	func finish(_ removal: QueueRemoval, submitted _: Set<Int>, unresolved: Set<Int>) {
+		retainUnresolved(removal.id, ids: unresolved)
+	}
+
+	// Rechecks may shrink a reservation, never restore dismissed or previously resolved rows.
+	func retainUnresolved(_ id: UUID, ids: Set<Int>) {
+		guard var removal = removals[id] else { return }
+		removal.rows.removeAll { !ids.contains($0.id) }
+		removal.uncertain = true
+		removals[id] = removal.rows.isEmpty ? nil : removal
+	}
+
+	func acknowledge(_ removal: QueueRemoval) {
+		guard removals[removal.id]?.uncertain == true else { return }
+		removals[removal.id] = nil
+	}
+
 	func invalidate() {
 		session = nil
 		jobs.removeAll()
+		removals.removeAll()
 		reads.removeAll()
 	}
 

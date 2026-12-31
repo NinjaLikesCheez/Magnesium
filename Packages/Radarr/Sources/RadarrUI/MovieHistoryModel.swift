@@ -6,15 +6,41 @@ import RadarrAPI
 @MainActor @Observable final class HistoryChanges {
 	enum Outcome { case sending, accepted, uncertain }
 	var outcomes: [Int: Outcome] = [:]
+	private(set) var unresolved: [Int: HistoryEvent] = [:]
 	private var pending: [UUID: HistoryEvent] = [:]
 	private var predecessors: [UUID: Set<Int>] = [:]
 	private(set) var ambiguous = Set<UUID>()
 	private(set) var superseded = Set<Int>()
 	var revision = UUID()
+	// History-only refreshes must not revoke queue writes. The weak queue is just the read-back target.
+	private(set) var activityRevision = UUID()
 	@ObservationIgnored weak var queue: MovieQueue.Model?
 
 	func isPending(_ event: HistoryEvent) -> Bool {
 		pending.values.contains { $0.sameDownload(as: event) }
+			|| unresolvedConflict(with: [ImportSourceReservation(downloadID: event.downloadId, paths: [])])
+	}
+
+	// Match the download independently of movie attribution. No path is known from History.
+	func conflicts(with sources: [ImportSourceReservation], reportsFailure: Bool = true) -> Bool {
+		if reportsFailure && unresolvedConflict(with: sources) { return true }
+		return pending.values.contains { event in
+			let download = ImportSourceReservation(downloadID: event.downloadId, paths: [])
+			return sources.contains(where: download.conflicts)
+		}
+	}
+
+	private func unresolvedConflict(with sources: [ImportSourceReservation]) -> Bool {
+		unresolved.values.contains { event in
+			let download = ImportSourceReservation(downloadID: event.downloadId, paths: [])
+			return sources.contains(where: download.conflicts)
+		}
+	}
+
+	// Release only the cross-action exclusion. Never make this grab replayable.
+	func acknowledge(_ event: HistoryEvent) {
+		guard unresolved[event.id]?.matchesGrab(event) == true else { return }
+		unresolved[event.id] = nil
 	}
 
 	func reserve(_ event: HistoryEvent) -> UUID {
@@ -30,6 +56,7 @@ import RadarrAPI
 
 	func finish(_ attempt: UUID) {
 		guard let event = pending.removeValue(forKey: attempt) else { return }
+		if outcomes[event.id] == .uncertain { unresolved[event.id] = event }
 		predecessors[attempt] = nil
 		ambiguous.remove(attempt)
 		if outcomes[event.id] == .sending { outcomes[event.id] = nil }
@@ -54,9 +81,10 @@ import RadarrAPI
 		}
 	}
 
-	func invalidateActivity() {
+	func invalidateActivity(excluding writer: MovieQueue.Model? = nil) {
 		revision = UUID()
-		queue?.invalidateActivity()
+		activityRevision = UUID()
+		if queue !== writer { queue?.invalidateActivity() }
 	}
 }
 
@@ -148,9 +176,20 @@ extension MovieHistory {
 			generation == session.generation ? session.historyChanges.outcomes[id] : nil
 		}
 
+		var unresolvedFailures: [HistoryEvent] {
+			guard generation == session.generation else { return [] }
+			return session.historyChanges.unresolved.values.filter { movieID == nil || $0.movieId == movieID }
+				.sorted { $0.id > $1.id }
+		}
+
+		func acknowledge(_ event: HistoryEvent) {
+			guard generation == session.generation else { return }
+			session.historyChanges.acknowledge(event)
+		}
+
 		func canMark(_ id: Int) -> Bool {
 			guard outcome(id) == nil, let grab = eligibleGrab(id) else { return false }
-			return !session.historyChanges.isPending(grab)
+			return !session.historyChanges.isPending(grab) && !session.commands.removalBusy(for: grab)
 		}
 
 		private func eligibleGrab(_ id: Int) -> HistoryEvent? {
@@ -166,9 +205,10 @@ extension MovieHistory {
 
 		func markFailed(_ event: HistoryEvent) async {
 			guard !Task.isCancelled, outcome(event.id) == nil, !session.historyChanges.isPending(event),
-				eligibleGrab(event.id)?.matchesGrab(event) == true else { return }
+				!session.commands.removalBusy(for: event), eligibleGrab(event.id)?.matchesGrab(event) == true else { return }
 			let changes = session.historyChanges
 			let validatedRevision = changes.revision
+			let activity = session.activityRevision
 			let attempt = changes.reserve(event)
 			problem = nil
 			// Reserve the event across both timelines while checking for changes made outside this session.
@@ -191,9 +231,10 @@ extension MovieHistory {
 			}
 			do {
 				// Credentials can suspend while a refresh supersedes the validated grab.
-				try await session.withMutation(isCurrent: {
+				try await session.withMutation(activity: activity, isCurrent: {
 					changes.revision == validatedRevision && self.outcome(event.id) == .sending
 						&& changes.authorizes(attempt, for: event)
+						&& !self.session.commands.removalBusy(for: event)
 						&& self.eligibleGrab(event.id)?.matchesGrab(event) == true
 				}, { try await $0.markFailed(historyID: event.id) })
 				changes.outcomes[event.id] = .accepted

@@ -8,7 +8,7 @@ import Testing
 private actor CommandSpy: RadarrTransport {
 	enum Reply: Sendable {
 		case status(String, result: String = "unknown", movieIDs: [Int] = [5])
-		case http(Int), timeout, emptyPage
+		case http(Int), timeout, emptyPage, pendingPage
 		case queuedMissingSearch
 	}
 
@@ -37,6 +37,11 @@ private actor CommandSpy: RadarrTransport {
 		let code: Int
 		let body: String
 		switch reply {
+		case .pendingPage:
+			code = 200
+			body = #"""
+			{"page":1,"pageSize":50,"totalRecords":1,"records":[{"id":1,"movieId":5,"status":"delay"}]}
+			"""#
 		case .emptyPage:
 			code = 200
 			body = #"{"page":1,"pageSize":50,"totalRecords":0,"records":[]}"#
@@ -58,7 +63,7 @@ private actor CommandSpy: RadarrTransport {
 	}
 }
 
-private struct ManualTick: Sendable {
+struct ManualTick: Sendable {
 	let ticks = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
 
 	func wait() async {
@@ -175,6 +180,60 @@ private struct ManualTick: Sendable {
 		#expect(wanted.movies?.isEmpty == true)
 		#expect(queue.items?.isEmpty == true)
 		#expect(await spy.calls == ["GET missing", "GET queue", "POST command", "GET missing", "GET queue"])
+	}
+
+	@Test(arguments: [true, false])
+	func searchCompletingDuringQueuePreflightPreventsSubmission(entryPresent: Bool) async throws {
+		let tick = ManualTick()
+		let spy = CommandSpy(
+			[.pendingPage, entryPresent ? .pendingPage : .emptyPage, .status("completed"), .emptyPage],
+			pauseAt: 2, pause: tick.wait)
+		let session = try await configured(spy)
+		let queue = MovieQueue.Model(session: session)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let submission = Task {
+			defer { tick.ticks.continuation.finish() }
+			await review.confirm(.remove(.init()), selection: [1])
+		}
+		let response = try await tick.next()
+		await session.commands.submit(request)
+		await queue.refreshAfterSearch()
+		#expect(queue.needsSearchRefresh)
+		#expect(await spy.calls == ["GET queue", "GET queue", "POST command"])
+		response.resume()
+		await submission.value
+		#expect(review.results == [1: .notSent])
+		#expect(review.reply == .none)
+		#expect(queue.items?.isEmpty == true)
+		#expect(!queue.needsSearchRefresh)
+		await queue.refreshAfterSearch()
+		#expect(await spy.calls == ["GET queue", "GET queue", "POST command", "GET queue"])
+	}
+
+	@Test func searchCompletingDuringQueueReconciliationLeavesOutcomeUnknown() async throws {
+		let tick = ManualTick()
+		let spy = CommandSpy(
+			[.pendingPage, .pendingPage, .http(200), .emptyPage, .status("completed"), .pendingPage],
+			pauseAt: 4, pause: tick.wait)
+		let session = try await configured(spy)
+		let queue = MovieQueue.Model(session: session)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let submission = Task {
+			defer { tick.ticks.continuation.finish() }
+			await review.confirm(.remove(.init()), selection: [1])
+		}
+		let response = try await tick.next()
+		await session.commands.submit(request)
+		#expect(queue.needsSearchRefresh)
+		response.resume()
+		await submission.value
+
+		#expect(review.reply == .accepted)
+		#expect(review.results == [1: .unknown])
+		#expect(queue.activityItems?.map(\.id) == [1])
+		#expect(await spy.calls == ["GET queue", "GET queue", "DELETE 1", "GET queue", "POST command", "GET queue"])
 	}
 
 	@Test func duplicateTapAndCancellationDuringSubmissionNeverIssueAnotherWrite() async throws {

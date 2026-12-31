@@ -126,15 +126,27 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 		return try await perform(connection, operation)
 	}
 
+	struct ActivityRevision: Equatable {
+		let commands: UUID
+		let localActivity: UUID
+	}
+
+	var activityRevision: ActivityRevision {
+		ActivityRevision(commands: commands.refreshID, localActivity: historyChanges.activityRevision)
+	}
+
 	@ObservationIgnored var mutationCredentialWait: (@Sendable () async -> Void)?
 
 	/// Preserve accepted or uncertain writes even if the initiating view disappeared.
 	func withMutation<Value: Sendable>(
-		isCurrent: @escaping @MainActor @Sendable () -> Bool = { true },
+		activity: ActivityRevision? = nil, isCurrent: @escaping @MainActor @Sendable () -> Bool = { true },
 		_ operation: @escaping @Sendable (RadarrClient) async throws -> Value
 	) async throws -> Value {
 		guard let connection else { throw RadarrError.invalidKey }
-		return try await perform(connection, authorizeWrite: isCurrent, operation)
+		return try await perform(connection, authorizeWrite: { [weak self] in
+			guard let self, isCurrent() else { return false }
+			return activity == nil || activity == self.activityRevision
+		}, operation)
 	}
 
 	fileprivate func perform<Value: Sendable>(
