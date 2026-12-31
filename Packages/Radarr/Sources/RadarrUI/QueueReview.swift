@@ -127,7 +127,7 @@ extension QueueItem {
 		guard results.values.contains(.notSent) else { return }
 		let commands = queue.session.commands
 		let removal = CommandJobs.QueueRemoval(id: reservationID, rows: chosen.filter { results[$0.id] == .notSent })
-		guard commands.reserve(removal) else {
+		guard !queue.session.historyChanges.conflicts(with: removal.sources()), commands.reserve(removal) else {
 			for row in chosen where results[row.id] == .notSent { results[row.id] = .busy }
 			return
 		}
@@ -135,10 +135,11 @@ extension QueueItem {
 			let affected: Set<Int> = reply == .accepted || reply == .uncertain ? submitted : []
 			commands.finish(removal, submitted: affected, unresolved: affected.filter { results[$0] != .absent })
 		}
-		await withReview { await submit(action, chosen: chosen, selection: selection) }
+		await withReview { await submit(action, removal: removal, selection: selection) }
 	}
 
-	private func submit(_ action: QueueAction, chosen: [QueueItem], selection: Set<Int>) async {
+	private func submit(_ action: QueueAction, removal: CommandJobs.QueueRemoval, selection: Set<Int>) async {
+		let chosen = removal.rows
 		let activity = queue.session.activityRevision
 		guard let snapshot = await refresh(), queue.current, !cancelled else { return }
 		for row in chosen where results[row.id] == .notSent {
@@ -153,10 +154,13 @@ extension QueueItem {
 		collateral = relatedPending(to: chosen.filter { submitted.contains($0.id) }, excluding: selection)
 		// Keep invalidation scoped to the connection that dispatched the write.
 		let history = queue.session.historyChanges
+		let sources = removal.sources(for: submitted)
 		let blocklist = queue.session.blocklistChanges
 		do {
 			try await queue.session.withMutation(
-				activity: activity, isCurrent: { self.queue.actionIsCurrent && !self.cancelled },
+				activity: activity, isCurrent: {
+					self.queue.actionIsCurrent && !self.cancelled && !history.conflicts(with: sources)
+				},
 				{ [submitted] client in try await client.applyQueueAction(action, ids: submitted) }
 			)
 			reply = .accepted
