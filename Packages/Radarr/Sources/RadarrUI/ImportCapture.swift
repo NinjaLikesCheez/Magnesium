@@ -27,7 +27,7 @@
 		}
 	}
 
-	// Open Solar Orchard or inspect /Inbox, then tap Scan and Import… and stop at the warning.
+	// Inspect the folder /Inbox, then tap Scan and Import… and stop at the warning.
 	#Preview("Import · scan confirmation") { ImportCapture() }
 
 	private struct ImportCaptureTransport: RadarrTransport {

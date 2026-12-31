@@ -65,17 +65,15 @@ struct ImportInspection: View {
 				case .folder(let path): Text(verbatim: path)
 				case .download(let item):
 					Text(verbatim: item.heading)
-					if DownloadScan(model.source) == nil {
-						Text("Only completed downloads with an available output path can be scanned. Check Queue for updates.")
-					}
+					Text("Preview only. Scanning the download folder could import or delete unrelated files.")
 				}
-				Toggle("Hide Existing Files", isOn: $model.filterExistingFiles).disabled(model.checking)
+				Toggle("Hide Existing Files", isOn: $model.filterExistingFiles)
 				if model.loading {
 					ProgressView("Inspecting files…")
 				} else {
 					Button(model.stale ? "Preview may be outdated. Retry" : "Refresh Preview", systemImage: "arrow.clockwise") {
 						retry = UUID()
-					}.disabled(model.checking)
+					}
 				}
 			} header: {
 				Text(verbatim: name).textCase(nil)
@@ -95,9 +93,8 @@ struct ImportInspection: View {
 			}
 			if let job = model.job {
 				ScanStatus(job: job, commands: model.commands)
-			} else if model.checking {
-				ProgressView("Checking scan target…")
-			} else if let scan = model.scan {
+			}
+			if let scan = model.scan {
 				Section {
 					Button("Scan and Import…", role: .destructive) { approval = scan }
 				} footer: {

@@ -65,7 +65,7 @@ private actor QueueTransport: RadarrTransport {
 		#expect(rows[6].messages == ["Check", "Match"])
 	}
 
-	@MainActor private func model(_ transport: QueueTransport) async throws -> MovieQueue.Model {
+	@MainActor private func model(_ transport: any RadarrTransport) async throws -> MovieQueue.Model {
 		let session = RadarrSession(installationID: UUID(), store: VaultDouble(), transport: transport)
 		let editor = ConnectionForm.Model(session: session)
 		editor.address = "https://server.invalid/movies"
@@ -360,6 +360,47 @@ private actor QueueTransport: RadarrTransport {
 		#expect(await transport.writes.count == 1)
 	}
 
+	@Test(arguments: [false, true]) @MainActor
+	func replacingConnectionDuringBulkRemoval(afterDispatch: Bool) async throws {
+		let start = page(pending, other)
+		let spy = ImportSpy([(200, start), (200, start), (200, "{}")])
+		let queue = try await model(spy)
+		let session = queue.session
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let editor = ConnectionForm.Model(session: session)
+		editor.address = "https://replacement.invalid/movies"
+		editor.secret = UUID().uuidString
+		await editor.test()
+		let tick = ManualTick()
+		if afterDispatch {
+			await spy.suspendNext("DELETE bulk", tick: tick)
+		} else {
+			session.mutationCredentialWait = { await tick.wait() }
+		}
+		let action = QueueAction.remove(.init(block: .block))
+		let task = Task {
+			defer { tick.ticks.continuation.finish() }
+			await review.confirm(action, selection: [1, 2])
+		}
+		let gate = try await tick.next()
+		session.mutationCredentialWait = nil
+		#expect(editor.save())
+		let history = session.historyChanges.revision
+		let blocklist = session.blocklistChanges.revision
+		gate.resume()
+		await task.value
+		await review.recheck()
+		await review.confirm(action, selection: [1, 2])
+		#expect(review.reply == (afterDispatch ? .uncertain : .none))
+		let outcome: QueueReview.Result = afterDispatch ? .unknown : .notSent
+		#expect(review.results == [1: outcome, 2: outcome])
+		#expect(session.historyChanges.revision == history)
+		#expect(session.blocklistChanges.revision == blocklist)
+		let expected = ["GET queue", "GET queue"] + (afterDispatch ? ["DELETE bulk"] : [])
+		#expect(await spy.calls == expected)
+	}
+
 	@Test @MainActor func replacingInstallationDuringPreflightPreventsDispatch() async throws {
 		let transport = QueueTransport([page(pending), page(pending)])
 		let queue = try await model(transport)
@@ -509,5 +550,130 @@ private actor QueueTransport: RadarrTransport {
 		await queue.load(page: 2)
 		#expect(queue.items?.map(\.id) == [2])
 		#expect(queue.nextPage == nil)
+	}
+
+	@Test @MainActor func changedOutputBytesPreventRemoval() async throws {
+		func row(_ path: String) -> String {
+			page(#"{"id":3,"status":"paused","movieId":7,"downloadId":"sample","outputPath":"\#(path)"}"#)
+		}
+		let spy = QueueTransport([row("/Caf\u{e9}"), row("/Cafe\u{301}")])
+		let queue = try await model(spy)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		await review.confirm(.remove(.init(client: .delete)), selection: [3])
+		#expect(review.results == [3: .stale])
+		#expect(await spy.writes.isEmpty)
+		#expect(queue.session.commands.uncertainRemovals.isEmpty)
+	}
+
+	@Test(arguments: [true, false]) @MainActor
+	func unresolvedRemovalRequiresAcknowledgement(lost: Bool) async throws {
+		let start = page(active)
+		let spy = QueueTransport([start, start, lost ? nil : "", nil])
+		let queue = try await model(spy)
+		await queue.load()
+		let rows = try #require(queue.items)
+		let commands = queue.session.commands
+		let review = QueueReview(queue: queue, rows: rows)
+		var waiting = await spy.suspendNextResponse().makeAsyncIterator()
+		let submit = Task { await review.confirm(.remove(.init()), selection: [3]) }
+		let gate = try #require(await waiting.next())
+		let competing = CommandJobs.QueueRemoval(id: UUID(), rows: rows)
+		#expect(!commands.reserve(competing))
+		gate.resume()
+		await submit.value
+		#expect(review.reply == (lost ? .uncertain : .accepted))
+		let retry = QueueReview(queue: queue, rows: rows)
+		await retry.confirm(.remove(.init()), selection: [3])
+		#expect(retry.results == [3: .busy])
+		#expect(await spy.writes.count == 1)
+		let unresolved = try #require(commands.uncertainRemovals.first)
+		commands.acknowledge(unresolved)
+		#expect(commands.reserve(competing))
+		commands.finish(competing, submitted: [], unresolved: [])
+	}
+
+	@Test @MainActor func invalidationDuringCredentialStopsBulkRemoval() async throws {
+		let start = page(pending, other)
+		let spy = QueueTransport([start, start, page()])
+		let queue = try await model(spy)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let tick = ManualTick()
+		queue.session.mutationCredentialWait = { await tick.wait() }
+		let submit = Task {
+			defer { tick.ticks.continuation.finish() }
+			await review.confirm(.remove(.init()), selection: [1, 2])
+		}
+		let gate = try await tick.next()
+		queue.session.mutationCredentialWait = nil
+		queue.invalidateActivity()
+		gate.resume()
+		await submit.value
+		#expect(await spy.writes.isEmpty)
+		#expect(review.reply == .none)
+		#expect(review.results == [1: .notSent, 2: .notSent])
+	}
+}
+
+extension QueueTests {
+	@Test(arguments: [QueueAction.grab, .remove(.init())]) @MainActor
+	func competingModelsReservePendingMovieBeforePreflight(action: QueueAction) async throws {
+		let start = page(pending, related)
+		let transport = QueueTransport([start, start, start, "", page()])
+		let queue = try await model(transport)
+		let sibling = MovieQueue.Model(session: queue.session, pageSize: 2)
+		await queue.load()
+		await sibling.load()
+		let first = QueueReview(queue: queue, rows: try #require(queue.items))
+		let rows = try #require(sibling.items)
+		var gate = await transport.suspendNextResponse().makeAsyncIterator()
+		let task = Task { await first.confirm(action, selection: [1]) }
+		let resume = try #require(await gate.next())
+		for competing in [QueueAction.grab, .remove(.init())] {
+			for id in [1, 4] {
+				let rival = QueueReview(queue: sibling, rows: rows)
+				await rival.confirm(competing, selection: [id])
+				#expect(rival.results == [id: .busy])
+			}
+		}
+		#expect(await transport.requests.count == 3)
+		resume.resume()
+		await task.value
+		#expect(first.results == [1: .absent, 4: .absent])
+		#expect(await transport.writes.count == 1)
+		#expect(queue.session.commands.uncertainRemovals.isEmpty)
+	}
+
+	@Test @MainActor func lostReplyReservesOnlySubmittedRowsUntilAbsence() async throws {
+		let transport = QueueTransport([page(active, pending), page(pending), nil, nil, page()])
+		let queue = try await model(transport)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		await review.confirm(.remove(.init()), selection: [1, 3])
+		#expect(review.reply == .uncertain)
+		#expect(review.results == [1: .unknown, 3: .stale])
+		let commands = queue.session.commands
+		#expect(commands.uncertainRemovals.flatMap(\.rows).map(\.id) == [1])
+		#expect(!commands.sourceBusy(ImportSourceReservation(downloadID: "sample", paths: ["/Inbox"])))
+		await review.recheck()
+		#expect(review.results == [1: .absent, 3: .stale])
+		#expect(commands.uncertainRemovals.isEmpty)
+		#expect(await transport.writes.count == 1)
+	}
+
+	@Test(arguments: [false, true]) @MainActor
+	func readbackReleasesAbsentRowsEvenAfterLostReply(lost: Bool) async throws {
+		let start = page(active, other)
+		let transport = QueueTransport([start, start, lost ? nil : "{}", page(active)])
+		let queue = try await model(transport)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		await review.confirm(.remove(.init()), selection: [2, 3])
+		#expect(review.results == [2: .absent, 3: .present])
+		let commands = queue.session.commands
+		#expect(commands.uncertainRemovals.flatMap(\.rows).map(\.id) == [3])
+		#expect(commands.sourceBusy(ImportSourceReservation(downloadID: "sample", paths: ["/Inbox"])))
+		#expect(await transport.writes.count == 1)
 	}
 }

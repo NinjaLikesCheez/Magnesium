@@ -9,10 +9,18 @@ private actor PushTransport: RadarrTransport {
 	let reply: Reply
 	let match: Int?
 	private(set) var writes = 0
+	nonisolated let cancellation = ActivityRecheckCancellation()
 	private(set) var reads: [String] = []
 
 	let queueStatus: String?
-	init(_ reply: Reply = .approved, match: Int? = 7, queueStatus: String? = nil) {
+	let grabbed: Bool
+	let parseTitle: String
+	init(
+		_ reply: Reply = .approved, match: Int? = 7, queueStatus: String? = nil,
+		grabbed: Bool = false, parseTitle: String = "Orbit.HD"
+	) {
+		self.grabbed = grabbed
+		self.parseTitle = parseTitle
 		self.queueStatus = queueStatus
 		self.reply = reply
 		self.match = match
@@ -27,10 +35,10 @@ private actor PushTransport: RadarrTransport {
 		switch (request.httpMethod, url.path) {
 		case ("GET", "/movies/api/v3/parse"):
 			reads.append("parse")
-			#expect(url.query == "title=Orbit.HD")
+			#expect(url.query?.removingPercentEncoding == "title=\(parseTitle)")
 			body = match.map { id in
 				"""
-				{"title":"Orbit.HD","movie":{"id":\(id),"title":"Orbit","year":2026},
+				{"title":"\(parseTitle)","movie":{"id":\(id),"title":"Orbit","year":2026},
 				 "parsedMovieInfo":{"quality":{"quality":{"id":4,"name":"HD"}}}}
 				"""
 			} ?? #"{"title":"Orbit.HD"}"#
@@ -46,8 +54,16 @@ private actor PushTransport: RadarrTransport {
 				"""
 		case ("GET", "/movies/api/v3/queue"), ("GET", "/movies/api/v3/history"):
 			reads.append(url.lastPathComponent)
-			if url.lastPathComponent == "history" { #expect(url.query?.contains("movieIds=7") == true) }
-			if url.lastPathComponent == "queue", let queueStatus {
+			if url.lastPathComponent == "history" {
+				await cancellation.fire()
+				#expect(url.query?.contains("movieIds=7") == true)
+			}
+			if url.lastPathComponent == "history", grabbed {
+				body = """
+					{"page":1,"pageSize":50,"totalRecords":1,"records":[
+					{"id":2,"movieId":7,"sourceTitle":"Orbit.HD","eventType":"grabbed"}]}
+					"""
+			} else if url.lastPathComponent == "queue", let queueStatus {
 				body = """
 					{"page":1,"pageSize":50,"totalRecords":1,"records":[
 					{"id":1,"movieId":7,"title":"Orbit.HD","status":"\(queueStatus)"}]}
@@ -101,6 +117,45 @@ private actor PushTransport: RadarrTransport {
 		await model.submit(selection)
 		#expect(model.attempt?.state == .uncertain)
 		#expect(model.attempt?.queueMatch == (status == "downloading"))
+	}
+
+	@Test(.timeLimit(.minutes(1))) func cancelledRecheckClearsPushEvidence() async throws {
+		let spy = PushTransport(.lost, queueStatus: "downloading", grabbed: true)
+		let model = try form(await session(spy))
+		await model.parse()
+		let selection = try #require(model.confirmation)
+		await model.submit(selection)
+		let attempt = try #require(model.attempt)
+		try #require(attempt.historyMatch == true && attempt.queueMatch == true)
+
+		let recheck = Task { await model.checkActivity() }
+		spy.cancellation.onHistory = {
+			#expect(attempt.checking)
+			#expect(attempt.historyMatch == nil && attempt.queueMatch == nil)
+			recheck.cancel()
+		}
+		await recheck.value
+		#expect(recheck.isCancelled)
+		#expect(!attempt.checking && attempt.state == .uncertain)
+		#expect(attempt.historyMatch == nil && attempt.queueMatch == nil)
+		#expect(await spy.writes == 1)
+	}
+
+	@Test func canonicallyEquivalentTitleEditRevokesConsent() async throws {
+		let spy = PushTransport(parseTitle: "Caf\u{E9}.HD")
+		let model = try form(await session(spy))
+		model.title = "Caf\u{E9}.HD"
+		model.link = "https://source.invalid/item"
+		await model.parse()
+		let original = try #require(model.confirmation)
+		model.title = "Cafe\u{301}.HD"
+		#expect(model.title == original.title)
+		#expect(!model.title.utf8.elementsEqual(original.title.utf8))
+		#expect(model.link.isEmpty)
+		#expect(model.preview == nil)
+		#expect(model.confirmation == nil)
+		await model.submit(original)
+		#expect(await spy.writes == 0)
 	}
 
 	@Test func pastedLinksNeverEnterTheParseQuery() async throws {
