@@ -114,6 +114,7 @@ public struct MovieFile: Decodable, Sendable {
 	}
 
 	public let movieId: Int?
+	package let id: Int?
 	public let relativePath, path, edition: String?
 	public let size: Int64?
 	public let quality: MovieSummary.QualityModel?

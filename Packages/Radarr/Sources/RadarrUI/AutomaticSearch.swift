@@ -36,6 +36,7 @@ extension EnvironmentValues {
 		switch request {
 		case .refreshCollections: "Refresh all collections."
 		case .downloadedMoviesScan: "Scan for imports."
+		case .manualImport: "Import only reviewed files."
 		case .moviesSearch:
 			"Only these movies will be searched, even if unmonitored or not yet available."
 		case .missingMoviesSearch, .cutoffUnmetMoviesSearch:
@@ -53,6 +54,7 @@ extension CommandRequest {
 		case .moviesSearch(let ids): ids.count == 1 ? "1 movie" : "\(ids.count) movies"
 		case .refreshCollections: "All collections"
 		case .downloadedMoviesScan: "Import scan"
+		case .manualImport: "Manual import"
 		case .missingMoviesSearch: "Missing · Entire library"
 		case .cutoffUnmetMoviesSearch: "Cutoff Unmet · Entire library"
 		}

@@ -1,0 +1,144 @@
+import Foundation
+import Observation
+import RadarrAPI
+
+@MainActor @Observable final class ManualReview: Identifiable {
+	let preview: ImportInspection.Model
+	private let snapshot: ImportInspection.Model.Confirmation
+	private var revision = UUID()
+	private(set) var busy = false
+	private(set) var options: ImportOptions?
+	private(set) var results: [ImportCandidate] = []
+	private var previous: [Int: Int] = [:]
+	var problem: ConnectionForm.Model.Problem?
+	var mode = ReviewedImport.Mode.copy
+	var edits: [ImportEdit] { didSet { invalidate() } }
+	var current: Bool { preview.scan == snapshot }
+	var selected: [ImportEdit] { edits.filter(\.included) }
+	var duplicateMovie: Bool {
+		let ids = selected.map(\.movieId).filter { $0 > 0 }
+		return Set(ids).count != ids.count
+	}
+	var canCheck: Bool {
+		guard let options, current, !busy, !selected.isEmpty, !duplicateMovie else { return false }
+		return selected.allSatisfy { $0.valid(for: options) && $0.item.downloadId == snapshot.target.downloadClientId }
+	}
+	var approval: ReviewedImport? {
+		guard canCheck else { return nil }
+		return ReviewedImport(
+			revision: revision, target: snapshot.target, mode: mode, edits: selected, rows: results, previous: previous)
+	}
+
+	init?(_ preview: ImportInspection.Model) {
+		guard let snapshot = preview.scan, let items = preview.items, !items.isEmpty else { return nil }
+		self.preview = preview
+		self.snapshot = snapshot
+		edits = items.map(ImportEdit.init)
+	}
+
+	private func invalidate() {
+		revision = UUID()
+		results = []
+		previous = [:]
+	}
+
+	func load() async {
+		guard current, !busy, options == nil else { return }
+		busy = true
+		problem = nil
+		defer { busy = false }
+		do {
+			let choices = try await preview.session.withClient { try await $0.importOptions() }
+			guard current, !Task.isCancelled else { return }
+			options = choices
+		} catch { report(error) }
+	}
+
+	func reprocess() async {
+		guard canCheck, let options, !Task.isCancelled else { return }
+		invalidate()
+		let token = revision
+		busy = true
+		problem = nil
+		defer { busy = false }
+		do {
+			let rows = try await preview.session.withClient { [selected] in
+				try await $0.reprocess(selected, options: options)
+			}
+			guard current, revision == token, !Task.isCancelled else { return }
+			results = rows
+			guard rows.allSatisfy({ $0.rejections?.isEmpty == true && ($0.movieFileId ?? 0) == 0 }) else { return }
+			let files = try await targets()
+			guard current, revision == token, !Task.isCancelled else { return }
+			previous = files
+		} catch { if revision == token { report(error) } }
+	}
+
+	/// Zero means a verified empty library slot, never a failed read.
+	private func targets(matching expected: [Int: Int]? = nil) async throws -> [Int: Int] {
+		try await preview.session.withClient { [selected] client in
+			// Radarr removes the previous file before copying or moving any replacement.
+			let sources = Set(selected.map(\.id))
+			var ids: [Int: Int] = [:]
+			for edit in selected {
+				let files = try await client.movieFiles(edit.movieId)
+				let id = files.first?.id ?? 0
+				if let file = files.first {
+					guard files.count == 1, id > 0, let path = file.path,
+						!path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+						!sources.contains(Data(path.utf8)) else { throw RadarrError.invalidResponse }
+				}
+				if let expected, expected[edit.movieId] != id { throw RadarrError.invalidResponse }
+				ids[edit.movieId] = id
+			}
+			return ids
+		}
+	}
+
+	func confirm(_ review: ReviewedImport) async {
+		guard approval == review, let options, !Task.isCancelled else { return }
+		busy = true
+		defer { busy = false }
+		let token = revision
+		do {
+			let source = preview.source
+			let filter = preview.filterExistingFiles
+			try await preview.session.withClient { [selected] client in
+				let fresh = try await client.importCandidates(from: source, filterExistingFiles: filter)
+				for edit in selected {
+					guard let row = fresh.first(where: { $0.id == edit.id }), row.size == review.sizes[edit.movieId],
+						row.folderName == edit.item.folderName,
+						(row.movieFileId ?? 0) == 0, row.downloadId == review.target.downloadClientId
+					else { throw RadarrError.invalidResponse }
+				}
+				if case .download(let item) = source {
+					let queue = try await client.queueSnapshot()
+					guard let row = queue.first(where: { $0.sameEntry(as: item) }),
+						DownloadScan(.download(row)) == review.target else { throw RadarrError.invalidResponse }
+				}
+			}
+			guard current, token == revision else { return }
+			_ = try await targets(matching: review.previous)
+			guard current, token == revision, mode == review.mode, !Task.isCancelled else { return }
+			// The scan contains automatic matches, not Radarr's decision for the edited selection.
+			let rows = try await preview.session.withClient { [selected] in
+				try await $0.reprocess(selected, options: options)
+			}
+			guard current, token == revision, mode == review.mode, !Task.isCancelled else { return }
+			guard rows == results else { throw RadarrError.invalidResponse }
+			invalidate()
+			await preview.submit(review, matching: snapshot)
+		} catch {
+			invalidate()
+			report(error)
+		}
+	}
+
+	private func report(_ error: any Error) {
+		guard current, !Task.isCancelled else { return }
+		switch error as? RadarrError {
+		case .http(404), .http(405): problem = .unsupported
+		default: problem = ConnectionForm.Model.Problem(error)
+		}
+	}
+}

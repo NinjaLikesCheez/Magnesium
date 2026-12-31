@@ -21,6 +21,13 @@ extension ImportInspection {
 			return Confirmation(revision: revision, target: target)
 		}
 
+		func submit(_ review: ReviewedImport, matching snapshot: Confirmation) async {
+			guard !Task.isCancelled, scan == snapshot, review.target == snapshot.target else { return }
+			revision = UUID()
+			stale = true
+			await commands.submit(.manualImport(review))
+		}
+
 		func confirm(_ approval: Confirmation) async {
 			guard !Task.isCancelled, scan == approval else { return }
 			checking = true

@@ -40,8 +40,10 @@ package enum CommandRequest: Hashable, Sendable {
 	case cutoffUnmetMoviesSearch
 	case refreshCollections
 	case downloadedMoviesScan(DownloadScan)
+	case manualImport(ReviewedImport)
 
 	package var scan: DownloadScan? {
+		if case .manualImport(let review) = self { return review.target }
 		if case .downloadedMoviesScan(let scan) = self { return scan }
 		return nil
 	}
@@ -53,6 +55,7 @@ package enum CommandRequest: Hashable, Sendable {
 		case .cutoffUnmetMoviesSearch: "CutoffUnmetMoviesSearch"
 		case .refreshCollections: "RefreshCollections"
 		case .downloadedMoviesScan: "DownloadedMoviesScan"
+		case .manualImport: "ManualImport"
 		}
 	}
 
@@ -60,9 +63,13 @@ package enum CommandRequest: Hashable, Sendable {
 		let name: String
 		let movieIds: [Int]?
 		var path, downloadClientId, importMode: String?
+		var files: [ImportFile]?
 	}
 
 	fileprivate func payload() throws -> Payload {
+		if case .manualImport(let review) = self {
+			return Payload(name: name, movieIds: nil, importMode: review.mode.rawValue, files: review.files)
+		}
 		if let scan {
 			return Payload(
 				name: name, movieIds: nil, path: scan.path, downloadClientId: scan.downloadClientId, importMode: "auto")
@@ -87,7 +94,10 @@ package struct RadarrCommand: Equatable, Sendable {
 
 	fileprivate init?(_ resource: CommandResource, matching request: CommandRequest) {
 		guard resource.id > 0, resource.name == request.name else { return nil }
-		if let scan = request.scan {
+		if case .manualImport(let review) = request {
+			guard let body = resource.body, body.importMode == review.mode.rawValue,
+				let files = body.files, files == review.files, files.map(\.id) == review.files.map(\.id) else { return nil }
+		} else if let scan = request.scan {
 			guard let body = resource.body, let path = body.path, path.utf8.elementsEqual(scan.path.utf8),
 				body.downloadClientId.map({ Data($0.utf8) }) == scan.downloadClientId.map({ Data($0.utf8) }),
 				body.importMode == nil || body.importMode == "auto" else { return nil }
@@ -104,6 +114,7 @@ package struct RadarrCommand: Equatable, Sendable {
 private struct CommandResource: Decodable, Sendable {
 	struct Body: Decodable {
 		let movieIds, collectionIds: [Int]?
+		let files: [ImportFile]?
 		let path, downloadClientId, importMode: String?
 	}
 	enum Result: String, Decodable { case successful, unsuccessful, unknown }

@@ -50,6 +50,7 @@ extension ImportInspection.Model.Confirmation {
 struct ImportInspection: View {
 	@State private var model: Model
 	@State private var approval: Model.Confirmation?
+	@State private var manual: ManualReview?
 	@State private var retry = UUID()
 	let name: String
 
@@ -98,6 +99,9 @@ struct ImportInspection: View {
 			} else if model.checking {
 				ProgressView("Checking scan target…")
 			} else if let scan = model.scan {
+				if model.items?.isEmpty == false {
+					Button("Match and Review Files…") { manual = ManualReview(model) }
+				}
 				Section {
 					Button("Scan and Import…", role: .destructive) { approval = scan }
 				} footer: {
@@ -107,6 +111,7 @@ struct ImportInspection: View {
 		}
 		.privacySensitive()
 		.navigationTitle("Import Preview")
+		.sheet(item: $manual) { ManualReviewSheet(model: $0, name: name) }
 		.task(id: Load(filter: model.filterExistingFiles, retry: retry)) { await model.load() }
 		.refreshable { await model.load() }
 		.confirmationDialog(
@@ -133,7 +138,7 @@ struct ImportInspection: View {
 	}
 }
 
-private struct CandidateRow: View {
+struct CandidateRow: View {
 	let item: ImportCandidate
 
 	var body: some View {

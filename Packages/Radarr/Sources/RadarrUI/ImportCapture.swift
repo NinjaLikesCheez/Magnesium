@@ -3,7 +3,8 @@
 	import RadarrAPI
 	import SwiftUI
 
-	/// Copy this file alone to the base for a matched Queue / Download comparison.
+	/// Copy this file alone to the base for a matched Queue → Solar Orchard → Import Preview comparison.
+	/// On head, select Solar, choose Night Ferry and check matches to show replacement review.
 	struct ImportCapture: View {
 		@State private var session = RadarrSession(
 			installationID: UUID(), store: InMemoryKeychain(), transport: ImportCaptureTransport())
@@ -52,13 +53,33 @@
 			case ("GET", "/api/v3/manualimport") where url.query?.contains("downloadId=two") == true:
 				body = "[]"
 			case ("GET", "/api/v3/manualimport"):
+				let download = url.query?.contains("downloadId=one") == true ? #""downloadId":"one","# : ""
 				body = #"""
-				[{"id":1,"path":"/Inbox/Solar.mkv","relativePath":"Solar.mkv",
-				"movie":{"id":4,"title":"Solar Orchard","year":2026},"quality":{"quality":{"name":"Bluray-1080p"}},
-				"languages":[{"name":"English"}],"rejections":[]},
-				{"id":2,"path":"/Inbox/Sample.mkv","relativePath":"Sample.mkv","languages":[{"name":"French"}],
-				"quality":{"quality":{"name":"HDTV-720p"}},"rejections":[{"reason":"Sample file"}]}]
+				[{\#(download)"id":1,"path":"/Inbox/Solar.mkv","relativePath":"Solar.mkv","size":560000000,
+				"movie":{"id":4,"title":"Solar Orchard","year":2026},"quality":{"quality":{"id":7,"name":"Bluray-1080p"}},
+				"languages":[{"id":1,"name":"English"}],"rejections":[]},
+				{\#(download)"id":2,"path":"/Inbox/Sample.mkv","relativePath":"Sample.mkv","size":52000,
+				"languages":[{"id":2,"name":"French"}],"quality":{"quality":{"id":4,"name":"HDTV-720p"}},
+				"rejections":[{"reason":"Sample file"}]}]
 				"""#
+			case ("GET", "/api/v3/movie"):
+				body = #"[{"id":4,"title":"Solar Orchard","year":2026},{"id":5,"title":"Night Ferry","year":2025}]"#
+			case ("GET", "/api/v3/language"):
+				body = #"[{"id":1,"name":"English"},{"id":2,"name":"French"}]"#
+			case ("GET", "/api/v3/qualitydefinition"):
+				body = #"[{"quality":{"id":4,"name":"HDTV-720p"}},{"quality":{"id":7,"name":"Bluray-1080p"}}]"#
+			case ("GET", "/api/v3/moviefile"):
+				body = url.query == "movieId=5" ? #"[{"movieId":5,"id":51,"size":420000000}]"# : "[]"
+			case ("POST", "/api/v3/manualimport"):
+				guard let data = request.httpBody, var rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+				else { throw URLError(.badServerResponse) }
+				for index in rows.indices {
+					let night = rows[index]["movieId"] as? Int == 5
+					rows[index]["movie"] = night ? ["id": 5, "title": "Night Ferry"] : ["id": 4, "title": "Solar Orchard"]
+					let sample = rows[index]["path"] as? String == "/Inbox/Sample.mkv"
+					rows[index]["rejections"] = sample ? [["reason": "Sample file"]] : []
+				}
+				return (try JSONSerialization.data(withJSONObject: rows), response)
 			case ("POST", "/api/v3/command"): throw URLError(.timedOut)
 			default: throw URLError(.unsupportedURL)
 			}

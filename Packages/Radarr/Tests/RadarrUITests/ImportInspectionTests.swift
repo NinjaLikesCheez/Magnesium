@@ -5,7 +5,7 @@ import Testing
 
 @testable import RadarrUI
 
-private actor ImportSpy: RadarrTransport {
+actor ImportSpy: RadarrTransport {
 	private var replies: [(Int, String)]
 	private(set) var calls: [String] = []
 	private(set) var bodies: [Data] = []
@@ -33,7 +33,7 @@ private actor ImportSpy: RadarrTransport {
 	"quality":{"quality":{"name":"HD"}},"languages":[{"name":"French"}],"rejections":[{"reason":"Sample"}]}]
 	"""#
 
-	private func configured(_ spy: ImportSpy) async throws -> RadarrSession {
+	func configured(_ spy: ImportSpy) async throws -> RadarrSession {
 		let session = RadarrSession(installationID: UUID(), store: InMemoryKeychain(), transport: spy)
 		let editor = ConnectionForm.Model(session: session)
 		editor.address = "https://server.invalid/movies"

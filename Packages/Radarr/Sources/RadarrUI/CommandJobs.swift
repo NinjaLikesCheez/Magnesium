@@ -38,6 +38,35 @@ struct CommandJob: Identifiable, Equatable {
 	private(set) var refreshID = UUID()
 	private var wake = UUID()
 	private var reads: [UUID: UUID] = [:]
+	struct ImportOutcome {
+		enum FileStatus: Equatable {
+			case newMatchingSize, previousPresent, missingPrevious, readFailed, unresolved
+
+			init(_ files: [MovieFile]?, previous: Int?, size: Int64?) {
+				guard let files else { self = .readFailed; return }
+				guard let previous else { self = .unresolved; return }
+				if files.isEmpty {
+					self = previous > 0 ? .missingPrevious : .unresolved
+					return
+				}
+				guard files.count == 1, let file = files.first, let id = file.id, id > 0 else {
+					self = .unresolved
+					return
+				}
+				if id == previous {
+					self = .previousPresent
+				} else if let size, file.size == size {
+					self = .newMatchingSize
+				} else {
+					self = .unresolved
+				}
+			}
+		}
+		var files: [Int: FileStatus] = [:]
+		var queueCount: Int?
+	}
+	private(set) var outcomes: [UUID: ImportOutcome] = [:]
+	private var checkingImports: Set<UUID> = []
 	var searchJobs: [CommandJob] { jobs.values.filter { $0.request != .refreshCollections && $0.request.scan == nil } }
 	var scans: [CommandJob] { jobs.values.filter { $0.request.scan != nil } }
 
@@ -57,6 +86,7 @@ struct CommandJob: Identifiable, Equatable {
 		session = nil
 		jobs.removeAll()
 		reads.removeAll()
+		outcomes.removeAll()
 	}
 
 	func submit(_ request: CommandRequest, movies: [String] = []) async {
@@ -86,6 +116,28 @@ struct CommandJob: Identifiable, Equatable {
 		guard jobs[job.request] == job, job.canDismiss else { return }
 		reads[job.id] = nil
 		jobs[job.request] = nil
+		outcomes[job.id] = nil
+	}
+
+	/// A completed command can contain failed imports. Report observations, never infer success from queue absence.
+	func checkImport(_ job: CommandJob) async {
+		guard let session, jobs[job.request] == job, job.canDismiss,
+			case .manualImport(let review) = job.request, checkingImports.insert(job.id).inserted else { return }
+		defer { checkingImports.remove(job.id) }
+		var result = ImportOutcome()
+		for file in review.files {
+			guard !Task.isCancelled, jobs[job.request] == job else { return }
+			let files = try? await session.withClient { try await $0.movieFiles(file.movieId) }
+			result.files[file.movieId] = ImportOutcome.FileStatus(
+				files, previous: review.previous[file.movieId], size: review.sizes[file.movieId])
+		}
+		let queue = try? await session.withClient { try await $0.queueSnapshot() }
+		guard !Task.isCancelled, jobs[job.request] == job else { return }
+		result.queueCount = queue?.filter { row in
+			if let download = review.target.downloadClientId { return row.downloadId == download }
+			return review.files.contains { $0.movieId == row.movieId }
+		}.count
+		outcomes[job.id] = result
 	}
 
 	func cancel(_ job: CommandJob) async {
