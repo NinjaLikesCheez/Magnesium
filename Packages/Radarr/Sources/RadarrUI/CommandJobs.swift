@@ -17,6 +17,16 @@ struct CommandJob: Identifiable, Equatable {
 	fileprivate(set) var cancellationAttempted = false
 	fileprivate(set) var cancellationUnconfirmed = false
 	var canCancel: Bool { state == .queued && !cancellationAttempted }
+	// DELETE removes the in-memory entry, but Radarr can restore the queued row on restart.
+	// Only a command resource with terminal status settles the reservation without dismissal.
+	var removedFromQueueOnly: Bool { state == .cancelled && command?.status == .queued }
+	var reservesMovies: Bool {
+		switch state {
+		case .rejected, .completed, .failed: false
+		case .cancelled: removedFromQueueOnly
+		default: true
+		}
+	}
 	var canDismiss: Bool {
 		switch state {
 		case .rejected, .submissionUncertain, .cancellationUncertain, .vanished, .completed, .failed, .cancelled: true
@@ -40,19 +50,69 @@ struct CommandJob: Identifiable, Equatable {
 	private var reads: [UUID: UUID] = [:]
 	var searchJobs: [CommandJob] { jobs.values.filter { $0.request != .refreshCollections } }
 	var needsObservation: Bool { jobs.values.contains(where: \.needsObservation) }
-	var observationID: UUID? { needsObservation ? wake : nil }
+	var observationID: UUID? { needsObservation || jobs.values.contains(where: \.removedFromQueueOnly) ? wake : nil }
 
 	init(session: RadarrSession) { self.session = session }
+
+	struct QueueRemoval: Identifiable {
+		let id: UUID
+		var rows: [QueueItem]
+		var pendingMovies: Set<Int> { Set(rows.filter(\.pendingRelease).compactMap(\.matchedID)) }
+		var uncertain = false
+		func sources(for ids: Set<Int>? = nil) -> [ImportSourceReservation] {
+			rows.compactMap { row in
+				guard !row.pendingRelease else { return nil }
+				if let ids, !ids.contains(row.id) { return nil }
+				return ImportSourceReservation(downloadID: row.downloadId, paths: [row.outputPath])
+			}
+		}
+	}
+	private var removals: [UUID: QueueRemoval] = [:]
+	var uncertainRemovals: [QueueRemoval] { removals.values.filter(\.uncertain) }
+
+	func sourceBusy(_ source: ImportSourceReservation) -> Bool {
+		if removals.values.contains(where: { $0.sources().contains(where: source.conflicts) }) { return true }
+		return false
+	}
+
+	func reserve(_ removal: QueueRemoval) -> Bool {
+		// A pending action can clear other releases for the movie, including hidden ones.
+		let movies = removal.pendingMovies
+		let ids = Set(removal.rows.map(\.id))
+		guard !removals.values.contains(where: { existing in
+			!movies.isDisjoint(with: existing.pendingMovies) || existing.rows.contains { ids.contains($0.id) }
+		}), !removal.sources().contains(where: { sourceBusy($0) }) else { return false }
+		if !removal.rows.isEmpty { removals[removal.id] = removal }
+		return true
+	}
+
+	func finish(_ removal: QueueRemoval, submitted _: Set<Int>, unresolved: Set<Int>) {
+		retainUnresolved(removal.id, ids: unresolved)
+	}
+
+	// Rechecks may shrink a reservation, never restore dismissed or previously resolved rows.
+	func retainUnresolved(_ id: UUID, ids: Set<Int>) {
+		guard var removal = removals[id] else { return }
+		removal.rows.removeAll { !ids.contains($0.id) }
+		removal.uncertain = true
+		removals[id] = removal.rows.isEmpty ? nil : removal
+	}
+
+	func acknowledge(_ removal: QueueRemoval) {
+		guard removals[removal.id]?.uncertain == true else { return }
+		removals[removal.id] = nil
+	}
 
 	func invalidate() {
 		session = nil
 		jobs.removeAll()
+		removals.removeAll()
 		reads.removeAll()
 	}
 
 	func submit(_ request: CommandRequest, movies: [String] = []) async {
 		guard let session, session.isConfigured, !Task.isCancelled, jobs[request] == nil else { return }
-		if request == .refreshCollections && !session.collections.canChangeCollections { return }
+		if request == .refreshCollections && !session.collections.consumeRefreshAuthorization() { return }
 		let job = CommandJob(request: request, movies: movies)
 		jobs[request] = job
 		do {
@@ -107,10 +167,13 @@ struct CommandJob: Identifiable, Equatable {
 
 	/// The active root owns this task. Cancelling it stops only GETs, never the server job.
 	func observe(sleep: @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(3)) }) async {
-		while !Task.isCancelled && needsObservation {
-			for job in jobs.values where job.needsObservation {
+		// Probe removed IDs on entry, never on the repeating timer for other jobs.
+		var resuming = true
+		while !Task.isCancelled {
+			for job in jobs.values where job.needsObservation || (resuming && job.removedFromQueueOnly) {
 				await reconcile(job)
 			}
+			resuming = false
 			guard !Task.isCancelled, needsObservation else { return }
 			do { try await sleep() } catch { return }
 		}
@@ -118,7 +181,8 @@ struct CommandJob: Identifiable, Equatable {
 
 	func reconcile(_ job: CommandJob) async {
 		guard let session, !Task.isCancelled, jobs[job.request] == job,
-			job.needsObservation || job.state == .vanished, let id = job.command?.id else { return }
+			job.needsObservation || job.state == .vanished || job.removedFromQueueOnly,
+			let id = job.command?.id else { return }
 		let token = UUID()
 		reads[job.id] = token
 		defer { if reads[job.id] == token { reads[job.id] = nil } }
@@ -128,10 +192,12 @@ struct CommandJob: Identifiable, Equatable {
 			accept(command, for: job)
 		} catch {
 			guard !Task.isCancelled, reads[job.id] == token, jobs[job.request] == job else { return }
+			guard !job.removedFromQueueOnly else { return }
 			if error as? RadarrError == .http(404) {
 				jobs[job.request]?.state = .vanished
 			} else {
 				jobs[job.request]?.state = job.cancellationUnconfirmed ? .cancellationUncertain : .unavailable
+				if !job.needsObservation { wake = UUID() }
 			}
 		}
 	}
@@ -142,6 +208,7 @@ struct CommandJob: Identifiable, Equatable {
 		updated.command = command
 		switch command.status {
 		case .queued:
+			guard !job.removedFromQueueOnly else { return }
 			updated.state = job.cancellationUnconfirmed ? .cancellationUncertain : .queued
 		case .started:
 			updated.cancellationUnconfirmed = false

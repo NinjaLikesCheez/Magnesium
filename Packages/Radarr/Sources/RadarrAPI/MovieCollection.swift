@@ -49,6 +49,57 @@ package struct CollectionChanges: Equatable, Sendable {
 
 private func valid(_ id: Int) -> Bool { id > 0 && Int32(exactly: id) != nil }
 
+// Picker labels alone cannot detect an in-place change to a quality rule or tag.
+private enum CollectionMetadata: Decodable, Equatable, Sendable {
+	case text(String), flag(Bool), number(Decimal), object([String: CollectionMetadata]), list([CollectionMetadata]), null
+
+	init(from decoder: Decoder) throws {
+		let box = try decoder.singleValueContainer()
+		if box.decodeNil() {
+			self = .null
+		} else if let value = try? box.decode(Bool.self) {
+			self = .flag(value)
+		} else if let value = try? box.decode(String.self) {
+			self = .text(value)
+		} else if let value = try? box.decode(Decimal.self) {
+			self = .number(value)
+		} else if let value = try? box.decode([Self].self) {
+			self = .list(value)
+		} else {
+			self = .object(try box.decode([String: Self].self))
+		}
+	}
+}
+
+package struct CollectionOption<Value: Identifiable & Decodable & Equatable & Sendable>: Identifiable, Decodable,
+	Equatable, Sendable where Value.ID == Int {
+	package let value: Value
+	package var id: Int { value.id }
+	private let metadata: CollectionMetadata
+
+	package init(from decoder: Decoder) throws {
+		value = try Value(from: decoder)
+		metadata = try CollectionMetadata(from: decoder)
+		guard valid(value.id) else { throw RadarrError.invalidResponse }
+	}
+}
+
+extension RadarrClient {
+	package func collectionProfiles() async throws -> [CollectionOption<MovieAddChoices.Profile>] {
+		let profiles: [CollectionOption<MovieAddChoices.Profile>] = try await get("qualityprofile")
+		guard Set(profiles.map(\.id)).count == profiles.count,
+			profiles.allSatisfy({ $0.value.name.contains { !$0.isWhitespace } }) else { throw RadarrError.invalidResponse }
+		return profiles
+	}
+
+	package func collectionTags() async throws -> [CollectionOption<MovieAddChoices.Tag>] {
+		let tags: [CollectionOption<MovieAddChoices.Tag>] = try await get("tag")
+		guard Set(tags.map(\.id)).count == tags.count,
+			tags.allSatisfy({ $0.value.label.contains { !$0.isWhitespace } }) else { throw RadarrError.invalidResponse }
+		return tags
+	}
+}
+
 private struct CollectionPayload: Encodable, Sendable {
 	let id, tmdbId: Int?
 	let collectionIds: [Int]?

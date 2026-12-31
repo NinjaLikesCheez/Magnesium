@@ -23,6 +23,7 @@ extension QueueItem {
 	func sameEntry(as row: QueueItem) -> Bool {
 		id == row.id && movieId == row.movieId && matchedID == row.matchedID && added == row.added
 			&& downloadId == row.downloadId && downloadClient == row.downloadClient && title == row.title
+			&& outputPath.map { Data($0.utf8) } == row.outputPath.map { Data($0.utf8) }
 			&& indexer == row.indexer && status == row.status && trackedDownloadState == row.trackedDownloadState
 	}
 }
@@ -33,6 +34,7 @@ extension QueueItem {
 		case ineligible = "Skipped — unavailable for this action"
 		case stale = "Skipped — changed or missing"
 		case notSent = "Not sent"
+		case busy = "Not sent — a download or import operation is unresolved"
 		case unknown = "Queue status unknown"
 		case absent = "No longer shown in the queue"
 		case present = "Still in the queue"
@@ -49,6 +51,7 @@ extension QueueItem {
 	let queue: MovieQueue.Model
 	let rows: [QueueItem]
 	private var cancelled = false
+	private let reservationID = UUID()
 	private var submitted: Set<Int> = []
 	private(set) var collateral: [QueueItem] = []
 	private(set) var busy = false
@@ -122,10 +125,21 @@ extension QueueItem {
 		guard !chosen.isEmpty else { return }
 		for row in chosen { results[row.id] = row.supports(action) ? .notSent : .ineligible }
 		guard results.values.contains(.notSent) else { return }
+		let commands = queue.session.commands
+		let removal = CommandJobs.QueueRemoval(id: reservationID, rows: chosen.filter { results[$0.id] == .notSent })
+		guard commands.reserve(removal) else {
+			for row in chosen where results[row.id] == .notSent { results[row.id] = .busy }
+			return
+		}
+		defer {
+			let affected: Set<Int> = reply == .accepted || reply == .uncertain ? submitted : []
+			commands.finish(removal, submitted: affected, unresolved: affected.filter { results[$0] != .absent })
+		}
 		await withReview { await submit(action, chosen: chosen, selection: selection) }
 	}
 
 	private func submit(_ action: QueueAction, chosen: [QueueItem], selection: Set<Int>) async {
+		let activity = queue.session.activityRevision
 		guard let snapshot = await refresh(), queue.current, !cancelled else { return }
 		for row in chosen where results[row.id] == .notSent {
 			guard let current = snapshot[row.id], row.sameEntry(as: current), current.supports(action) else {
@@ -141,15 +155,24 @@ extension QueueItem {
 		let history = queue.session.historyChanges
 		let blocklist = queue.session.blocklistChanges
 		do {
-			try await queue.session.withMutation { [submitted] client in
-				try await client.applyQueueAction(action, ids: submitted)
-			}
+			try await queue.session.withMutation(
+				activity: activity, isCurrent: { self.queue.actionIsCurrent && !self.cancelled },
+				{ [submitted] client in try await client.applyQueueAction(action, ids: submitted) }
+			)
 			reply = .accepted
+		} catch is RadarrWriteError {
+			reply = .uncertain
+		} catch is CancellationError {
+			// No dispatch: even a bulk operation has no effects to reconcile.
+			for id in submitted { results[id] = .notSent }
+			submitted.removeAll()
+			collateral.removeAll()
+			return
 		} catch RadarrError.http(405) {
 			reply = .unsupported
 		} catch {
 			// Bulk grab can return 404 after downloading earlier releases.
-			reply = submitted.count > 1 || error is RadarrWriteError ? .uncertain : .rejected
+			reply = submitted.count > 1 ? .uncertain : .rejected
 		}
 		if reply == .accepted || reply == .uncertain {
 			history.revision = UUID()
@@ -161,6 +184,7 @@ extension QueueItem {
 	func recheck() async {
 		guard !cancelled, queue.current, !busy, !queue.reviewing, !queue.loading, !results.isEmpty else { return }
 		await withReview { await reconcile() }
+		queue.session.commands.retainUnresolved(reservationID, ids: submitted.filter { results[$0] != .absent })
 	}
 
 	private func withReview(_ operation: () async -> Void) async {
