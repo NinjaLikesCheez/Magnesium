@@ -88,6 +88,21 @@ private actor EditTransport: RadarrTransport {
 		return (list, detail)
 	}
 
+	@Test(arguments: [false, true])
+	func monitoringAuthorizationAtCredentials(_ invalidate: Bool) async throws {
+		let transport = EditTransport(.success)
+		let (list, _) = try await screens(transport)
+		let session = list.session
+		session.mutationCredentialWait = { [weak session] in
+			if invalidate { await session?.recordActivity(.movie) }
+		}
+		defer { session.mutationCredentialWait = nil }
+		await list.edits.save(9, change: change)
+		let writes = await transport.operations.filter { $0 == "editor" }
+		#expect(writes.count == (invalidate ? 0 : 1))
+		#expect(list.edits.saving.isEmpty)
+	}
+
 	@Test func liveRefreshDuringSaveDoesNotOverwriteTheEdit() async throws {
 		let transport = EditTransport(.suspended)
 		let (list, detail) = try await screens(transport)

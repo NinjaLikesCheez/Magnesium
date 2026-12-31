@@ -180,10 +180,23 @@ extension MovieFiles {
 
 		private func readBack() async {
 			guard session.edits === detail.edits else { return }
+			// Check Again needs its own snapshot: reconciliation advances the disk revision.
+			let activity = session.activityRevision
+			let diskBefore = detail.edits.diskRevisions[movie.id]
 			let fresh = try? await session.withClient { [movie] in try await $0.movie(movie.id) }
 			guard session.edits === detail.edits else { return }
 			let disk = try? await session.withClient { [movie] in try await $0.movieFiles(movie.id) }
 			guard session.edits === detail.edits else { return }
+			let sameDisk = diskBefore == detail.edits.diskRevisions[movie.id]
+			guard sameDisk, activity == session.activityRevision, !Task.isCancelled else {
+				latestMonitoring = nil
+				for id in submitted.compactMap(\.id) { outcomes[id] = .unknown }
+				// Request a refresh without replacing newer local evidence.
+				if sameDisk {
+					detail.edits.reconcileFiles(movie.id, movie: nil, files: nil, deletion: correction == nil)
+				}
+				return
+			}
 			let verified = disk.flatMap { Self.valid($0, movie.id) ? $0 : nil }
 			let sameMovie = fresh?.summary.tmdbId == movie.tmdbId
 			latestMonitoring = sameMovie ? fresh?.summary.monitored : nil

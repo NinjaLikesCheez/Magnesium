@@ -9,12 +9,15 @@ extension RadarrSession {
 	}
 
 	// An ordinary add needs only ownership. An import also needs the exact server folder.
-	@discardableResult func reconcileAddition(_ id: Int, path: String? = nil) -> Bool {
+	@discardableResult func reconcileAddition(_ id: Int, attempt: MovieReservations.Attempt, saved: MovieSummary) -> Bool {
+		guard additions.attempts[id] === attempt, saved.tmdbId == id else { return false }
 		if libraryImports.values.contains(id) {
-			guard additions[id] != .submitting, let path, libraryImports[Data(path.utf8)] == id else { return false }
+			guard attempt.phase == .uncertain, let path = saved.path, libraryImports[Data(path.utf8)] == id else {
+				return false
+			}
 			libraryImports[Data(path.utf8)] = nil
 		}
-		if additions[id] == .uncertain { additions[id] = nil }
+		additions.release(id, attempt: attempt, confirmation: .owned(saved.id))
 		return true
 	}
 }
@@ -31,7 +34,7 @@ extension LibraryImport {
 		var rows: [Row] = []
 		var profiles: [MovieAddChoices.Profile] = []
 		var existing = Set<Int>()
-		var mapped: [Data: Int] = [:]
+		var mapped: [Data: MovieSummary] = [:]
 		var incomplete = false
 
 		init() {}
@@ -43,7 +46,7 @@ extension LibraryImport {
 			for movie in try await library {
 				guard let id = movie.tmdbId, id > 0 else { throw RadarrError.invalidResponse }
 				existing.insert(id)
-				if let path = movie.path { mapped[Data(path.utf8)] = id }
+				if let path = movie.path { mapped[Data(path.utf8)] = movie }
 			}
 			var seen = Set<Data>()
 			for root in try await roots {
@@ -96,6 +99,8 @@ extension LibraryImport {
 		private var selectionAvailable: Bool {
 			guard let profile, profiles.contains(profile), !selected.isEmpty,
 				session.edits.removal?.allowsImport(paths: selected.keys) != false else { return false }
+			let paths = selected.keys.map { String(data: $0, encoding: .utf8) }
+			guard !session.edits.overlapsMove(.init(downloadID: nil, paths: paths)) else { return false }
 			let ids = Set(selected.values.map(\.tmdbId))
 			return ids.count == selected.count && ids.allSatisfy { restriction($0) == nil }
 				&& selected.keys.allSatisfy { session.libraryImports[$0] == nil }
@@ -130,17 +135,18 @@ extension LibraryImport {
 		private func refresh() async {
 			stale = true
 			do {
+				// Only attempts already uncertain when this read began can consume its evidence.
+				let pending = session.libraryImports.compactMapValues { session.additions.pending($0) }
 				let result = try await session.withClient { try await Inventory(client: $0) }
 				guard generation == session.generation, !Task.isCancelled else { return }
 				inventory = result
-				for (path, id) in lastBatch where result.mapped[path] == id { confirmedIDs.insert(id) }
+				for (path, id) in lastBatch where result.mapped[path]?.tmdbId == id { confirmedIDs.insert(id) }
 				let paths = Set(rows.map(\.id))
 				selected = selected.filter { paths.contains($0.key) }
 				if let profile, !profiles.contains(profile) { self.profile = nil }
-				for (path, id) in session.libraryImports where result.mapped[path] == id {
-					guard session.additions[id] != .submitting else { continue }
-					session.libraryImports[path] = nil
-					session.additions[id] = nil
+				for (path, attempt) in pending {
+					guard let id = session.libraryImports[path], let saved = result.mapped[path] else { continue }
+					session.reconcileAddition(id, attempt: attempt, saved: saved)
 				}
 				stale = false
 			} catch {
@@ -172,10 +178,8 @@ extension LibraryImport {
 				problem = .changed
 				return
 			}
-			for (path, movie) in batch {
-				session.libraryImports[path] = movie.tmdbId
-				session.additions[movie.tmdbId] = .submitting
-			}
+			let attempts = batch.mapValues { session.additions.reserve($0.tmdbId) }
+			for (path, movie) in batch { session.libraryImports[path] = movie.tmdbId }
 			selected.removeAll()
 			lastBatch = batch.mapValues(\.tmdbId)
 			confirmedIDs.removeAll()
@@ -189,9 +193,15 @@ extension LibraryImport {
 			}
 			guard generation == session.generation else { return }
 			for (path, movie) in batch {
-				let unresolved = uncertain && !confirmedIDs.contains(movie.tmdbId)
-				session.additions[movie.tmdbId] = unresolved ? .uncertain : nil
-				if !unresolved { session.libraryImports[path] = nil }
+				let id = movie.tmdbId
+				guard let attempt = attempts[path], session.additions.attempts[id] === attempt,
+					session.libraryImports[path] == id else { continue }
+				if uncertain && !confirmedIDs.contains(id) {
+					session.additions.markUncertain(id, attempt: attempt)
+				} else {
+					session.additions.release(id, attempt: attempt)
+					session.libraryImports[path] = nil
+				}
 			}
 			session.recordActivity(.movie)
 			await refresh()

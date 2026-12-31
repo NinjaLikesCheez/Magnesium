@@ -39,6 +39,8 @@ extension Discover {
 		private(set) var picks: [DiscoverMovie]?
 		private(set) var selected: [LookupMovie] = []
 		private(set) var results: [Int: Outcome] = [:]
+		private typealias Attempt = RadarrSession.MovieReservations.Attempt
+		private var pendingAttempts: [Int: Attempt] = [:]
 		private(set) var busy = false
 		private(set) var stale = false
 		var problem: Problem?
@@ -102,8 +104,12 @@ extension Discover {
 		}
 
 		private func restorePending() {
-			for (id, state) in session.additions where state == .uncertain { results[id] = .uncertain }
-			for (id, state) in session.exclusions where state == .uncertain { results[id] = .uncertain }
+			pendingAttempts.removeAll()
+			for table in [session.additions, session.exclusions] {
+				for (id, attempt) in table.attempts where attempt.phase == .uncertain {
+					record(.uncertain, for: id)
+				}
+			}
 		}
 
 		private func unresolved(_ id: Int) -> Bool {
@@ -111,6 +117,11 @@ extension Discover {
 		}
 
 		private func record(_ outcome: Outcome, for id: Int) {
+			if outcome == .uncertain {
+				pendingAttempts[id] = session.additions.pending(id) ?? session.exclusions.pending(id) ?? pendingAttempts[id]
+			} else {
+				pendingAttempts[id] = nil
+			}
 			results[id] = outcome
 			if outcome == .owned || outcome == .excluded { selected.removeAll { $0.id == id } }
 		}
@@ -167,6 +178,7 @@ extension Discover {
 			guard let form = settings?.forSelection(movie) else { return .failed }
 			await form.submit(respectingDiscoverExclusions: true)
 			guard current else { return .failed }
+			pendingAttempts[movie.id] = form.pendingAttempt
 			if form.problem == .stale { problem = .settings }
 			if form.problem == .excluded { return .excluded }
 			return form.savedID != nil ? .owned : (form.uncertain ? .uncertain : .failed)
@@ -177,9 +189,8 @@ extension Discover {
 			let id = movie.id
 			guard session.exclusions[id] == nil, !session.hasPendingAddition(id),
 				!session.edits.isRemoving(tmdbID: id) else { return .failed }
-			session.exclusions[id] = .submitting
-			var ownsSubmission = true
-			defer { if current, ownsSubmission, session.exclusions[id] == .submitting { session.exclusions[id] = nil } }
+			let attempt = session.exclusions.reserve(id)
+			defer { if current { session.exclusions.release(id, attempt: attempt) } }
 			let excluded = try await session.withClient { try await $0.excludedMovieIDs().contains(id) }
 			try Task.checkCancellation()
 			guard current else { return .failed }
@@ -192,33 +203,19 @@ extension Discover {
 			} catch {
 				guard current else { return .failed }
 				if error is RadarrWriteError {
-					ownsSubmission = false
-					session.exclusions[id] = .uncertain
+					pendingAttempts[id] = attempt
+					session.exclusions.markUncertain(id, attempt: attempt)
 				}
-				if await confirmExclusion(id) { return .excluded }
-				return unresolved(id) ? .uncertain : .failed
+				if await confirmExclusion(id, attempt: attempt) { return .excluded }
+				return attempt.phase == .uncertain ? .uncertain : .failed
 			}
 		}
 
-		// A second model can resolve and replace an uncertain reservation during a GET.
-		// The dictionaries have no attempt IDs, so discard evidence on any intervening
-		// mutation of the relevant table, even if its final value compares equal.
-		@MainActor private final class ReservationCheck {
-			private(set) var valid = true
-
-			init(tracking read: () -> Void) {
-				withObservationTracking(read) { [weak self] in
-					guard let self else { return }
-					MainActor.assumeIsolated { self.valid = false }
-				}
-			}
-		}
-
-		private func confirmExclusion(_ id: Int) async -> Bool {
-			let check = ReservationCheck { _ = session.exclusions[id] }
+		private func confirmExclusion(_ id: Int, attempt: Attempt) async -> Bool {
 			let found = try? await session.withClient { try await $0.excludedMovieIDs().contains(id) }
-			guard current, !Task.isCancelled, check.valid, found == true else { return false }
-			session.exclusions[id] = nil
+			guard current, !Task.isCancelled, found == true,
+				session.exclusions.attempts[id] === attempt else { return false }
+			session.exclusions.release(id, attempt: attempt, confirmation: .excluded)
 			return true
 		}
 
@@ -228,18 +225,22 @@ extension Discover {
 			defer { busy = false }
 			for id in results.compactMap({ $0.value == .uncertain ? $0.key : nil }) {
 				guard current, !Task.isCancelled else { return }
-				if session.exclusions[id] == .uncertain {
-					if await confirmExclusion(id) { record(.excluded, for: id) }
-				} else if session.additions[id] == .uncertain {
-					let check = ReservationCheck {
-						_ = session.additions[id]
-						_ = session.libraryImports
-					}
+				if let attempt = session.exclusions.pending(id) {
+					pendingAttempts[id] = attempt
+					_ = await confirmExclusion(id, attempt: attempt)
+				} else if let attempt = session.additions.pending(id) {
+					pendingAttempts[id] = attempt
 					let saved = try? await session.withClient { try await $0.libraryMovie(tmdbId: id) }
-					if current, !Task.isCancelled, check.valid, let saved,
-						session.reconcileAddition(id, path: saved.path) {
-						record(.owned, for: id)
+					if current, !Task.isCancelled, let saved {
+						session.reconcileAddition(id, attempt: attempt, saved: saved)
 					}
+				}
+				guard current, !Task.isCancelled else { return }
+				guard !session.hasPendingAddition(id), session.exclusions[id] == nil else { continue }
+				switch pendingAttempts[id]?.confirmation {
+				case .owned: record(.owned, for: id)
+				case .excluded: record(.excluded, for: id)
+				case nil: break
 				}
 			}
 			if current, !Task.isCancelled { problem = pending ? .uncertain : nil }

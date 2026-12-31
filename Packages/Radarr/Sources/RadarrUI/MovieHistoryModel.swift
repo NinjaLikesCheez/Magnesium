@@ -11,10 +11,10 @@ import RadarrAPI
 	private(set) var activityRevision = UUID()
 	@ObservationIgnored weak var queue: MovieQueue.Model?
 
-	func invalidateActivity() {
+	func invalidateActivity(excluding writer: MovieQueue.Model? = nil) {
 		revision = UUID()
 		activityRevision = UUID()
-		queue?.invalidateActivity()
+		if queue !== writer { queue?.invalidateActivity() }
 	}
 }
 
