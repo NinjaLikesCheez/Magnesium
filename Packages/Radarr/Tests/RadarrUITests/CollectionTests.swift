@@ -15,6 +15,10 @@ private actor FranchiseTransport: RadarrTransport {
 	private var added = false
 	private var emptyMembersKnown: Bool?
 	private var bulkUpdated = false
+	private var memberID = 81
+	func replaceMember() { memberID = 91 }
+	private var delayed = false
+	func delayConfirmation() { delayed = true }
 	private var adding = false
 	func addDuringBulk() { adding = true }
 	private(set) var movieWrites: [Int] = []
@@ -29,7 +33,7 @@ private actor FranchiseTransport: RadarrTransport {
 	private func bulkResponse(_ request: URLRequest, known: Bool) -> String {
 		if request.httpMethod == "PUT" {
 			writes += 1
-			bulkUpdated = true
+			bulkUpdated = !delayed
 			added = adding
 		}
 		let members = adding ? #"[{"tmdbId":3,"isExisting":\#(added)}]"# : (known ? "[]" : "null")
@@ -97,7 +101,7 @@ private actor FranchiseTransport: RadarrTransport {
 			case "tmdbId=2": body = #"[{"id":82,"tmdbId":2}]"#
 			default:
 				body = #"""
-					[{"id":81,"tmdbId":1,"hasFile":true,"monitored":\#(existing)},
+					[{"id":\#(memberID),"tmdbId":1,"hasFile":true,"monitored":\#(existing)},
 					{"id":82,"tmdbId":2,"hasFile":false}\#(extra)]
 					"""#
 			}
@@ -122,6 +126,13 @@ private actor FranchiseTransport: RadarrTransport {
 		}
 		let response = try #require(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil))
 		return (Data(body.utf8), response)
+	}
+}
+
+private extension CollectionsScreen.Model {
+	func save(_ plan: CollectionPlan) async {
+		guard let snapshot else { Issue.record("Missing review snapshot"); return }
+		await save(review(plan, in: snapshot))
 	}
 }
 
@@ -193,16 +204,17 @@ private actor FranchiseTransport: RadarrTransport {
 		var changes = CollectionChanges(item)
 		changes.monitored = true
 		let plan = CollectionPlan(items: [item], changes: changes)
+		let review = store.review(plan, in: try #require(store.snapshot))
 		await transport.setOffline(true)
 		await store.reload()
 		#expect(store.stale)
 		#expect(store.snapshot?.collection(42)?.id == 9)
 		await transport.setOffline(false)
-		await store.save(plan)
+		await store.save(review)
 		await store.reload()
 		#expect(!store.stale)
 		session.invalidateForRemoval(removed: true)
-		await store.save(plan)
+		await store.save(review)
 		#expect(store.snapshot == nil)
 		#expect(await transport.writes == 0)
 	}
@@ -248,28 +260,60 @@ private actor FranchiseTransport: RadarrTransport {
 		#expect(updated.candidates(plan).isEmpty)
 	}
 
-	@Test(arguments: [true, false]) func bulkMonitoringConfirmsEmptyButNotAbsentMembers(_ known: Bool) async throws {
+	@Test(arguments: [true, false]) func bulkMonitoringRequiresKnownMembers(_ known: Bool) async throws {
 		await transport.useBulkFixture(known: known)
 		let session = try await connected()
 		let store = session.collections
 		let items = try #require(store.snapshot?.items)
 		let plan = CollectionPlan(items: items, changes: .init(monitorMovies: true))
 		await store.save(plan)
-		#expect(await transport.writes == 1)
-		#expect(store.snapshot?.library[1]?.monitored == true)
-		#expect((store.pending == nil) == known)
+		#expect(await transport.writes == (known ? 1 : 0))
+		#expect(store.snapshot?.library[1]?.monitored == known)
+		#expect(store.pending == nil)
+		#expect(session.edits.saving.isEmpty)
 		#expect(store.bulkRefreshNotice == known)
 		#expect(await transport.commands == 0)
-		if !known {
-			await session.edits.save(81, change: .monitored(true))
-			#expect(await transport.movieWrites.isEmpty)
-			store.dismissPending()
-			#expect(session.edits.saving.isEmpty)
-		}
+		if !known { #expect(store.problem == .incomplete) }
 	}
 }
 
 extension CollectionTests {
+	@Test func unconfirmedKnownMembersBlockCompetingWritesUntilDismissed() async throws {
+		await transport.useBulkFixture(known: true)
+		await transport.delayConfirmation()
+		let session = try await connected()
+		let store = session.collections
+		let snapshot = try #require(store.snapshot)
+		let plan = CollectionPlan(items: snapshot.items, changes: .init(monitorMovies: true))
+		await store.save(store.review(plan, in: snapshot))
+		#expect(store.pending != nil)
+		#expect(session.edits.saving == [81])
+		await session.edits.save(81, change: .monitored(true))
+		#expect(await transport.movieWrites.isEmpty)
+		#expect(await transport.writes == 1)
+		store.dismissPending()
+		await session.edits.save(81, change: .monitored(true))
+		#expect(await transport.movieWrites == [81])
+	}
+
+	@Test(arguments: [true, false]) func replacementAfterReviewCannotReceiveMonitoring(_ reload: Bool) async throws {
+		await transport.useBulkFixture(known: true)
+		let session = try await connected()
+		let store = session.collections
+		let snapshot = try #require(store.snapshot)
+		let plan = CollectionPlan(items: snapshot.items, changes: .init(monitorMovies: true))
+		let review = store.review(plan, in: snapshot)
+		await transport.replaceMember()
+		if reload { await store.reload() }
+		await store.save(review)
+		#expect(store.snapshot?.library[1]?.id == 91)
+		#expect(store.problem == .changed)
+		#expect(store.pending == nil)
+		#expect(session.edits.saving.isEmpty)
+		#expect(await transport.writes == 0)
+		#expect(await transport.movieWrites.isEmpty)
+	}
+
 	@Test func additionsDoNotExpandBulkMonitoringTargets() async throws {
 		await transport.useBulkFixture(known: true)
 		await transport.addDuringBulk()
