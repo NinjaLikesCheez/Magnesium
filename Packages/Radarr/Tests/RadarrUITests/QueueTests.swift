@@ -65,7 +65,7 @@ private actor QueueTransport: RadarrTransport {
 		#expect(rows[6].messages == ["Check", "Match"])
 	}
 
-	@MainActor private func model(_ transport: QueueTransport) async throws -> MovieQueue.Model {
+	@MainActor private func model(_ transport: any RadarrTransport) async throws -> MovieQueue.Model {
 		let session = RadarrSession(installationID: UUID(), store: VaultDouble(), transport: transport)
 		let editor = ConnectionForm.Model(session: session)
 		editor.address = "https://server.invalid/movies"
@@ -394,6 +394,47 @@ private actor QueueTransport: RadarrTransport {
 		#expect(queue.failedPage == nil)
 		#expect(await transport.requests.count == 6)
 		#expect(await transport.writes.count == 1)
+	}
+
+	@Test(arguments: [false, true]) @MainActor
+	func replacingConnectionDuringBulkRemoval(afterDispatch: Bool) async throws {
+		let start = page(pending, other)
+		let spy = ImportSpy([(200, start), (200, start), (200, "{}")])
+		let queue = try await model(spy)
+		let session = queue.session
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let editor = ConnectionForm.Model(session: session)
+		editor.address = "https://replacement.invalid/movies"
+		editor.secret = UUID().uuidString
+		await editor.test()
+		let tick = ManualTick()
+		if afterDispatch {
+			await spy.suspendNext("DELETE bulk", tick: tick)
+		} else {
+			session.mutationCredentialWait = { await tick.wait() }
+		}
+		let action = QueueAction.remove(.init(block: .block))
+		let task = Task {
+			defer { tick.ticks.continuation.finish() }
+			await review.confirm(action, selection: [1, 2])
+		}
+		let gate = try await tick.next()
+		session.mutationCredentialWait = nil
+		#expect(editor.save())
+		let history = session.historyChanges.revision
+		let blocklist = session.blocklistChanges.revision
+		gate.resume()
+		await task.value
+		await review.recheck()
+		await review.confirm(action, selection: [1, 2])
+		#expect(review.reply == (afterDispatch ? .uncertain : .none))
+		let outcome: QueueReview.Result = afterDispatch ? .unknown : .notSent
+		#expect(review.results == [1: outcome, 2: outcome])
+		#expect(session.historyChanges.revision == history)
+		#expect(session.blocklistChanges.revision == blocklist)
+		let expected = ["GET queue", "GET queue"] + (afterDispatch ? ["DELETE bulk"] : [])
+		#expect(await spy.calls == expected)
 	}
 
 	@Test @MainActor func replacingInstallationDuringPreflightPreventsDispatch() async throws {

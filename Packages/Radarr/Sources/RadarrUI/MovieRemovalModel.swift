@@ -69,8 +69,12 @@ extension MovieRemoval {
 				selection.allSatisfy({ edits.pending[$0] == nil && (!deleteFiles || !edits.locationUnverified($0)) }),
 				!selection.isEmpty, selected.count == selection.count, tmdbIDs.count == selection.count, !missingDeletionPath
 			else { return false }
+			guard selected.allSatisfy({ movie in
+				guard let path = movie.path else { return true }
+				return session.libraryImports[Data(path.utf8)] == nil
+			}) else { return false }
 			return tmdbIDs.allSatisfy {
-				$0 > 0 && Int32(exactly: $0) != nil && session.additions[$0] == nil && session.exclusions[$0] == nil
+				$0 > 0 && Int32(exactly: $0) != nil && !session.hasPendingAddition($0) && session.exclusions[$0] == nil
 			}
 		}
 

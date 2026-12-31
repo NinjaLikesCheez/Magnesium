@@ -55,6 +55,10 @@ import RadarrAPI
 	func observe(_ list: Movies.Model) { lists.add(list) }
 	func observe(_ detail: MovieDetail.Model) { details.add(detail) }
 
+	func canEdit(_ id: Int) -> Bool {
+		!saving.contains(id) && removal?.selection.contains(id) != true
+	}
+
 	func isRemoving(tmdbID: Int) -> Bool {
 		guard let removal, removal.busy || removal.uncertain else { return false }
 		return removal.tmdbIDs.contains(tmdbID)
@@ -115,10 +119,11 @@ import RadarrAPI
 		}
 	}
 
-	func submit(_ review: MovieSettings.Review) async {
+	@discardableResult func submit(_ review: MovieSettings.Review) async -> Bool {
 		let id = review.id
 		guard let session, session.edits === self, !Task.isCancelled, problems[id] == nil,
-			pending[id] == nil, removal?.selection.contains(id) != true, saving.insert(id).inserted else { return }
+			pending[id] == nil, canEdit(id) else { return false }
+		saving.insert(id)
 		defer { saving.remove(id) }
 		pending[id] = review
 		do {
@@ -126,7 +131,7 @@ import RadarrAPI
 		} catch is RadarrWriteError {
 			// A lost response is not permission to repeat a PUT.
 		} catch {
-			guard session.edits === self else { return }
+			guard session.edits === self else { return false }
 			pending[id] = nil
 			if let conflict = error as? MovieEditConflict {
 				apply(conflict.current)
@@ -138,10 +143,10 @@ import RadarrAPI
 				default: problems[id] = .unavailable
 				}
 			}
-			return
+			return false
 		}
-		guard session.edits === self else { return }
-		await reconcile(review, session: session)
+		guard session.edits === self else { return false }
+		return await reconcile(review, session: session)
 	}
 
 	@discardableResult func submitBulk(_ review: BulkMovieEdit.Review) async -> BulkResult {
@@ -179,7 +184,7 @@ import RadarrAPI
 		return result
 	}
 
-	private func reconcile(_ review: MovieSettings.Review, session: RadarrSession) async {
+	@discardableResult private func reconcile(_ review: MovieSettings.Review, session: RadarrSession) async -> Bool {
 		let id = review.id
 		problems[id] = review.draft.move ? .moving : .uncertain
 		do {
@@ -189,11 +194,11 @@ import RadarrAPI
 				let confirmed = try await client.confirmsSettings(review, movie: movie, files: files)
 				return (movie, files, confirmed)
 			}
-			guard session.edits === self, movie.summary.tmdbId == review.original.movie.summary.tmdbId else { return }
+			guard session.edits === self, movie.summary.tmdbId == review.original.movie.summary.tmdbId else { return false }
 			apply(movie)
 			guard confirmed else {
 				if review.draft.move, movie.metadata.path == review.original.path { problems[id] = .reverted }
-				return
+				return false
 			}
 			if review.draft.move { unverifiedLocations.remove(id) }
 			if review.changesPath && !review.draft.move {
@@ -204,7 +209,11 @@ import RadarrAPI
 			pending[id] = nil
 			tracking.removeValue(forKey: id)?.outcomes[id] = locationUnverified(id) ? .locationUnverified : .confirmed
 			problems[id] = nil
-		} catch { /* Keep the original file and a read-only retry across navigation. */ }
+			return true
+		} catch {
+			// Keep the original file and a read-only retry across navigation.
+			return false
+		}
 	}
 
 	func stopChecking(_ id: Int) {

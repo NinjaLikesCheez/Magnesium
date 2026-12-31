@@ -53,13 +53,19 @@ private struct MovieAddResource: Encodable, Sendable {
 }
 
 extension RadarrClient {
+	package func movieProfiles() async throws -> [MovieAddChoices.Profile] {
+		let profiles: [MovieAddChoices.Profile] = try await get("qualityprofile")
+		guard Set(profiles.map(\.id)).count == profiles.count,
+			profiles.allSatisfy({ validID($0.id) && $0.name.contains { !$0.isWhitespace } })
+		else { throw RadarrError.invalidResponse }
+		return profiles
+	}
+
 	package func movieAddChoices() async throws -> MovieAddChoices {
-		async let profiles: [MovieAddChoices.Profile] = get("qualityprofile")
+		async let profiles = movieProfiles()
 		async let tags: [MovieAddChoices.Tag] = get("tag")
 		let choices = try await MovieAddChoices(profiles: profiles, tags: tags)
-		guard Set(choices.profiles.map(\.id)).count == choices.profiles.count,
-			Set(choices.tags.map(\.id)).count == choices.tags.count,
-			choices.profiles.allSatisfy({ validID($0.id) && $0.name.contains { !$0.isWhitespace } }),
+		guard Set(choices.tags.map(\.id)).count == choices.tags.count,
 			choices.tags.allSatisfy({ validID($0.id) && $0.label.contains { !$0.isWhitespace } })
 		else { throw RadarrError.invalidResponse }
 		return choices

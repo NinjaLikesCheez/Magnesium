@@ -87,7 +87,7 @@ extension Discover {
 				picks = rows
 				results = results.filter { $0.value == .failed }
 				for pick in rows where pick.existing || pick.excluded {
-					if pick.existing, session.additions[pick.id] == .uncertain { session.additions[pick.id] = nil }
+					if pick.existing { session.reconcileAddition(pick.id) }
 					if pick.excluded, session.exclusions[pick.id] == .uncertain { session.exclusions[pick.id] = nil }
 					record(pick.existing ? .owned : .excluded, for: pick.id)
 				}
@@ -163,7 +163,7 @@ extension Discover {
 
 		private func exclude(_ movie: LookupMovie) async -> Outcome {
 			let id = movie.id
-			guard session.exclusions[id] == nil, session.additions[id] == nil,
+			guard session.exclusions[id] == nil, !session.hasPendingAddition(id),
 				!session.edits.isRemoving(tmdbID: id) else { return .failed }
 			session.exclusions[id] = .submitting
 			defer { if current, session.exclusions[id] == .submitting { session.exclusions[id] = nil } }
@@ -198,8 +198,7 @@ extension Discover {
 					}
 				} else {
 					let saved = try? await session.withClient { try await $0.libraryMovie(tmdbId: id) }
-					if current, saved != nil {
-						session.additions[id] = nil
+					if current, let saved, session.reconcileAddition(id, path: saved.path) {
 						record(.owned, for: id)
 					}
 				}

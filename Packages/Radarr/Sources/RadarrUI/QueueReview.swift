@@ -147,6 +147,8 @@ extension QueueItem {
 				{ [submitted] client in try await client.applyQueueAction(action, ids: submitted) }
 			)
 			reply = .accepted
+		} catch is RadarrWriteError {
+			reply = .uncertain
 		} catch is CancellationError {
 			// No dispatch: even a bulk operation has no effects to reconcile.
 			for id in submitted { results[id] = .notSent }
@@ -157,7 +159,7 @@ extension QueueItem {
 			reply = .unsupported
 		} catch {
 			// Bulk grab can return 404 after downloading earlier releases.
-			reply = submitted.count > 1 || error is RadarrWriteError ? .uncertain : .rejected
+			reply = submitted.count > 1 ? .uncertain : .rejected
 		}
 		if reply == .accepted || reply == .uncertain {
 			history.revision = UUID()

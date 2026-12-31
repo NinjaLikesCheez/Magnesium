@@ -1,0 +1,202 @@
+import Foundation
+import RadarrAPI
+import Testing
+
+@testable import RadarrUI
+
+actor LibraryServer: RadarrTransport {
+	enum Mode { case partial, lost, changed, offline, success, wrongFolder }
+	private var mode = Mode.partial
+	private(set) var writes = 0
+	private(set) var scans = 0
+	func set(_ mode: Mode) { self.mode = mode }
+
+	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+		let url = try #require(request.url)
+		let body: String
+		let firstPath = mode == .wrongFolder ? "/Other/A" : "/Films/A"
+		let first = #"{"id":11,"tmdbId":1,"path":"\#(firstPath)"}"#
+		let second = #"{"id":12,"tmdbId":2,"path":"/Films/B"}"#
+		let added = writes > 0 && mode != .lost
+		let both = added && mode == .success
+		switch (request.httpMethod, url.lastPathComponent) {
+		case ("GET", "status"): return try await Probe().send(request)
+		case ("GET", "rootfolder"):
+			scans += 1
+			if mode == .offline { throw URLError(.timedOut) }
+			let names = (added || mode == .changed ? [] : ["A"]) + (both ? [] : ["B"]) + ["Unknown"]
+			let folders = names.map { #"{"name":"\#($0)","path":"/Films/\#($0)"}"# }.joined(separator: ",")
+			body = #"[{"id":9,"path":"/Films","accessible":true,"unmappedFolders":[\#(folders)]}]"#
+		case ("GET", "qualityprofile"): body = #"[{"id":7,"name":"HD"}]"#
+		case ("GET", "movie") where url.path.hasSuffix("/importlist/movie"):
+			body = #"[{"tmdbId":1,"isExisting":true}]"#
+		case ("GET", "movie") where url.query == "tmdbId=1": body = added ? "[\(first)]" : "[]"
+		case ("GET", "movie") where url.query == "tmdbId=2": body = both ? "[\(second)]" : "[]"
+		case ("GET", "movie"):
+			let existing = #"{"id":13,"tmdbId":3,"path":"/Other/C"}"#
+			body = "[" + ([existing] + (added ? [first] : []) + (both ? [second] : [])).joined(separator: ",") + "]"
+		case ("GET", "lookup"):
+			body =
+				url.query == "term=Unknown"
+				? "[]"
+				: #"""
+				[{"tmdbId":1,"title":"Harbor","year":1954},{"tmdbId":2,"title":"Harbor","year":2024},
+				{"tmdbId":3,"title":"Harbor","year":1989}]
+				"""#
+		case ("POST", "import"):
+			#expect(url.path.hasSuffix("/movie/import"))
+			writes += 1
+			if mode == .lost { throw URLError(.timedOut) }
+			body = mode == .success ? "[\(second),\(first)]" : "[\(first)]"
+		default: Issue.record("Unexpected operation"); throw URLError(.unsupportedURL)
+		}
+		let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+		return (Data(body.utf8), response)
+	}
+}
+
+@Suite @MainActor struct LibraryImportTests {
+	private let server = LibraryServer()
+
+	private func review() async throws -> LibraryImport.Model {
+		let session = RadarrSession(installationID: UUID(), store: VaultDouble(), transport: server)
+		let editor = ConnectionForm.Model(session: session)
+		editor.address = "https://movies.invalid/movies"
+		editor.secret = UUID().uuidString
+		await editor.test()
+		try #require(editor.save())
+		let model = LibraryImport.Model(session: session)
+		await model.scan()
+		try #require(model.rows.count == 3)
+		let matches = try await model.lookup(#require(MovieLookupQuery(.title, "Harbor")))
+		#expect(matches.map(\.year) == [1954, 2024, 1989])
+		try #require(matches.count == 3)
+		let unknown = try await model.lookup(#require(MovieLookupQuery(.title, "Unknown")))
+		#expect(unknown.isEmpty)
+		model.profile = try #require(model.profiles.first)
+		model.choose(matches[2], for: model.rows[0])
+		#expect(!model.canSubmit)
+		model.choose(matches[0], for: model.rows[0])
+		model.choose(matches[0], for: model.rows[1])
+		#expect(!model.canSubmit)
+		model.choose(matches[1], for: model.rows[1])
+		#expect(model.canSubmit)
+		return model
+	}
+
+	@Test(arguments: [LibraryServer.Mode.partial, .success])
+	func reconcilesByIdentityAndRescans(_ mode: LibraryServer.Mode) async throws {
+		let model = try await review()
+		await server.set(mode)
+		await model.submit()
+		#expect(await server.scans == 3)
+		#expect(model.rows.map(\.name) == (mode == .success ? ["Unknown"] : ["B", "Unknown"]))
+		#expect(model.confirmed == (mode == .success ? 2 : 1))
+		#expect(model.pendingCount == (mode == .success ? 0 : 1))
+		#expect(!model.canSubmit)
+		await model.submit()
+		#expect(await server.writes == 1)
+	}
+
+	@Test func movieActivityDuringCredentialLookupPreventsImport() async throws {
+		let model = try await review()
+		try await revokeDuringCredential(model.session, event: .movie) { await model.submit() }
+		#expect(await server.writes == 0)
+		#expect(model.pendingCount == 0)
+		#expect(model.session.additions.isEmpty)
+	}
+
+	@Test func wrongFolderCannotUnlockImportThroughLookupAddDiscoverOrRemoval() async throws {
+		let model = try await review()
+		let session = model.session
+		await server.set(.lost)
+		await model.submit()
+		await server.set(.wrongFolder)
+		let lookup = MovieLookup.Model(session: session, pause: {})
+		lookup.text = "Harbor"
+		await lookup.run(lookup.request)
+		let movie = try #require(lookup.results?.first)
+		lookup.select(movie)
+		await lookup.run(lookup.request)
+		#expect(lookup.destination == .detail(11))
+		#expect(session.additions[1] == .uncertain)
+		let add = MovieAdd.Model(session: session, movie: movie)
+		await add.checkLibrary()
+		#expect(add.uncertain && add.savedID == nil)
+		let discover = Discover.Model(session: session)
+		await discover.refresh()
+		#expect(discover.picks?.first?.existing == true)
+		#expect(discover.results[1] == .uncertain)
+		await discover.checkPending()
+		#expect(discover.results[1] == .uncertain)
+		await model.scan()
+		#expect(model.pendingCount == 2)
+		let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+		let list = Movies.Model(session: session, defaults: defaults)
+		await list.refresh()
+		let removal = MovieRemoval.Model(library: list, rows: try #require(list.movies))
+		removal.selection = [11]
+		removal.review()
+		#expect(removal.pending == nil)
+		await server.set(.success)
+		await add.checkLibrary()
+		#expect(add.savedID == 11)
+		#expect(model.pendingCount == 1 && session.additions[1] == nil)
+		await model.scan()
+		#expect(model.pendingCount == 0 && session.additions.isEmpty)
+		removal.review()
+		#expect(removal.pending != nil)
+		#expect(await server.writes == 1)
+	}
+
+	@Test func removalHonorsFolderLockEvenWhenAnotherMovieOccupiesIt() async throws {
+		let model = try await review()
+		let session = model.session
+		let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+		let list = Movies.Model(session: session, defaults: defaults)
+		await list.refresh()
+		let removal = MovieRemoval.Model(library: list, rows: try #require(list.movies))
+		removal.selection = [13]
+		try #require(removal.ready)
+		session.libraryImports[Data("/Other/C".utf8)] = 1
+		#expect(!removal.ready)
+	}
+
+	@Test(arguments: [RadarrSession.Addition.submitting, .uncertain])
+	func discoverExclusionBlocksReviewedImport(_ state: RadarrSession.Addition) async throws {
+		let model = try await review()
+		model.session.exclusions[1] = state
+		#expect(!model.canSubmit)
+		await model.submit()
+		#expect(await server.writes == 0)
+		model.session.exclusions[1] = nil
+		#expect(model.canSubmit)
+	}
+
+	@Test func lostReplyLocksBothFolderAndMovieAcrossNavigation() async throws {
+		let model = try await review()
+		await server.set(.lost)
+		await model.submit()
+		let reopened = LibraryImport.Model(session: model.session)
+		await reopened.scan()
+		#expect(reopened.pendingCount == 2)
+		#expect(model.session.additions[1] == .uncertain)
+		await model.submit()
+		#expect(await server.writes == 1)
+		await server.set(.success)
+		await reopened.scan()
+		#expect(reopened.pendingCount == 0)
+		await model.scan()
+		#expect(model.confirmed == 2)
+		#expect(await server.writes == 1)
+	}
+
+	@Test(arguments: [LibraryServer.Mode.changed, .offline])
+	func stalePreflightDoesNotWrite(_ mode: LibraryServer.Mode) async throws {
+		let model = try await review()
+		await server.set(mode)
+		await model.submit()
+		#expect(!model.canSubmit)
+		#expect(await server.writes == 0)
+	}
+}

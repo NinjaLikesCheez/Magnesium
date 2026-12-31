@@ -135,6 +135,21 @@ private actor SettingsServer: RadarrTransport {
 		return (detail, review)
 	}
 
+	@Test func removalBlocksOpenReviewWithoutReportingSaveSuccess() async throws {
+		let server = SettingsServer()
+		let (detail, review) = try await setup(server, root: 5)
+		let removal = try #require(MovieRemoval.Model(detail: detail))
+		detail.edits.removal = removal
+		let blocked = await detail.edits.submit(review)
+		#expect(!blocked)
+		#expect(detail.edits.problems[7] == nil)
+		#expect(await server.writes == 0)
+		removal.dismissResult()
+		let saved = await detail.edits.submit(review)
+		#expect(saved)
+		#expect(await server.writes == 1)
+	}
+
 	@Test func unchangedPathSuppressesMoveEvenWithStaleToggle() async throws {
 		let server = SettingsServer()
 		let (detail, review) = try await setup(server, root: 5, move: true)
@@ -259,7 +274,8 @@ private actor SettingsServer: RadarrTransport {
 		let server = SettingsServer()
 		let (detail, review) = try await setup(server)
 		await server.changeTags()
-		await detail.edits.submit(review)
+		let saved = await detail.edits.submit(review)
+		#expect(!saved)
 		#expect(await server.writes == 0)
 		#expect(detail.edits.problems[7] == .conflict)
 		#expect(detail.movie.value?.metadata.tags?.isEmpty == true)

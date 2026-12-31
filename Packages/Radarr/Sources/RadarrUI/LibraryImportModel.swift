@@ -1,0 +1,221 @@
+import Common
+import Foundation
+import Observation
+import RadarrAPI
+
+extension RadarrSession {
+	func hasPendingAddition(_ id: Int) -> Bool {
+		additions[id] != nil || libraryImports.values.contains(id)
+	}
+
+	// An ordinary add needs only ownership. An import also needs the exact server folder.
+	@discardableResult func reconcileAddition(_ id: Int, path: String? = nil) -> Bool {
+		if libraryImports.values.contains(id) {
+			guard additions[id] != .submitting, let path, libraryImports[Data(path.utf8)] == id else { return false }
+			libraryImports[Data(path.utf8)] = nil
+		}
+		if additions[id] == .uncertain { additions[id] = nil }
+		return true
+	}
+}
+
+extension LibraryImport {
+	struct Row: Identifiable, Equatable, Sendable {
+		let rootID: Int
+		let name: String
+		let path: String
+		var id: Data { Data(path.utf8) }
+	}
+
+	struct Inventory: Sendable {
+		var rows: [Row] = []
+		var profiles: [MovieAddChoices.Profile] = []
+		var existing = Set<Int>()
+		var mapped: [Data: Int] = [:]
+		var incomplete = false
+
+		init() {}
+
+		init(client: RadarrClient) async throws {
+			async let roots = client.rootFolders()
+			async let library = client.movies()
+			profiles = try await client.movieProfiles()
+			for movie in try await library {
+				guard let id = movie.tmdbId, id > 0 else { throw RadarrError.invalidResponse }
+				existing.insert(id)
+				if let path = movie.path { mapped[Data(path.utf8)] = id }
+			}
+			var seen = Set<Data>()
+			for root in try await roots {
+				guard root.accessible, let folders = root.unmappedFolders else {
+					incomplete = true
+					continue
+				}
+				for folder in folders {
+					guard let path = folder.path, !path.utf8.contains(0), path.contains(where: { !$0.isWhitespace }) else {
+						incomplete = true
+						continue
+					}
+					let row = Row(rootID: root.id, name: folder.name ?? folder.relativePath ?? path, path: path)
+					if mapped[row.id] == nil, seen.insert(row.id).inserted { rows.append(row) }
+				}
+			}
+		}
+	}
+
+	@Observable @MainActor final class Model {
+		let session: RadarrSession
+		private let generation: UUID
+		private var inventory = Inventory()
+		private(set) var selected: [Data: LookupMovie] = [:]
+		private(set) var busy = false
+		private(set) var stale = true
+		private var lastBatch: [Data: Int] = [:]
+		private var confirmedIDs = Set<Int>()
+		var submitted: Int { lastBatch.count }
+		var confirmed: Int { confirmedIDs.count }
+		var problem: Problem?
+		var profile: MovieAddChoices.Profile?
+		var availability = MovieAvailability.released
+		var monitored = false
+
+		init(session: RadarrSession) {
+			self.session = session
+			generation = session.generation
+		}
+
+		var rows: [Row] { inventory.rows }
+		var profiles: [MovieAddChoices.Profile] { inventory.profiles }
+		var incomplete: Bool { inventory.incomplete }
+		var pendingCount: Int { session.libraryImports.count }
+		var ready: Bool { !busy && !stale && session.generation == generation }
+		var canSubmit: Bool {
+			guard ready, let profile, profiles.contains(profile), !selected.isEmpty else { return false }
+			let ids = Set(selected.values.map(\.tmdbId))
+			return ids.count == selected.count && ids.allSatisfy { restriction($0) == nil }
+				&& selected.keys.allSatisfy { session.libraryImports[$0] == nil }
+		}
+
+		func restriction(_ id: Int) -> String? {
+			if session.edits.isRemoving(tmdbID: id) { return "Removal pending" }
+			if inventory.existing.contains(id) { return "Already in library" }
+			if session.exclusions[id] != nil { return "Exclusion pending in Discover" }
+			if session.hasPendingAddition(id) { return "Addition pending" }
+			return nil
+		}
+
+		func choose(_ movie: LookupMovie?, for row: Row) {
+			guard ready, rows.contains(row), session.libraryImports[row.id] == nil else { return }
+			selected[row.id] = movie
+		}
+
+		func lookup(_ query: MovieLookupQuery) async throws -> [LookupMovie] {
+			guard ready else { throw CancellationError() }
+			return try await session.withClient { try await $0.lookupMovies(query) }
+		}
+
+		func scan() async {
+			guard !busy, generation == session.generation else { return }
+			busy = true
+			defer { busy = false }
+			problem = nil
+			await refresh()
+		}
+
+		private func refresh() async {
+			stale = true
+			do {
+				let result = try await session.withClient { try await Inventory(client: $0) }
+				guard generation == session.generation, !Task.isCancelled else { return }
+				inventory = result
+				for (path, id) in lastBatch where result.mapped[path] == id { confirmedIDs.insert(id) }
+				let paths = Set(rows.map(\.id))
+				selected = selected.filter { paths.contains($0.key) }
+				if let profile, !profiles.contains(profile) { self.profile = nil }
+				for (path, id) in session.libraryImports where result.mapped[path] == id {
+					guard session.additions[id] != .submitting else { continue }
+					session.libraryImports[path] = nil
+					session.additions[id] = nil
+				}
+				stale = false
+			} catch {
+				if generation == session.generation, !Task.isCancelled { problem = Problem(error) }
+			}
+		}
+
+		func submit() async {
+			guard canSubmit, let profile else { return }
+			busy = true
+			defer { busy = false }
+			problem = nil
+			let batch = selected
+			let activity = session.activityRevision
+			let chosen = rows.filter { batch[$0.id] != nil }
+			let items = chosen.compactMap { row -> LibraryImportItem? in
+				guard let movie = batch[row.id] else { return nil }
+				return LibraryImportItem(
+					tmdbId: movie.tmdbId, path: row.path, qualityProfileId: profile.id,
+					minimumAvailability: availability, monitored: monitored)
+			}
+			await refresh()
+			guard !stale, !Task.isCancelled, generation == session.generation else { return }
+			guard activity == session.activityRevision, selected == batch, self.profile == profile,
+				chosen.allSatisfy(rows.contains),
+				batch.allSatisfy({ session.libraryImports[$0.key] == nil && restriction($0.value.tmdbId) == nil })
+			else {
+				problem = .changed
+				return
+			}
+			for (path, movie) in batch {
+				session.libraryImports[path] = movie.tmdbId
+				session.additions[movie.tmdbId] = .submitting
+			}
+			selected.removeAll()
+			lastBatch = batch.mapValues(\.tmdbId)
+			confirmedIDs.removeAll()
+			var uncertain = false
+			do {
+				confirmedIDs = try await session.withMutation(activity: activity) { try await $0.importLibrary(items) }
+				uncertain = confirmedIDs.count != batch.count
+			} catch {
+				uncertain = error is RadarrWriteError
+				if !uncertain { problem = Problem(error, writing: true) }
+			}
+			guard generation == session.generation else { return }
+			for (path, movie) in batch {
+				let unresolved = uncertain && !confirmedIDs.contains(movie.tmdbId)
+				session.additions[movie.tmdbId] = unresolved ? .uncertain : nil
+				if !unresolved { session.libraryImports[path] = nil }
+			}
+			session.recordActivity(.movie)
+			await refresh()
+		}
+	}
+
+	enum Problem: VisualError, Identifiable {
+		case unavailable, unsupported, changed, rejected
+		var id: Self { self }
+		var systemName: String { "folder.badge.questionmark" }
+		var title: String {
+			switch self {
+			case .unavailable: "Can’t load library data"
+			case .unsupported: "Library import unavailable"
+			case .changed: "Library or profile changed"
+			case .rejected: "Radarr declined the import"
+			}
+		}
+		var subtitle: String {
+			switch self {
+			case .unsupported: "Check the Radarr version and your access."
+			case .unavailable: "Check the connection and try again."
+			default: "Review your matches and quality profile before importing."
+			}
+		}
+		init(_ error: any Error, writing: Bool = false) {
+			switch error as? RadarrError {
+			case .http(404), .http(405): self = .unsupported
+			default: self = writing ? .rejected : .unavailable
+			}
+		}
+	}
+}

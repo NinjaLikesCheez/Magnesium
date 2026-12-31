@@ -30,7 +30,7 @@ extension MovieAdd {
 		var folder: RootFolder? { root.flatMap { session.rootFolders.resolve($0) } }
 		private var current: Bool { session.generation == generation && savedID == nil }
 		var canAdd: Bool {
-			settingsReady && !uncertain && !submitting && session.exclusions[movie.id] == nil
+			settingsReady && !session.hasPendingAddition(movie.id) && session.exclusions[movie.id] == nil
 				&& !session.edits.isRemoving(tmdbID: movie.tmdbId)
 		}
 		var settingsReady: Bool {
@@ -157,8 +157,7 @@ extension MovieAdd {
 			let id = movie.tmdbId
 			let saved = try? await session.withClient { try await $0.libraryMovie(tmdbId: id) }
 			guard current else { return }
-			if let saved {
-				session.additions[id] = nil
+			if let saved, session.reconcileAddition(id, path: saved.path) {
 				problem = nil
 				savedID = saved.id
 			} else {

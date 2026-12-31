@@ -115,6 +115,7 @@ struct Movies: View {
 				}
 				NavigationLink("Collections") { CollectionsScreen(session: model.session, name: name) }
 				NavigationLink("Root Folders") { RootFolders(model: model.session.rootFolders, name: name) }
+				NavigationLink("Import Library") { LibraryImport(session: model.session, name: name) }
 				NavigationLink("Recent RSS Releases") { ReleaseBrowser(session: model.session, scope: .rss) }
 				NavigationLink("Connection Settings") { ConnectionForm(session: model.session, name: name) }
 			}
@@ -129,7 +130,8 @@ struct Movies: View {
 					}
 					Spacer()
 					Button("Edit Selected (\(model.bulkSelection.count))") { editingSelection = true }
-						.buttonStyle(.borderedProminent).disabled(model.bulkSelection.isEmpty)
+						.buttonStyle(.borderedProminent)
+						.disabled(model.bulkSelection.isEmpty || !model.bulkSelection.keys.allSatisfy { model.edits.canEdit($0) })
 				}.padding().background(.regularMaterial)
 			}
 		}
@@ -248,6 +250,7 @@ struct Movies: View {
 							.foregroundStyle(Color.accentColor).frame(minHeight: 44)
 					}
 				}.buttonStyle(.plain).accessibilityAddTraits(checked ? .isSelected : [])
+				.disabled(!checked && !model.edits.canEdit(movie.id))
 			} else if detail != nil {
 				Button {
 					if model.movies?.contains(where: { $0.id == movie.id }) == true { model.selected = movie.id }
