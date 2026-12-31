@@ -6,14 +6,14 @@ package enum ImportSource: Sendable {
 }
 
 /// The server's numeric ID is a truncated hash. Use the opaque path for row identity instead.
-package struct ImportCandidate: Decodable, Sendable, Identifiable {
-	package struct Movie: Decodable, Sendable {
+package struct ImportCandidate: Decodable, Sendable, Identifiable, Equatable {
+	package struct Movie: Decodable, Sendable, Equatable {
 		package let id, year, movieFileId: Int?
 		package let title: String?
 		package let hasFile: Bool?
 	}
 
-	package struct Rejection: Decodable, Sendable {
+	package struct Rejection: Decodable, Sendable, Equatable {
 		package let reason, type: String?
 	}
 
@@ -21,7 +21,7 @@ package struct ImportCandidate: Decodable, Sendable, Identifiable {
 	package let path: String
 	package let relativePath, folderName, name, releaseGroup, downloadId: String?
 	package let movie: Movie?
-	package let movieFileId, indexerFlags, customFormatScore: Int?
+	package let movieId, movieFileId, indexerFlags, customFormatScore: Int?
 	package let size: Int64?
 	package let quality: ReleaseResult.QualityModel?
 	package let languages: [ReleaseResult.Language]?

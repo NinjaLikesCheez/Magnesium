@@ -188,7 +188,11 @@ extension QueueItem {
 			reply = submitted.count > 1 ? .uncertain : .rejected
 		}
 		if reply == .accepted || reply == .uncertain {
+			let before = queue.session.activityRevision
 			queue.invalidateAfterWrite(history)
+			if reply == .accepted, case .remove = action, queue.session.historyChanges === history {
+				queue.session.commands.didRemove(reservationID, submitted: submitted, before: before)
+			}
 			if case .remove(let removal) = action, removal.block != .none { blocklist.revision = UUID() }
 		}
 		await reconcile()

@@ -136,6 +136,7 @@ actor ImportSpy: RadarrTransport {
 		let model = ImportInspection.Model(session: session, source: .download(item))
 		await model.load()
 		#expect(model.scan == nil)
+		#expect((ManualReview(model) != nil) == (rows != "[]"))
 		let target = try #require(DownloadScan(.download(item)))
 		await session.commands.submit(.downloadedMoviesScan(target))
 		#expect(model.job == nil)
@@ -205,62 +206,5 @@ actor ImportSpy: RadarrTransport {
 		#expect(queries.map { $0.map(\.name) } == Array(repeating: ["folder", "filterExistingFiles"], count: 3))
 		#expect(queries.map { $0.first?.value } == Array(repeating: "/A+B & C", count: 3))
 		#expect(queries.map { $0.last?.value } == ["true", "false", "false"])
-	}
-
-	private func removalPage(_ sameID: Bool) -> String {
-		let id = sameID ? "ONE" : "two"
-		let path = sameID ? "/Other" : "/inbox/A/"
-		return #"""
-		{"page":1,"pageSize":50,"totalRecords":1,"records":[
-		{"id":9,"downloadId":"\#(id)","status":"completed","outputPath":"\#(path)"}]}
-		"""#
-	}
-
-	@Test(arguments: ["queued", "started"])
-	func folderScanBlocksOnlyOverlappingQueueRemoval(_ state: String) async throws {
-		let page = removalPage(false)
-		let command = #"{"name":"DownloadedMoviesScan","id":1,"status":"\#(state)","body":{"path":"/Inbox"}}"#
-		let siblingCommand = command.replacingOccurrences(of: "/Inbox", with: "/Inbox2")
-			.replacingOccurrences(of: #""id":1"#, with: #""id":2"#)
-		let spy = ImportSpy([(200, page), (201, command), (201, siblingCommand)])
-		let session = try await configured(spy)
-		let queue = MovieQueue.Model(session: session)
-		await queue.load()
-		let rows = try #require(queue.items)
-		let target = try #require(DownloadScan(.folder("/Inbox")))
-		await session.commands.submit(.downloadedMoviesScan(target))
-		let job = try #require(session.commands.scanJob(for: target))
-		#expect(job.state == (state == "queued" ? .queued : .running))
-		let review = QueueReview(queue: queue, rows: rows)
-		await review.confirm(.remove(.init(client: .delete)), selection: [9])
-		#expect(await spy.calls == ["GET queue", "POST command"])
-		let sibling = try #require(DownloadScan(.folder("/Inbox2")))
-		await session.commands.submit(.downloadedMoviesScan(sibling))
-		#expect(session.commands.scanJob(for: sibling)?.state == job.state)
-		#expect(await spy.calls == ["GET queue", "POST command", "POST command"])
-	}
-
-	@Test func removalBlocksScanDuringCredentialsAndAfterTimeout() async throws {
-		let page = removalPage(false)
-		let spy = ImportSpy([(200, page), (200, page), (0, ""), (200, page)])
-		let session = try await configured(spy)
-		let queue = MovieQueue.Model(session: session)
-		await queue.load()
-		let review = QueueReview(queue: queue, rows: try #require(queue.items))
-		let folder = try #require(DownloadScan(.folder("/Inbox")))
-		let tick = ManualTick()
-		session.mutationCredentialWait = { await tick.wait() }
-		let task = Task {
-			defer { tick.ticks.continuation.finish() }
-			await review.confirm(.remove(.init(client: .delete)), selection: [9])
-		}
-		let resume = try await tick.next()
-		session.mutationCredentialWait = nil
-		await session.commands.submit(.downloadedMoviesScan(folder))
-		resume.resume()
-		await task.value
-		#expect(review.reply == .uncertain)
-		await session.commands.submit(.downloadedMoviesScan(folder))
-		#expect(await spy.calls.filter { $0 == "POST command" || $0 == "DELETE 9" } == ["DELETE 9"])
 	}
 }

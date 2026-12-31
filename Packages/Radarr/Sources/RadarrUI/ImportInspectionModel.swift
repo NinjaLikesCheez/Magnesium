@@ -30,6 +30,16 @@ extension ImportInspection {
 			return Confirmation(revision: revision, target: target, activity: inspectedActivity)
 		}
 
+		func submit(
+			_ review: ReviewedImport, matching snapshot: Confirmation, activity: RadarrSession.ActivityRevision
+		) async {
+			guard !Task.isCancelled, confirmation(during: activity) == snapshot,
+				review.target == snapshot.target else { return }
+			revision = UUID()
+			invalidated = true
+			await commands.submit(.manualImport(review), activity: activity)
+		}
+
 		func confirm(_ approval: Confirmation) async {
 			guard !Task.isCancelled, scan == approval else { return }
 			revision = UUID()

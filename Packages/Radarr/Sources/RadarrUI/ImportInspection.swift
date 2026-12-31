@@ -50,6 +50,7 @@ extension ImportInspection.Model.Confirmation {
 struct ImportInspection: View {
 	@State private var model: Model
 	@State private var approval: Model.Confirmation?
+	@State private var manual: ManualReview?
 	@State private var retry = UUID()
 	let name: String
 
@@ -65,7 +66,11 @@ struct ImportInspection: View {
 				case .folder(let path): Text(verbatim: path)
 				case .download(let item):
 					Text(verbatim: item.heading)
-					Text("Preview only. Scanning the download folder could import or delete unrelated files.")
+					if DownloadScan(model.source) == nil {
+						Text("File review requires a completed download with an output path. Check Queue for updates.")
+					} else {
+						Text("Review individual files. Scanning the download folder could import or delete unrelated files.")
+					}
 				}
 				Toggle("Hide Existing Files", isOn: $model.filterExistingFiles)
 				if model.loading {
@@ -93,6 +98,8 @@ struct ImportInspection: View {
 			}
 			if let job = model.job {
 				ScanStatus(job: job, commands: model.commands)
+			} else if model.reviewSnapshot != nil, model.items?.isEmpty == false {
+				Button("Match and Review Files…") { manual = ManualReview(model) }
 			}
 			if let scan = model.scan {
 				Section {
@@ -104,6 +111,7 @@ struct ImportInspection: View {
 		}
 		.privacySensitive()
 		.navigationTitle("Import Preview")
+		.sheet(item: $manual) { ManualReviewSheet(model: $0, name: name) }
 		.task(id: Load(filter: model.filterExistingFiles, retry: retry)) { await model.load() }
 		.refreshable { await model.load() }
 		.confirmationDialog(
@@ -130,7 +138,7 @@ struct ImportInspection: View {
 	}
 }
 
-private struct CandidateRow: View {
+struct CandidateRow: View {
 	let item: ImportCandidate
 
 	var body: some View {

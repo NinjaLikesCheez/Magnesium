@@ -86,21 +86,22 @@ public struct ReleaseResult: Identifiable, Decodable, Equatable, Sendable, Custo
 	public var description: String { "ReleaseResult(redacted)" }
 	public let title, indexer, releaseGroup, `protocol`: String?
 	public let mappedMovieId: Int?
-	public struct QualityModel: Codable, Equatable, Sendable {
-		public struct Quality: Codable, Equatable, Sendable {
-			let id, resolution: Int?
+	public struct QualityModel: Codable, Sendable, Hashable {
+		public struct Quality: Codable, Sendable, Hashable {
+			package let id: Int?
+			let resolution: Int?
 			let source, modifier: String?
 			public let name: String?
 		}
-		struct Revision: Codable, Equatable, Sendable {
+		struct Revision: Codable, Sendable, Hashable {
 			let version, real: Int?
 			let isRepack: Bool?
 		}
 		public let quality: Quality?
 		let revision: Revision?
 	}
-	public struct Language: Codable, Equatable, Sendable {
-		let id: Int?
+	public struct Language: Codable, Sendable, Hashable {
+		package let id: Int?
 		public let name: String?
 	}
 	public let quality: QualityModel?

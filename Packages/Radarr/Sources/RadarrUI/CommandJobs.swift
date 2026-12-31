@@ -49,7 +49,44 @@ struct CommandJob: Identifiable, Equatable {
 	private(set) var refreshID = UUID()
 	private var wake = UUID()
 	private var reads: [UUID: UUID] = [:]
+	struct ImportOutcome {
+		enum FileStatus: Equatable {
+			case newMatchingSize, previousPresent, missingPrevious, readFailed, unresolved
+
+			init(_ files: [MovieFile]?, previous: Int?, size: Int64?) {
+				guard let files else { self = .readFailed; return }
+				guard let previous else { self = .unresolved; return }
+				if files.isEmpty {
+					self = previous > 0 ? .missingPrevious : .unresolved
+					return
+				}
+				guard files.count == 1, let file = files.first, let id = file.id, id > 0 else {
+					self = .unresolved
+					return
+				}
+				if id == previous {
+					self = .previousPresent
+				} else if let size, file.size == size {
+					self = .newMatchingSize
+				} else {
+					self = .unresolved
+				}
+			}
+		}
+		var files: [Int: FileStatus] = [:]
+		var queueCount: Int?
+	}
+	private(set) var outcomes: [UUID: ImportOutcome] = [:]
+	private var checkingImports: Set<UUID> = []
 	var searchJobs: [CommandJob] { jobs.values.filter { $0.request != .refreshCollections && $0.request.scan == nil } }
+
+	func importPending(for id: Int, excluding owner: UUID? = nil) -> Bool {
+		jobs.values.contains { job in
+			guard job.id != owner, job.reservesMovies, case .manualImport(let review) = job.request else { return false }
+			return review.files.contains { $0.movieId == id }
+		}
+	}
+
 	var scans: [CommandJob] { jobs.values.filter { $0.request.scan != nil } }
 
 	struct QueueRemoval: Identifiable {
@@ -66,7 +103,10 @@ struct CommandJob: Identifiable, Equatable {
 		}
 	}
 	private var removals: [UUID: QueueRemoval] = [:]
+	private let reviews = NSHashTable<ManualReview>.weakObjects()
 	var uncertainRemovals: [QueueRemoval] { removals.values.filter(\.uncertain) }
+
+	func track(_ review: ManualReview) { reviews.add(review) }
 
 	func sourceBusy(_ source: ImportSourceReservation, excluding owner: UUID? = nil) -> Bool {
 		if removals.values.contains(where: { $0.sources().contains(where: source.conflicts) }) { return true }
@@ -92,7 +132,21 @@ struct CommandJob: Identifiable, Equatable {
 		return true
 	}
 
-	func finish(_ removal: QueueRemoval, submitted _: Set<Int>, unresolved: Set<Int>) {
+	func didRemove(_ id: UUID, submitted: Set<Int>, before: RadarrSession.ActivityRevision) {
+		guard let session, let removal = removals[id] else { return }
+		let sources = removal.sources(for: submitted)
+		guard !sources.isEmpty, sources.count == submitted.count else { return }
+		for review in reviews.allObjects {
+			review.didRemove(sources, before: before, after: session.activityRevision)
+		}
+	}
+
+	func finish(_ removal: QueueRemoval, submitted: Set<Int>, unresolved: Set<Int>) {
+		// A local DELETE can finish between two preflight reads without a socket event.
+		let sources = removal.sources(for: submitted)
+		if !sources.isEmpty {
+			for review in reviews.allObjects { review.invalidateIfOverlapping(sources) }
+		}
 		retainUnresolved(removal.id, ids: unresolved)
 	}
 
@@ -126,6 +180,7 @@ struct CommandJob: Identifiable, Equatable {
 		jobs.removeAll()
 		removals.removeAll()
 		reads.removeAll()
+		outcomes.removeAll()
 	}
 
 	func submit(_ request: CommandRequest, movies: [String] = [], activity: RadarrSession.ActivityRevision? = nil) async {
@@ -135,11 +190,16 @@ struct CommandJob: Identifiable, Equatable {
 		if let scan = request.scan, scanJob(for: scan) != nil { return }
 		let source = ImportSourceReservation(request)
 		if let source, sourceBusy(source) { return }
+		if case .manualImport(let review) = request,
+			!review.files.allSatisfy({ session.edits.canManageFiles($0.movieId) }) { return }
 		let job = CommandJob(request: request, movies: movies)
 		jobs[request] = job
 		do {
 			let command = try await session.withMutation(activity: activity, isCurrent: {
 				if let source, self.sourceBusy(source, excluding: job.id) { return false }
+				if case .manualImport(let review) = request {
+					return review.files.allSatisfy { session.edits.canManageFiles($0.movieId, importing: job.id) }
+				}
 				return true
 			}, { try await $0.submit(request) })
 			accept(command, for: job)
@@ -156,6 +216,9 @@ struct CommandJob: Identifiable, Equatable {
 				jobs[request]?.state = .submissionUncertain
 			}
 		}
+		if jobs[request]?.id == job.id, case .manualImport(let review) = request {
+			for file in review.files { session.edits.invalidateDisk(file.movieId) }
+		}
 	}
 
 	/// Explicit local acknowledgement only. A stale queued row may never resolve a lost DELETE.
@@ -163,6 +226,33 @@ struct CommandJob: Identifiable, Equatable {
 		guard jobs[job.request] == job, job.canDismiss else { return }
 		reads[job.id] = nil
 		jobs[job.request] = nil
+		outcomes[job.id] = nil
+	}
+
+	/// A completed command can contain failed imports. Report observations, never infer success from queue absence.
+	func checkImport(_ job: CommandJob) async {
+		guard let session, jobs[job.request] == job, job.canDismiss,
+			case .manualImport(let review) = job.request, checkingImports.insert(job.id).inserted else { return }
+		defer { checkingImports.remove(job.id) }
+		let activity = session.activityRevision
+		var result = ImportOutcome()
+		for file in review.files {
+			guard !Task.isCancelled, jobs[job.request] == job else { return }
+			let files = try? await session.withClient { try await $0.movieFiles(file.movieId) }
+			result.files[file.movieId] = ImportOutcome.FileStatus(
+				files, previous: review.previous[file.movieId], size: review.sizes[file.movieId])
+		}
+		let queue = try? await session.withClient { try await $0.queueSnapshot() }
+		guard !Task.isCancelled, jobs[job.request] == job else { return }
+		guard activity == session.activityRevision else {
+			outcomes[job.id] = nil
+			return
+		}
+		result.queueCount = queue?.filter { row in
+			if let download = review.target.downloadClientId { return row.downloadId == download }
+			return review.files.contains { $0.movieId == row.movieId }
+		}.count
+		outcomes[job.id] = result
 	}
 
 	func cancel(_ job: CommandJob) async {
