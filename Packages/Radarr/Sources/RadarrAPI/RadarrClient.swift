@@ -111,6 +111,22 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 		}
 	}
 
+	/// Queue actions return Ok() or an empty object, never a per-entry result.
+	public func applyQueueAction(_ action: QueueAction, ids: Set<Int>) async throws {
+		guard let first = ids.first, ids.allSatisfy({ $0 > 0 && Int32(exactly: $0) != nil }) else {
+			throw RadarrError.validation
+		}
+		let route = action == .grab ? "queue/grab/" : "queue/"
+		let target = ids.count == 1 ? String(first) : "bulk"
+		let body: Data? = ids.count == 1 ? nil : try JSONEncoder().encode(["ids": ids.sorted()])
+		let reply = try await request(
+			endpoint(route + target, query: action.flags), accept: "application/json",
+			method: action == .grab ? .post : .delete, body: body, expectedStatuses: [200])
+		guard reply.isEmpty || (try? JSONDecoder().decode([String: String].self, from: reply))?.isEmpty == true else {
+			throw RadarrWriteError.uncertain
+		}
+	}
+
 	private enum Method: String { case get = "GET", post = "POST", put = "PUT", delete = "DELETE" }
 
 	private func write<Body: Encodable, Value: Decodable>(

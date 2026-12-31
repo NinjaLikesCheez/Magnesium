@@ -90,12 +90,17 @@ struct TabEditor: View {
 
 struct RadarrTabs<Content: View>: View {
 	let session: RadarrSession
+	let name: String
 	let movies: () -> Content
 	let menu: AnyView
 	@AppStorage private var data: Data
 	@State private var selected: RadarrTab
 
-	init(session: RadarrSession, menu: AnyView, defaults: UserDefaults, @ViewBuilder movies: @escaping () -> Content) {
+	init(
+		session: RadarrSession, name: String, menu: AnyView, defaults: UserDefaults,
+		@ViewBuilder movies: @escaping () -> Content
+	) {
+		self.name = name
 		self.session = session
 		self.movies = movies
 		self.menu = menu
@@ -114,7 +119,7 @@ struct RadarrTabs<Content: View>: View {
 						switch tab {
 						case .movies: movies()
 						case .calendar: ReleaseCalendar(session: session)
-						case .queue: MovieQueue(session: session)
+						case .queue: MovieQueue(session: session, name: name)
 						case .wanted: WantedMovies(session: session)
 						case .history: MovieHistory(session: session)
 						}
