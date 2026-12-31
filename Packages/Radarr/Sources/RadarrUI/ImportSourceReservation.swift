@@ -15,7 +15,10 @@ struct ImportSourceReservation {
 	init?(_ request: CommandRequest) {
 		guard let scan = request.scan else { return nil }
 		var paths = [scan.path]
-		if case .manualImport(let review) = request { paths += review.files.map(\.path) }
+		if case .manualImport(let review) = request {
+			paths += review.files.map(\.path)
+			paths += review.replacementPaths
+		}
 		self.init(downloadID: scan.downloadClientId, paths: paths)
 	}
 
