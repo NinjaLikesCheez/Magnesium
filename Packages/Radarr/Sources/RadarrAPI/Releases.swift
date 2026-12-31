@@ -49,6 +49,10 @@ public struct ReleaseResult: Identifiable, Decodable, Sendable, CustomStringConv
 	fileprivate let guid: String
 	public let indexerId: Int
 	public var id: Identity { Identity(indexer: indexerId, guid: guid) }
+	static func historyIdentity(indexer: String?, guid: String?) -> Identity? {
+		guard let indexer, let number = Int(indexer), let guid else { return nil }
+		return Identity(indexer: number, guid: guid)
+	}
 	public var description: String { "ReleaseResult(redacted)" }
 	public let title, indexer, releaseGroup, `protocol`: String?
 	public let mappedMovieId: Int?
