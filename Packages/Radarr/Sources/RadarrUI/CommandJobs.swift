@@ -79,10 +79,21 @@ struct CommandJob: Identifiable, Equatable {
 	private(set) var outcomes: [UUID: ImportOutcome] = [:]
 	private var checkingImports: Set<UUID> = []
 	var searchJobs: [CommandJob] {
-		jobs.values.filter { $0.request != .refreshCollections && $0.request.scan == nil }
+		jobs.values.filter { $0.request != .refreshCollections && $0.request.scan == nil && $0.request.maintenanceID == nil }
 	}
 
-	func blocksMovieEdit(for id: Int) -> Bool { importPending(for: id) }
+	func maintenance(for id: Int) -> CommandJob? {
+		jobs.values.first { $0.request.maintenanceID == id }
+	}
+
+	func blocksMovieEdit(for id: Int) -> Bool {
+		importPending(for: id) || pendingMaintenance(for: id) != nil
+	}
+
+	func pendingMaintenance(for id: Int) -> CommandJob? {
+		guard let job = maintenance(for: id), job.reservesMovies else { return nil }
+		return job
+	}
 
 	func importPending(for id: Int, excluding owner: UUID? = nil) -> Bool {
 		jobs.values.contains { job in
@@ -118,10 +129,17 @@ struct CommandJob: Identifiable, Equatable {
 		return session.edits.overlapsMove(source) || importSourceBusy(source, excluding: owner)
 	}
 
+	private func reservation(for request: CommandRequest) -> ImportSourceReservation? {
+		if case .renameFile(let review) = request {
+			return ImportSourceReservation(downloadID: nil, paths: [review.current, review.proposed])
+		}
+		return ImportSourceReservation(request)
+	}
+
 	func importSourceBusy(_ source: ImportSourceReservation, excluding owner: UUID? = nil) -> Bool {
 		if removals.values.contains(where: { $0.sources().contains(where: source.conflicts) }) { return true }
-		return scans.contains { job in
-			guard job.id != owner, job.reservesMovies, let other = ImportSourceReservation(job.request) else { return false }
+		return jobs.values.contains { job in
+			guard job.id != owner, job.reservesMovies, let other = reservation(for: job.request) else { return false }
 			return source.conflicts(with: other)
 		}
 	}
@@ -199,20 +217,23 @@ struct CommandJob: Identifiable, Equatable {
 		let refreshActivity = request == .refreshCollections ? session.collectionActivity : nil
 		if case .downloadedMoviesScan(let scan) = request, scan.downloadClientId != nil { return }
 		if let scan = request.scan, scanJob(for: scan) != nil { return }
-		let source = ImportSourceReservation(request)
+		let source = reservation(for: request)
 		if let source, sourceBusy(source) { return }
+		if let id = request.maintenanceID, maintenance(for: id) != nil || importPending(for: id) { return }
 		if case .manualImport(let review) = request,
 			!review.files.allSatisfy({ session.edits.canManageFiles($0.movieId) }) { return }
 		let job = CommandJob(request: request, movies: movies)
 		jobs[request] = job
 		do {
 			let command = try await session.withMutation(activity: activity, isCurrent: {
-				if let refreshActivity, refreshActivity != session.collectionActivity { return false }
+				if let refreshActivity { return refreshActivity == session.collectionActivity }
 				if let source, self.sourceBusy(source, excluding: job.id) { return false }
 				if case .manualImport(let review) = request {
 					return review.files.allSatisfy { session.edits.canManageFiles($0.movieId, importing: job.id) }
 				}
-				return true
+				guard let id = request.maintenanceID else { return true }
+				return !session.edits.saving.contains(id) && !session.edits.locationUnverified(id)
+					&& session.edits.removal?.selection.contains(id) != true
 			}, { try await $0.submit(request) })
 			accept(command, for: job)
 		} catch {
@@ -226,6 +247,10 @@ struct CommandJob: Identifiable, Equatable {
 				return
 			} else {
 				jobs[request]?.state = .submissionUncertain
+				if let id = request.maintenanceID {
+					session.edits.invalidateDisk(id)
+					refreshID = UUID()
+				}
 			}
 		}
 		if jobs[request]?.id == job.id, case .manualImport(let review) = request {
@@ -329,6 +354,10 @@ struct CommandJob: Identifiable, Equatable {
 			guard !job.removedFromQueueOnly else { return }
 			if error as? RadarrError == .http(404) {
 				jobs[job.request]?.state = .vanished
+				if let movie = job.request.maintenanceID {
+					session.edits.invalidateDisk(movie)
+					refreshID = UUID()
+				}
 			} else {
 				jobs[job.request]?.state = job.cancellationUnconfirmed ? .cancellationUncertain : .unavailable
 				if !job.needsObservation { wake = UUID() }
@@ -352,9 +381,14 @@ struct CommandJob: Identifiable, Equatable {
 			refreshID = UUID()
 		case .failed, .aborted, .orphaned:
 			updated.state = .failed
+			if job.request.maintenanceID != nil { refreshID = UUID() }
 		case .cancelled: updated.state = .cancelled
 		}
 		jobs[job.request] = updated
+		// Expire evidence from before dispatch and from while the job was pending, not on every poll.
+		if let id = job.request.maintenanceID, job.state == .submitting || !updated.reservesMovies {
+			session?.edits.invalidateDisk(id)
+		}
 		// SwiftUI can coalesce a stop and restart in one frame. Wake even when
 		// the observed Boolean would have remained true throughout that frame.
 		if !job.needsObservation && updated.needsObservation { wake = UUID() }

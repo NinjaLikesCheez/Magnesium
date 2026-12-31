@@ -47,6 +47,8 @@ private actor SettingsServer: RadarrTransport {
 		"""
 	}
 
+	private let rename = #"[{"movieId":7,"movieFileId":11,"existingPath":"film.mkv","newPath":"Harbor.mkv"}]"#
+
 	private var invalidateRead: (@MainActor @Sendable () -> Void)?
 
 	func onReadback(_ action: @escaping @MainActor @Sendable () -> Void) {
@@ -72,6 +74,10 @@ private actor SettingsServer: RadarrTransport {
 		var status = 200
 		switch (request.httpMethod, url.lastPathComponent) {
 		case ("GET", "7"): body = movie
+		case ("GET", "rename"): body = rename
+		case ("POST", "command"):
+			status = 201
+			body = #"{"id":3,"name":"RenameFiles","body":{"movieId":7,"files":[11]},"status":"failed"}"#
 		case ("GET", "folder"): body = #"{"folder":"\#(folder)"}"#
 		case ("GET", "movie"): body = "[\(movie)]"
 		case ("GET", "moviefile"):
@@ -153,20 +159,29 @@ private actor SettingsServer: RadarrTransport {
 		return (detail, review)
 	}
 
-	@Test(arguments: [false, true]) func moveExpiresDiskEvidenceWithoutActivity(_ loseReply: Bool) async throws {
+	@Test(arguments: [false, true]) func moveExpiresRenameEvidenceWithoutActivity(_ loseReply: Bool) async throws {
 		let server = SettingsServer()
 		let (detail, move) = try await setup(server, move: true)
 		let session = try #require(detail.edits.session)
+		let model = MovieMaintenance.Model(session: session, id: 7)
+		await model.load()
+		let rename = try #require(model.preview?.review)
+		await model.submit(.renameFile(rename))
+		try #require(model.job?.state == .failed)
+		await model.check()
+		try #require(model.location == .original)
 		let activity = session.activityRevision
 		if loseReply { await server.lose() }
 		await detail.edits.submit(move)
 		try #require(await server.writes == 1)
-		#expect(Set(session.edits.diskRevisions.keys) == [7])
+		#expect(model.location == nil)
 		await server.finish(success: true)
 		await detail.edits.check(7)
 		#expect(detail.edits.pending[7] == nil)
 		#expect(session.activityRevision == activity)
-		#expect(Set(session.edits.diskRevisions.keys) == [7])
+		#expect(model.location == nil)
+		await model.check()
+		#expect(model.location == .unknown)
 	}
 
 	@Test func removalBlocksOpenReviewWithoutReportingSaveSuccess() async throws {

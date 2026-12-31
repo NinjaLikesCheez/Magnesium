@@ -67,6 +67,7 @@ import RadarrAPI
 	func canManageFiles(_ id: Int, importing owner: UUID? = nil) -> Bool {
 		session?.edits === self && !saving.contains(id) && removal?.selection.contains(id) != true
 			&& session?.commands.importPending(for: id, excluding: owner) != true
+			&& session?.commands.pendingMaintenance(for: id) == nil
 			&& pending[id] == nil && problems[id] == nil && !locationUnverified(id)
 	}
 

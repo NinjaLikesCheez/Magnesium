@@ -417,9 +417,20 @@ private actor BulkTransport: RadarrTransport {
 		draft.root = 2
 		draft.move = move
 		let review = try context.review(draft)
+		let selected = MovieMaintenance.Model(session: list.session, id: 1)
+		let unrelated = MovieMaintenance.Model(session: list.session, id: 3)
+		await selected.load()
+		await unrelated.load()
+		try #require(selected.fresh && selected.preview?.review != nil)
+		let original = try #require(unrelated.preview?.review)
+		try #require(unrelated.fresh)
+
 		let result = await list.edits.submitBulk(review)
 		#expect(result.submitted)
 		#expect(Set(list.edits.diskRevisions.keys) == [1, 2])
+		#expect(!selected.fresh)
+		#expect(unrelated.fresh)
+		#expect(unrelated.preview?.review == original)
 		#expect(await server.writes.count == 1)
 	}
 

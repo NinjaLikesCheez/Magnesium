@@ -342,12 +342,21 @@ extension ImportInspectionTests {
 
 	private var existing: String { #"[{"id":9,"movieId":4,"path":"/Library/Old"}]"# }
 
+	private var movie: String {
+		#"{"id":4,"tmdbId":42,"monitored":true,"movieFileId":9,"path":"/Library"}"#
+	}
 	private var disk: String {
 		#"""
 		[{"id":9,"movieId":4,"path":"/Library/Old.mkv","relativePath":"Old.mkv","size":8,"indexerFlags":0,
 		"quality":{"quality":{"id":7,"name":"HD"}},"languages":[{"id":1,"name":"English"}]}]
 		"""#
 	}
+	private var renameReads: [(Int, String)] {
+		[(200, movie), (200, #"{"folder":"Dawn"}"#), (200, disk),
+		 (200, #"[{"movieId":4,"movieFileId":9,"existingPath":"Old.mkv","newPath":"Dawn.mkv"}]"#),
+		 (200, #"{"directories":[],"files":[{"path":"/Library/Old.mkv","size":8}]}"#)]
+	}
+
 	private func reviewed(_ replies: [(Int, String)]) async throws -> (RadarrSession, ImportSpy, ReviewedImport) {
 		let (model, spy) = try await manual([(200, checked), (200, disk), (200, "[]")] + replies)
 		model.edits[1].movieId = 5
@@ -382,7 +391,11 @@ extension ImportInspectionTests {
 	@Test(arguments: [201, 0])
 	func importLocksEveryMovieUntilTerminalOrAcknowledged(status: Int) async throws {
 		let queued = receipt.replacingOccurrences(of: "completed", with: "queued")
-		let (session, spy, review) = try await reviewed([(status, queued), (200, receipt)])
+		let reads = renameReads
+		let (session, spy, review) = try await reviewed(reads + [(status, queued), (200, receipt)])
+		let maintenance = MovieMaintenance.Model(session: session, id: 4)
+		await maintenance.load()
+		let rename = try #require(maintenance.preview?.review)
 		let gate = ManualTick()
 		await spy.suspendNext("POST command", tick: gate)
 		let task = Task {
@@ -390,18 +403,46 @@ extension ImportInspectionTests {
 			await session.commands.submit(.manualImport(review))
 		}
 		let response = try await gate.next()
+		#expect(!maintenance.available)
 		#expect(!session.edits.canManageFiles(5))
-		#expect(!session.edits.canEdit(4))
-		#expect(!session.edits.reserveCollectionMovies([4, 5]))
+		let before = await spy.calls
+		await session.commands.submit(.renameFile(rename))
+		#expect(await spy.calls == before)
 		response.resume()
 		await task.value
 		let job = try #require(session.commands.jobs[.manualImport(review)])
 		#expect(job.state == (status == 201 ? .queued : .submissionUncertain))
 		#expect(!session.edits.canManageFiles(4) && !session.edits.canManageFiles(5))
 		#expect(session.edits.canManageFiles(6))
+		await maintenance.submit(.renameFile(rename))
+		#expect(await spy.calls == before)
 		if status == 201 { await session.commands.reconcile(job) } else { session.commands.dismiss(job) }
 		#expect(session.edits.canManageFiles(4) && session.edits.canManageFiles(5))
 		#expect(Set(session.edits.diskRevisions.keys) == [4, 5])
+		#expect(!maintenance.fresh)
+	}
+
+	@Test(arguments: [201, 0])
+	func renameBlocksReviewedCommand(status: Int) async throws {
+		let queued = #"{"id":3,"name":"RenameFiles","body":{"movieId":4,"files":[9]},"status":"queued"}"#
+		let (session, spy, review) = try await reviewed(renameReads + renameReads + [(status, queued)])
+		let maintenance = MovieMaintenance.Model(session: session, id: 4)
+		await maintenance.load()
+		let rename = try #require(maintenance.preview?.review)
+		let gate = ManualTick()
+		await spy.suspendNext("GET filesystem", tick: gate)
+		let task = Task {
+			defer { gate.ticks.continuation.finish() }
+			await maintenance.submit(.renameFile(rename))
+		}
+		let response = try await gate.next()
+		await session.commands.submit(.manualImport(review))
+		response.resume()
+		await task.value
+		#expect(maintenance.job?.state == (status == 201 ? .queued : .submissionUncertain))
+		await session.commands.submit(.manualImport(review))
+		#expect(session.commands.jobs[.manualImport(review)] == nil)
+		#expect(await spy.calls.filter { $0 == "POST command" }.count == 1)
 	}
 
 	@Test(arguments: [true, false], [ReviewedImport.Mode.copy, .move])

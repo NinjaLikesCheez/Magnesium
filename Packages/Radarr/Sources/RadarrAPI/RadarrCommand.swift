@@ -39,8 +39,18 @@ package enum CommandRequest: Hashable, Sendable {
 	case missingMoviesSearch
 	case cutoffUnmetMoviesSearch
 	case refreshCollections
+	case refreshMovie(Int), rescanMovie(Int)
+	case renameFile(MovieRename.Review)
 	case downloadedMoviesScan(DownloadScan)
 	case manualImport(ReviewedImport)
+
+	package var maintenanceID: Int? {
+		switch self {
+		case .refreshMovie(let id), .rescanMovie(let id): id
+		case .renameFile(let review): review.movieID
+		default: nil
+		}
+	}
 
 	package var scan: DownloadScan? {
 		if case .manualImport(let review) = self { return review.target }
@@ -54,6 +64,9 @@ package enum CommandRequest: Hashable, Sendable {
 		case .missingMoviesSearch: "MissingMoviesSearch"
 		case .cutoffUnmetMoviesSearch: "CutoffUnmetMoviesSearch"
 		case .refreshCollections: "RefreshCollections"
+		case .refreshMovie: "RefreshMovie"
+		case .rescanMovie: "RescanMovie"
+		case .renameFile: "RenameFiles"
 		case .downloadedMoviesScan: "DownloadedMoviesScan"
 		case .manualImport: "ManualImport"
 		}
@@ -62,13 +75,22 @@ package enum CommandRequest: Hashable, Sendable {
 	fileprivate struct Payload: Encodable {
 		let name: String
 		let movieIds: [Int]?
+		var movieId: Int?
 		var path, downloadClientId, importMode: String?
-		var files: [ImportFile]?
+		var files: CommandFiles?
 	}
 
 	fileprivate func payload() throws -> Payload {
+		if let id = maintenanceID {
+			guard validID(id) else { throw RadarrError.validation }
+			if case .renameFile(let review) = self {
+				return Payload(name: name, movieIds: nil, movieId: id, files: .ids([review.fileID]))
+			}
+			if case .refreshMovie = self { return Payload(name: name, movieIds: [id]) }
+			return Payload(name: name, movieIds: nil, movieId: id)
+		}
 		if case .manualImport(let review) = self {
-			return Payload(name: name, movieIds: nil, importMode: review.mode.rawValue, files: review.files)
+			return Payload(name: name, movieIds: nil, importMode: review.mode.rawValue, files: .imports(review.files))
 		}
 		if let scan {
 			return Payload(
@@ -94,9 +116,16 @@ package struct RadarrCommand: Equatable, Sendable {
 
 	fileprivate init?(_ resource: CommandResource, matching request: CommandRequest) {
 		guard resource.id > 0, resource.name == request.name else { return nil }
+		if case .refreshMovie(let id) = request, resource.body?.movieIds != [id] { return nil }
+		if case .rescanMovie(let id) = request, resource.body?.movieId != id { return nil }
+		if case .renameFile(let review) = request {
+			guard resource.body?.movieId == review.movieID, case .ids(let ids) = resource.body?.files,
+				ids == [review.fileID] else { return nil }
+		}
 		if case .manualImport(let review) = request {
 			guard let body = resource.body, body.importMode == review.mode.rawValue,
-				let files = body.files, files == review.files, files.map(\.id) == review.files.map(\.id) else { return nil }
+				case .imports(let files) = body.files, files == review.files,
+				files.map(\.id) == review.files.map(\.id) else { return nil }
 		} else if let scan = request.scan {
 			guard let body = resource.body, let path = body.path, path.utf8.elementsEqual(scan.path.utf8),
 				body.downloadClientId.map({ Data($0.utf8) }) == scan.downloadClientId.map({ Data($0.utf8) }),
@@ -111,10 +140,32 @@ package struct RadarrCommand: Equatable, Sendable {
 	}
 }
 
+private enum CommandFiles: Codable, Sendable {
+	case ids([Int]), imports([ImportFile])
+
+	init(from decoder: any Decoder) throws {
+		let value = try decoder.singleValueContainer()
+		if let ids = try? value.decode([Int].self) {
+			self = .ids(ids)
+		} else {
+			self = .imports(try value.decode([ImportFile].self))
+		}
+	}
+
+	func encode(to encoder: any Encoder) throws {
+		var value = encoder.singleValueContainer()
+		switch self {
+		case .ids(let ids): try value.encode(ids)
+		case .imports(let files): try value.encode(files)
+		}
+	}
+}
+
 private struct CommandResource: Decodable, Sendable {
 	struct Body: Decodable {
 		let movieIds, collectionIds: [Int]?
-		let files: [ImportFile]?
+		let movieId: Int?
+		let files: CommandFiles?
 		let path, downloadClientId, importMode: String?
 	}
 	enum Result: String, Decodable { case successful, unsuccessful, unknown }
@@ -127,9 +178,13 @@ private struct CommandResource: Decodable, Sendable {
 
 extension RadarrClient {
 	package func submit(_ request: CommandRequest) async throws -> RadarrCommand {
+		if case .renameFile(let review) = request {
+			guard try await renamePreview(review.movieID).review == review else { throw RadarrError.validation }
+		}
 		let resource: CommandResource
 		do {
-			let expectedStatus = request == .refreshCollections || request.scan != nil ? 201 : nil
+			let strict = request == .refreshCollections || request.scan != nil || request.maintenanceID != nil
+			let expectedStatus = strict ? 201 : nil
 			resource = try await post("command", body: request.payload(), expectedStatus: expectedStatus)
 		} catch RadarrError.http(404) {
 			// StartCommand calls Created(id) *after* Push. A missing resource is not a rejection.
