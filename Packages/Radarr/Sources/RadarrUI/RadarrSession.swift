@@ -34,6 +34,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 		let queue: UUID
 		let movie: UUID
 		let commands: UUID
+		let localActivity: UUID
 	}
 	private var queueRevision = UUID()
 	private var movieRevision = UUID()
@@ -55,7 +56,10 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	}
 
 	var activityRevision: ActivityRevision {
-		ActivityRevision(queue: queueRevision, movie: movieRevision, commands: commands.refreshID)
+		ActivityRevision(
+			queue: queueRevision, movie: movieRevision, commands: commands.refreshID,
+			localActivity: historyChanges.activityRevision
+		)
 	}
 
 	func recordActivity(_ event: RadarrEvent) {

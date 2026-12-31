@@ -7,10 +7,13 @@ import RadarrAPI
 	enum Outcome { case sending, accepted, uncertain }
 	var outcomes: [Int: Outcome] = [:]
 	var revision = UUID()
+	// History-only refreshes must not revoke queue writes. The weak queue is just the read-back target.
+	private(set) var activityRevision = UUID()
 	@ObservationIgnored weak var queue: MovieQueue.Model?
 
 	func invalidateActivity() {
 		revision = UUID()
+		activityRevision = UUID()
 		queue?.invalidateActivity()
 	}
 }
