@@ -126,12 +126,17 @@ struct CustomFormats: View {
 		}
 	}
 
-	@ViewBuilder private func editor(_ row: CustomFormat, _ catalog: FormatCatalog) -> some View {
-		let binding = Binding(get: { draft ?? row }, set: { value in
-			guard draft?.id == row.id, model.editable else { return }
+	func draftBinding(for row: CustomFormat) -> Binding<CustomFormat> {
+		let editorID = model.editorID
+		return Binding(get: { model.editorID == editorID ? (draft ?? row) : row }, set: { value in
+			guard model.editorID == editorID, draft?.id == row.id, model.editable else { return }
 			model.draft = value
 			preview = nil
 		})
+	}
+
+	@ViewBuilder private func editor(_ row: CustomFormat, _ catalog: FormatCatalog) -> some View {
+		let binding = draftBinding(for: row)
 		Section(row.id == 0 ? "New Format Preview" : "Format") {
 			if model.conflictingDraft { Text("The original changed. Export or discard your draft before editing again.") }
 			if !row.lossless { Text("Unsupported or incomplete data. You can export this format but can’t save it.") }

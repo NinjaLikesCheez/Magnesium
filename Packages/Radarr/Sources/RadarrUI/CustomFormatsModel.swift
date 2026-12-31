@@ -30,12 +30,18 @@ extension CustomFormats {
 		private var revision: UUID?
 		private var pending: FormatChange?
 		private var createdID: Int?
+		private var reviewedFormats: Set<Int> = []
 		private var reviewedProfiles: Set<Int> = []
 		private var original: CustomFormat?
+		// Unlike the review token, this survives edits within one open draft.
+		private(set) var editorID = UUID()
 		var draft: CustomFormat? {
 			didSet {
 				if draft != oldValue { token = UUID() }
-				if draft?.id != oldValue?.id { original = snapshot?.rows.first { $0.id == draft?.id } }
+				if draft?.id != oldValue?.id {
+					editorID = UUID()
+					original = snapshot?.rows.first { $0.id == draft?.id }
+				}
 				if problem == .rejected { problem = nil }
 			}
 		}
@@ -85,7 +91,8 @@ extension CustomFormats {
 				snapshot = fresh
 				revision = start
 				if let pending {
-					unconfirmed = pending.remaining(in: fresh, createdID: createdID, reviewedProfiles: reviewedProfiles)
+					let target = createdID ?? creationCandidate(for: pending, in: fresh)
+					unconfirmed = pending.remaining(in: fresh, createdID: target, reviewedProfiles: reviewedProfiles)
 					if unconfirmed.isEmpty {
 						if case .save(let saved) = pending, saved == draft { draft = nil }
 						clearPending()
@@ -98,9 +105,19 @@ extension CustomFormats {
 			}
 		}
 
+		// A POST can persist before its response fails. Only consider a unique new ID;
+		// remaining still verifies the full format and every reviewed profile.
+		private func creationCandidate(for change: FormatChange, in catalog: FormatCatalog) -> Int? {
+			guard case .save(let draft) = change, draft.id == 0 else { return nil }
+			let candidates = catalog.rows.filter { $0.comparisonName == draft.comparisonName }
+			guard candidates.count == 1, let row = candidates.first, !reviewedFormats.contains(row.id) else { return nil }
+			return row.id
+		}
+
 		private func clearPending() {
 			pending = nil
 			createdID = nil
+			reviewedFormats = []
 			reviewedProfiles = []
 			pendingRows = []
 			unconfirmed = []
@@ -130,8 +147,8 @@ extension CustomFormats {
 			} catch is CancellationError {
 				problem = .changed
 				return
-			} catch is RadarrError {
-				// Only single saves have definitive rejection. A batch may have partially applied.
+			} catch RadarrError.validation {
+				// A batch may have partially applied even on validation failure.
 				if case .save = request.change {
 					token = UUID()
 					problem = .rejected
@@ -142,6 +159,7 @@ extension CustomFormats {
 			}
 			token = UUID()
 			pending = request.change
+			reviewedFormats = Set(snapshot.rows.map(\.id))
 			reviewedProfiles = Set(snapshot.profiles.map(\.id))
 			unconfirmed = request.change.ids
 			if case .save(let draft) = request.change {
