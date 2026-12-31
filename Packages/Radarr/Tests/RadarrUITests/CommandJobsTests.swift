@@ -153,6 +153,52 @@ private struct ManualTick: Sendable {
 		#expect(await spy.calls == ["POST command", "GET 7", "GET 7"])
 	}
 
+	@Test func resumedObservationTracksRestartedCommandAfterQueueRemoval() async throws {
+		let spy = CommandSpy([.status("queued"), .http(200), .status("started"), .status("completed")])
+		let session = try await configured(spy)
+		let jobs = session.commands
+		let original = jobs.refreshID
+		await jobs.submit(request)
+		let queued = try #require(jobs.jobs[request])
+		await jobs.cancel(queued)
+		let removed = try #require(jobs.jobs[request])
+		#expect(removed.canDismiss && removed.reservesMovies)
+		#expect(!removed.needsObservation && jobs.observationID != nil)
+		await jobs.observe { throw CancellationError() }
+		let running = try #require(jobs.jobs[request])
+		#expect(running.state == .running && running.id == queued.id)
+		#expect(running.reservesMovies && !running.canCancel)
+		#expect(jobs.refreshID == original)
+		await jobs.observe { throw CancellationError() }
+		let completed = try #require(jobs.jobs[request])
+		#expect(completed.state == .completed && !completed.reservesMovies)
+		#expect(jobs.refreshID != original)
+		#expect(jobs.observationID == nil)
+		#expect(await spy.calls == ["POST command", "DELETE 7", "GET 7", "GET 7"])
+	}
+
+	@Test(arguments: [CommandSpy.Reply.status("queued"), .timeout, .http(404)])
+	private func removalOnlyProbesOncePerResume(_ reply: CommandSpy.Reply) async throws {
+		let spy = CommandSpy([.status("queued"), .http(200), reply, .status("cancelled")])
+		let session = try await configured(spy)
+		let jobs = session.commands
+		await jobs.submit(request)
+		let queued = try #require(jobs.jobs[request])
+		await jobs.cancel(queued)
+		await jobs.observe {
+			Issue.record("An inconclusive queue removal probe must not start polling")
+			throw CancellationError()
+		}
+		let removed = try #require(jobs.jobs[request])
+		#expect(removed.canDismiss && removed.reservesMovies && !removed.canCancel)
+		#expect(await spy.calls == ["POST command", "DELETE 7", "GET 7"])
+		await jobs.reconcile(removed)
+		let terminal = try #require(jobs.jobs[request])
+		#expect(terminal.state == .cancelled && !terminal.reservesMovies)
+		#expect(jobs.observationID == nil)
+		#expect(await spy.calls == ["POST command", "DELETE 7", "GET 7", "GET 7"])
+	}
+
 	@Test func lateReadCannotOverrideConfirmedDeletion() async throws {
 		let tick = ManualTick()
 		let spy = CommandSpy([.status("queued"), .status("completed"), .http(200)], pauseAt: 2, pause: tick.wait)
@@ -196,6 +242,29 @@ private struct ManualTick: Sendable {
 		#expect(jobs.observationID == nil)
 		#expect(jobs.refreshID == original)
 		#expect(await spy.calls == ["POST command", "DELETE 7", "GET 7", "GET 7"])
+	}
+
+	@Test func repeatedQueuedReadsAfterMissingCancellationAllowDismissalWithoutReplay() async throws {
+		let spy = CommandSpy([.status("queued"), .timeout, .http(404), .status("queued"), .status("queued")])
+		let session = try await configured(spy)
+		let jobs = session.commands
+		await jobs.submit(request)
+		let queued = try #require(jobs.jobs[request])
+		await jobs.cancel(queued)
+		let vanished = try #require(jobs.jobs[request])
+		#expect(vanished.state == .vanished)
+		await jobs.reconcile(vanished)
+		let stale = try #require(jobs.jobs[request])
+		#expect(stale.state == .cancellationUncertain)
+		await jobs.reconcile(stale)
+		let repeated = try #require(jobs.jobs[request])
+		#expect(repeated.state == .cancellationUncertain)
+		#expect(repeated.canDismiss && !repeated.canCancel)
+		await jobs.cancel(repeated)
+		await jobs.submit(request)
+		jobs.dismiss(repeated)
+		#expect(jobs.jobs[request] == nil)
+		#expect(await spy.calls == ["POST command", "DELETE 7", "GET 7", "GET 7", "GET 7"])
 	}
 
 	@Test func unsuccessfulCompletionDoesNotRefresh() async throws {
