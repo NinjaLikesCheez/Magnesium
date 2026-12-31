@@ -79,7 +79,7 @@ package struct TagCondition: Codable, Equatable, Sendable {
 	func matchesFormat(_ other: Self) -> Bool {
 		name == other.name && implementation == other.implementation && required == other.required && negate == other.negate
 			&& fields.sorted { $0.key < $1.key }.elementsEqual(other.fields.sorted { $0.key < $1.key }) {
-				$0.key == $1.key && $0.value == $1.value
+				$0.key == $1.key && $0.hasSameValue(as: $1)
 			}
 	}
 	package var formatTemplate: Self {
@@ -145,6 +145,28 @@ private extension TagField {
 
 package struct TagField: Equatable, Sendable {
 	fileprivate var properties: [String: FilterValue]
+
+	package static func == (lhs: Self, rhs: Self) -> Bool {
+		lhs.properties == rhs.properties && lhs.hasSameValue(as: rhs)
+	}
+
+	fileprivate func hasSameValue(as other: Self) -> Bool {
+		Self.sameWireValue(properties["value"], other.properties["value"])
+	}
+
+	// Canonically equivalent strings can represent different regex patterns on the server.
+	private static func sameWireValue(_ lhs: FilterValue?, _ rhs: FilterValue?) -> Bool {
+		switch (lhs, rhs) {
+		case (.text(let left), .text(let right)):
+			return left.utf8.elementsEqual(right.utf8)
+		case (.list(let left), .list(let right)):
+			return left.elementsEqual(right) { sameWireValue($0, $1) }
+		case (.object(let left), .object(let right)):
+			return left.count == right.count && left.allSatisfy { sameWireValue($0.value, right[$0.key]) }
+		default: return lhs == rhs
+		}
+	}
+
 	package var key: String { properties.text("name") ?? "" }
 	package var value: FilterValue? {
 		get { properties["value"] }

@@ -35,6 +35,9 @@ import Testing
 		func webhook(_ field: String) { webhookField = field }
 		var requests = 0
 		var writes = 0
+		var paired = false
+		var posted: Data?
+		func pairProviders() { paired = true }
 		var required = false
 		func requireUnknown() { required = true }
 		func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
@@ -42,6 +45,7 @@ import Testing
 			if request.url?.lastPathComponent == "status" { return try await Probe().send(request) }
 			if request.httpMethod == "POST" {
 				writes += 1
+				if paired { posted = request.httpBody }
 				if let gate {
 					await gate.pause()
 					let url = try #require(request.url)
@@ -61,6 +65,14 @@ import Testing
 			}
 			let url = try #require(request.url)
 			let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+			if paired {
+				let fields = #"[{"name":"apiKey","type":"password","value":"********"}]"#
+				let body = #"""
+					[{"id":3,"name":"A","implementation":"Webhook","configContract":"WebhookSettings","fields":\#(fields)},
+					{"id":4,"name":"B","implementation":"Webhook","configContract":"WebhookSettings","fields":\#(fields)}]
+					"""#
+				return (Data(body.utf8), response)
+			}
 			if url.lastPathComponent == "indexer" {
 				let body = #"""
 					[{"id":3,"name":"Sample","implementation":"Newznab","configContract":"NewznabSettings","fields":[
@@ -119,7 +131,8 @@ import Testing
 		let model = try await model(fixture)
 		#expect(model.canTest)
 		#expect(model.visible.last?.sensitive == true)
-		model.set("url", .text("https://replacement.invalid"))
+		let url = try #require(model.visible.first { $0.name == "url" })
+		model.set(url, .text("https://replacement.invalid"))
 		#expect(!model.canTest)
 		await model.run(.test)
 		#expect(await fixture.writes == 0)
@@ -140,7 +153,7 @@ import Testing
 		let requests = await fixture.requests
 		#expect(model.canTest)
 		if nested {
-			model.set(field.name, .object(["paths": .list([.text(edited)])]))
+			model.set(field, .object(["paths": .list([.text(edited)])]))
 		} else {
 			model.edit(field, secret: .replace(edited))
 		}
@@ -153,7 +166,7 @@ import Testing
 		#expect(!model.canTest)
 		await model.run(.test)
 		#expect(await fixture.requests == requests)
-		model.set(field.name, field.value)
+		model.set(field, field.value)
 		#expect(model.canTest)
 	}
 
@@ -234,12 +247,74 @@ import Testing
 		#expect(model.edits.isEmpty)
 	}
 
+	@Test func delayedSecretSetterCannotCrossProviders() async throws {
+		let fixture = Fixture()
+		await fixture.pairProviders()
+		let model = try await model(fixture)
+		let field = try #require(model.visible.first)
+		try #require(model.original?.id == 3 && field.sensitive && field.supported)
+		// Capture the same field as ProviderSecretInput's setter, not the current selection at delivery.
+		let deliver = { (value: String) in model.edit(field, secret: .replace(value)) }
+		deliver("first-edit")
+		try #require(model.edits[field.name] == .replace("first-edit"))
+
+		model.select(4)
+		let selected = try #require(model.original)
+		try #require(selected.id == 4 && selected.fields == [field.row] && model.edits.isEmpty)
+		deliver("late-from-A")
+		#expect(model.edits.isEmpty)
+		#expect(model.draft == selected)
+		let gate = Gate()
+		await gate.release()
+		await fixture.suspend(gate)
+		await model.run(.test)
+		#expect(await fixture.writes == 1)
+		let body = try #require(await fixture.posted)
+		let sent = try JSONDecoder().decode(ProviderResource.self, from: body)
+		#expect(sent.id == 4)
+		#expect(sent.fields == selected.fields)
+		#expect(body.range(of: Data("late-from-A".utf8)) == nil)
+
+		let fresh = try #require(model.visible.first)
+		model.edit(fresh, secret: .replace("fresh-B"))
+		#expect(model.edits[field.name] == .replace("fresh-B"))
+		#expect(model.draft?.fields.first?["value"] == .text("fresh-B"))
+		#expect(model.secret(for: field) == .unchanged)
+		model.select(4)
+		model.edit(fresh, secret: .replace("late-from-B"))
+		#expect(model.edits.isEmpty && model.draft == selected)
+	}
+
+	@Test func delayedInputsCannotEditReselectedProvider() async throws {
+		let fixture = Fixture()
+		await fixture.webhook(#"""
+			{"name":"tags","type":"tag","value":[]},
+			{"name":"mode","type":"select","value":1,"selectOptions":[{"name":"Other","value":2}]}
+			"""#)
+		let model = try await model(fixture)
+		let url = try #require(model.visible.first { $0.name == "url" })
+		let tags = try #require(model.visible.first { $0.name == "tags" })
+		let mode = try #require(model.visible.first { $0.name == "mode" })
+		model.select(3)
+		model.set(url, .text("https://late.invalid"))
+		model.setTags(tags, text: "late")
+		model.choose(mode, at: 0)
+		#expect(model.draft == model.original)
+
+		model.set(try #require(model.visible.first { $0.name == "url" }), .text("https://fresh.invalid"))
+		model.setTags(try #require(model.visible.first { $0.name == "tags" }), text: "fresh")
+		model.choose(try #require(model.visible.first { $0.name == "mode" }), at: 0)
+		let values = model.draft?.fields.map { $0["value"] }
+		#expect(values == [.text("https://fresh.invalid"), .list([.text("fresh")]), .integer(2)])
+	}
+
 	@Test func repeatedSecretEditsRestoreOriginalBeforeReplacingAgain() async throws {
 		let fixture = Fixture()
 		await fixture.webhook(#"{"name":"password","type":"password","hidden":"hiddenIfNotSet","value":"********"}"#)
 		let model = try await model(fixture)
 		let field = try #require(model.visible.last)
-		model.set("url", .text("https://replacement.invalid"))
+		let url = try #require(model.visible.first { $0.name == "url" })
+		model.set(url, .text("https://replacement.invalid"))
 		#expect(!model.canTest)
 		for replacement in ["first", "second"] {
 			model.edit(field, secret: .replace(replacement))
@@ -328,11 +403,11 @@ import Testing
 		await model.run(.categories)
 		let field = try #require(model.visible.last)
 		#expect(model.options.count == 1)
-		model.set("categories", .integer(2000))
+		model.set(field, .integer(2000))
 		#expect(!model.canTest)
-		model.set("categories", .list([.text("2000")]))
+		model.set(field, .list([.text("2000")]))
 		#expect(!model.canTest)
-		model.set("categories", .list([]))
+		model.set(field, .list([]))
 		model.choose(field, at: 0)
 		#expect(model.draft?.fields.last?["value"] == .list([.integer(2000)]))
 		#expect(model.canTest)

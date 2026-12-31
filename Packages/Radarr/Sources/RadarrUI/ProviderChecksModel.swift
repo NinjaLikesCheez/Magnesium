@@ -58,6 +58,7 @@ extension ProviderChecks {
 		private(set) var problem: Problem?
 		private(set) var result: String?
 		private var token = UUID()
+		private(set) var selection = UUID()
 		var advanced = false
 		var authorizing = false
 
@@ -69,28 +70,29 @@ extension ProviderChecks {
 
 		var current: Bool { generation == session.generation && activity == session.activityRevision }
 		var visible: [ProviderField] {
-			(original?.fields ?? []).map { ProviderField(row: $0) }
+			(original?.fields ?? []).map { ProviderField(row: $0, selection: selection) }
 				.filter { $0.shown && (advanced || $0.row["advanced"] != .flag(true)) }
 				.sorted { (Int($0.row["order"].string) ?? 0) < (Int($1.row["order"].string) ?? 0) }
 		}
 		var ready: Bool { current && !busy && (problem == nil || problem == .invalid) }
 		var canTest: Bool {
-			guard ready, let draft, let original, draft.fields.allSatisfy({ ProviderField(row: $0).valid }),
+			guard ready, let draft, let original,
+				draft.fields.allSatisfy({ ProviderField(row: $0, selection: selection).valid }),
 				!edits.values.contains(.replace("********")) else { return false }
 			// Do not forward saved secrets to a newly entered endpoint, proxy or script.
 			let fields = zip(original.fields, draft.fields)
 			let stored = fields.contains { before, after in
-				let field = ProviderField(row: before)
+				let field = ProviderField(row: before, selection: selection)
 				guard field.sensitive, field.populated else { return false }
 				guard let edit = edits[field.name] else { return true }
 				return before.matchesProviderValue(after) || !after["value"].matchesProviderValue(.text(edit.input))
 			}
 			return !stored || !fields.contains { before, after in
-				let field = ProviderField(row: before)
+				let field = ProviderField(row: before, selection: selection)
 				guard !before.matchesProviderValue(after) else { return false }
 				if field.credentialOnly && edits[field.name] != nil { return false }
 				return kind != .indexer || !original.supportsCategories || field.name != "categories"
-					|| field.sensitive || ProviderField(row: after).sensitive
+					|| field.sensitive || ProviderField(row: after, selection: selection).sensitive
 			}
 		}
 		var authorizationURL: URL? {
@@ -102,6 +104,7 @@ extension ProviderChecks {
 
 		func select(_ id: Int?) {
 			guard !busy else { return }
+			selection = UUID()
 			original = rows.first { $0.id == id }
 			draft = original
 			advanced = false
@@ -112,17 +115,25 @@ extension ProviderChecks {
 			if problem == .invalid { problem = nil }
 		}
 
+		private func owns(_ field: ProviderField) -> Bool {
+			field.selection == selection && original?.fields.contains(field.row) == true
+		}
+
+		func secret(for field: ProviderField) -> ProviderSecret {
+			guard owns(field) else { return .unchanged }
+			return edits[field.name] ?? .unchanged
+		}
+
 		func edit(_ field: ProviderField, secret: ProviderSecret) {
-			guard ready, field.sensitive, field.supported, original?.fields.contains(field.row) == true else { return }
+			guard ready, owns(field), field.sensitive, field.supported else { return }
 			edits[field.name] = secret == .unchanged ? nil : secret
-			set(field.name, secret == .unchanged ? field.value : .text(secret.input))
+			set(field, secret == .unchanged ? field.value : .text(secret.input))
 		}
 
 		func setTags(_ field: ProviderField, text: String) {
-			guard field.kind == "tag", field.supported, !field.sensitive,
-				original?.fields.contains(field.row) == true else { return }
+			guard field.kind == "tag", field.supported, !field.sensitive else { return }
 			let tags = text.split(separator: ",", omittingEmptySubsequences: false)
-			set(field.name, .list(text.isEmpty ? [] : tags.map { .text(String($0)) }))
+			set(field, .list(text.isEmpty ? [] : tags.map { .text(String($0)) }))
 		}
 
 		func choices(for field: ProviderField) -> [FilterValue] {
@@ -132,18 +143,18 @@ extension ProviderChecks {
 		func choose(_ field: ProviderField, at index: Int) {
 			let rows = choices(for: field)
 			guard field.isChoice, field.supported, !field.sensitive, rows.indices.contains(index),
-				original?.fields.contains(field.row) == true,
 				let value = draft?.fields.first(where: { $0["name"] == .text(field.name) })?["value"] else { return }
 			let option = rows[index]["value"]
 			if case .list(let items) = value {
-				set(field.name, .list(items.contains(option) ? items.filter { $0 != option } : items + [option]))
+				set(field, .list(items.contains(option) ? items.filter { $0 != option } : items + [option]))
 			} else {
-				set(field.name, option)
+				set(field, option)
 			}
 		}
 
-		func set(_ name: String, _ value: FilterValue) {
-			guard ready else { return }
+		func set(_ field: ProviderField, _ value: FilterValue) {
+			guard ready, owns(field) else { return }
+			let name = field.name
 			draft?.set(name, value)
 			if name != "categories" { options = [] }
 			result = nil

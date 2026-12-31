@@ -33,10 +33,10 @@ struct QualitySizes: View {
 					Text("No quality definitions")
 				} else {
 					controls(snapshot.limits)
+					let review = model.review
 					ForEach(snapshot.rows) { row in
-						SizeEditor(row: row, limits: snapshot.limits, minutes: minutes, draft: Binding(
-							get: { model.drafts[row.id] ?? Draft(row) },
-							set: { if model.editable { model.drafts[row.id] = $0 } }))
+						SizeEditor(row: row, limits: snapshot.limits, minutes: minutes,
+							draft: model.draftBinding(for: row, review: review))
 							.disabled(!model.editable)
 					}
 				}
@@ -106,6 +106,15 @@ struct QualitySizes: View {
 			Button("Check Status") { Task { await session.commands.reconcile(job) } }
 		}
 		if job.canDismiss { Button("Dismiss Status") { session.commands.dismiss(job) } }
+	}
+}
+
+extension QualitySizes.Model {
+	func draftBinding(for row: QualityDefinition, review: UUID) -> Binding<QualitySizes.Draft> {
+		Binding(get: { self.drafts[row.id] ?? QualitySizes.Draft(row) }, set: { draft in
+			guard self.review == review, self.editable else { return }
+			self.drafts[row.id] = draft
+		})
 	}
 }
 

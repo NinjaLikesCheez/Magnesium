@@ -40,6 +40,29 @@ private actor FormatServer: RadarrTransport {
 	}
 	var removed = false
 	var saved: [CustomFormat]?
+	private var driftOnReadback = false
+	func seedTitleFormat(_ pattern: String) throws {
+		let row = #"""
+			{"id":3,"name":"Original","includeCustomFormatWhenRenaming":false,"specifications":[
+			{"name":"Title","implementation":"Title","required":false,"negate":false,
+			"fields":[{"name":"value","value":"\#(pattern)"}]}]}
+			"""#
+		saved = [try JSONDecoder().decode(CustomFormat.self, from: Data(row.utf8))]
+		driftOnReadback = true
+	}
+
+	private func saveTitleFormat(_ data: Data, url: URL) throws -> (Data, URLResponse) {
+		var row = try JSONDecoder().decode(CustomFormat.self, from: data)
+		guard case .text(let pattern) = row.specifications.first?.fields.first?.value else {
+			throw URLError(.cannotParseResponse)
+		}
+		#expect(pattern.utf8.elementsEqual("^caf\u{E9}$".utf8))
+		let reply = try response(row, url: url, status: 202)
+		row.specifications[0].fields[0].value = .text("^cafe\u{301}$")
+		saved = [row]
+		return reply
+	}
+
 	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
 		let url = try #require(request.url)
 		if url.lastPathComponent == "status" { return try await Probe(version: version).send(request) }
@@ -61,6 +84,7 @@ private actor FormatServer: RadarrTransport {
 			if mode == .reject { return try response([String](), url: url, status: 400) }
 			if mode == .missing404 { return try response([String](), url: url, status: 404) }
 			let data = try #require(request.httpBody)
+			if driftOnReadback { return try saveTitleFormat(data, url: url) }
 			var object = try JSONDecoder().decode([String: FilterValue].self, from: data)
 			let create = request.httpMethod == "POST"
 			#expect(object["id"] == (create ? nil : .integer(3)))
@@ -197,6 +221,30 @@ private actor FormatServer: RadarrTransport {
 		#expect(model.problem == nil)
 		#expect(model.snapshot?.rows.isEmpty == true)
 		#expect(await server.writes == ["DELETE /movies/api/v3/customformat/bulk"])
+	}
+
+	@Test(arguments: [false, true])
+	func formatRegexBytesMustMatch(atPreflight: Bool) async throws {
+		let server = FormatServer("7.1.2.11103")
+		try await server.seedTitleFormat("^caf\u{E9}$")
+		let session = try await load(server)
+		let model = session.customFormats
+		var draft = try #require(model.snapshot?.rows.first)
+		draft.name = "Updated"
+		model.draft = draft
+		let review = try #require(model.review(.save(draft)))
+		if atPreflight { try await server.seedTitleFormat("^cafe\u{301}$") }
+		await model.submit(review)
+		#expect(model.draft == draft)
+		if atPreflight {
+			#expect(model.problem == .changed)
+			#expect(await server.writes.isEmpty)
+		} else {
+			#expect(model.problem == .uncertain)
+			#expect(model.unconfirmed == [3])
+			await model.submit(review)
+			#expect(await server.writes == ["PUT /movies/api/v3/customformat/3"])
+		}
 	}
 
 	@Test func persistedCreationDespite404IsVerifiedWithoutReplay() async throws {

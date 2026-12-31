@@ -91,7 +91,7 @@ extension CustomFormats {
 				snapshot = fresh
 				revision = start
 				if let pending {
-					let target = createdID ?? creationCandidate(for: pending, in: fresh)
+					let target = creationCandidate(for: pending, in: fresh)
 					unconfirmed = pending.remaining(in: fresh, createdID: target, reviewedProfiles: reviewedProfiles)
 					if unconfirmed.isEmpty {
 						if case .save(let saved) = pending, saved == draft { draft = nil }
@@ -110,7 +110,8 @@ extension CustomFormats {
 		private func creationCandidate(for change: FormatChange, in catalog: FormatCatalog) -> Int? {
 			guard case .save(let draft) = change, draft.id == 0 else { return nil }
 			let candidates = catalog.rows.filter { $0.comparisonName == draft.comparisonName }
-			guard candidates.count == 1, let row = candidates.first, !reviewedFormats.contains(row.id) else { return nil }
+			guard candidates.count == 1, let row = candidates.first, !reviewedFormats.contains(row.id),
+				createdID == nil || createdID == row.id else { return nil }
 			return row.id
 		}
 
