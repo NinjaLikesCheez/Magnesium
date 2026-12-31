@@ -144,6 +144,25 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 		}
 	}
 
+	// The bulk controller uses the first file's movie for every deletion.
+	package func deleteFiles(_ files: [MovieFile]) async throws {
+		let ids = Set(files.compactMap(\.id))
+		guard let movie = files.first?.movieId, validID(movie), files.allSatisfy({ $0.movieId == movie }),
+			ids.count == files.count, let first = ids.first, ids.allSatisfy(validID) else { throw RadarrError.validation }
+		if ids.count == 1 {
+			try await delete("moviefile/\(first)", expectedStatus: 200)
+		} else {
+			let body = ["movieFileIds": ids.sorted()]
+			do {
+				let reply: [String: String] = try await write(.delete, "moviefile/bulk", [], body, expectedStatuses: [200])
+				guard reply.isEmpty else { throw RadarrWriteError.uncertain }
+			} catch RadarrError.http(409) {
+				// Earlier files may already be gone when a later deletion conflicts.
+				throw RadarrWriteError.uncertain
+			}
+		}
+	}
+
 	public func removeBlocklistEntries(_ ids: Set<Int>) async throws {
 		guard !ids.isEmpty, ids.allSatisfy({ $0 > 0 && Int32(exactly: $0) != nil }) else {
 			throw RadarrError.validation
@@ -185,7 +204,7 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 	private enum Method: String { case get = "GET", post = "POST", put = "PUT", delete = "DELETE" }
 
 	private func write<Body: Encodable, Value: Decodable>(
-		_ method: Method, _ path: String, _ query: [URLQueryItem], _ body: Body, expectedStatuses: Set<Int>? = nil
+		_ method: Method, _ path: String, _ query: [URLQueryItem], _ body: Body, expectedStatuses: Set<Int>?
 	) async throws -> Value {
 		guard let json = try? JSONEncoder().encode(body) else { throw RadarrError.validation }
 		let data = try await request(endpoint(path, query: query), accept: "application/json", method: method, body: json,

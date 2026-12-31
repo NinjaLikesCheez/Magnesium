@@ -59,6 +59,7 @@ import RadarrAPI
 	private let lists = NSHashTable<Movies.Model>.weakObjects()
 	private let details = NSHashTable<MovieDetail.Model>.weakObjects()
 	private(set) var saving: Set<Int> = []
+	private(set) var fileRevision = UUID()
 	// Local writes can change disk evidence without a socket event, even when the reply is lost.
 	private(set) var diskRevisions: [Int: UUID] = [:]
 
@@ -71,6 +72,41 @@ import RadarrAPI
 			&& pending[id] == nil && problems[id] == nil && !locationUnverified(id)
 	}
 
+	// A check from an older review must never release a newer deletion's paths.
+	private var deletingFiles: [UUID: ImportSourceReservation] = [:]
+
+	func overlapsFileDeletion(_ source: ImportSourceReservation) -> Bool {
+		deletingFiles.values.contains(where: source.conflicts)
+	}
+
+	func reserveFiles(_ id: Int, deleting paths: [String] = [], owner: UUID? = nil) -> Bool {
+		guard canManageFiles(id) else { return false }
+		if !paths.isEmpty {
+			let source = ImportSourceReservation(downloadID: nil, paths: paths)
+			guard let owner, session?.commands.sourceBusy(source) == false else { return false }
+			deletingFiles[owner] = source
+		}
+		return saving.insert(id).inserted
+	}
+
+	func retainFileDeletion(_ owner: UUID, unresolved paths: [String]) {
+		guard deletingFiles[owner] != nil else { return }
+		deletingFiles[owner] = paths.isEmpty ? nil : ImportSourceReservation(downloadID: nil, paths: paths)
+	}
+
+	func releaseFiles(_ id: Int) { saving.remove(id) }
+
+	func reconcileFiles(_ id: Int, movie: MovieDetails?, files: [MovieFile]?, deletion: Bool) {
+		guard session?.edits === self else { return }
+		invalidateDisk(id)
+		if let movie { apply(movie) }
+		for detail in details.allObjects where detail.id == id {
+			if let files { detail.files.apply(files) } else { detail.files.retry = UUID() }
+			if deletion { detail.extras.discardAndRetry() }
+			if movie == nil { detail.movie.retry = UUID() }
+		}
+		fileRevision = UUID()
+	}
 	private(set) var problems: [Int: Problem] = [:]
 	private(set) var pending: [Int: MovieSettings.Review] = [:]
 	// Only the pending review can finish its own result, never a later unrelated GET.

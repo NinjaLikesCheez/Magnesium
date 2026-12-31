@@ -13,6 +13,7 @@ struct WantedMovies: View {
 	private struct LoadKey: Equatable {
 		let filter: Filter
 		let revision: UUID
+		let files: UUID
 	}
 
 	private enum Request: Equatable {
@@ -70,7 +71,8 @@ struct WantedMovies: View {
 		.refreshable { await model.load() }
 		.radarrUpdates(model.session, .movies, busy: { model.loading }, refresh: { await model.refreshVisible() })
 		.onChange(of: model.filter) { request = nil }
-		.task(id: phase == .active ? LoadKey(filter: model.filter, revision: model.session.commands.refreshID) : nil) {
+		.task(id: phase == .active ? LoadKey(
+			filter: model.filter, revision: model.session.commands.refreshID, files: model.edits.fileRevision) : nil) {
 			guard phase == .active else { return }
 			if model.needsSearchRefresh {
 				await model.refreshAfterSearch()

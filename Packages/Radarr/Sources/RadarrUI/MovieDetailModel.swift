@@ -65,9 +65,22 @@ extension MovieDetail {
 			notFound = false
 		}
 
+		func discardAndRetry() {
+			guard !invalidated, generation == session.generation else { return }
+			clearSnapshot()
+			latestStart = .now
+			notFound = false
+			revision = UUID()
+			retry = UUID()
+		}
+
 		func invalidate(removed: Bool = false) {
 			if removed { notFound = true }
 			invalidated = true
+			clearSnapshot()
+		}
+
+		private func clearSnapshot() {
 			token = nil
 			value = nil
 			snapshotDate = nil

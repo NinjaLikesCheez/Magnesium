@@ -10,6 +10,7 @@ struct MovieDetail: View {
 	private let name: String
 	@State private var model: Model
 	@State private var removal: MovieRemoval.Model?
+	@State private var fileManager: MovieFiles.Model?
 	@State private var artwork = MediaHeroState(backdropLabel: "Movie backdrop")
 	@State private var poster: CGImage?
 	@Environment(\.scenePhase) private var phase
@@ -27,6 +28,7 @@ struct MovieDetail: View {
 
 	var body: some View {
 		destination.sheet(item: $removal) { MovieRemoval(model: $0, name: name) }
+			.sheet(item: $fileManager) { MovieFiles(model: $0, name: name) }
 	}
 
 	@ViewBuilder private var destination: some View {
@@ -209,12 +211,20 @@ struct MovieDetail: View {
 		let snapshot = model.fileSnapshot
 		status(model.files, name: "Files", showingCache: snapshot.showingCachedFiles)
 		if let files = snapshot.rows {
+			if !files.isEmpty, !snapshot.showingCachedFiles {
+				if let manager = MovieFiles.Model(detail: model) {
+					Button("Manage Movie Files", systemImage: "film.stack") { fileManager = manager }
+						.disabled(!model.edits.canManageFiles(id))
+				} else {
+					Text("File management unavailable. Refresh to check again.").foregroundStyle(.secondary)
+				}
+			}
 			ForEach(files.indices, id: \.self) { index in MovieFileSection(file: files[index]) }
 			if files.isEmpty && model.movie.value == nil { Label("Missing file", systemImage: "minus.circle") }
 		}
 		status(model.extras, name: "Extras")
 		if let extras = model.extras.value {
-			Section("Extras") {
+			Section("Extras · Read Only") {
 				if extras.isEmpty { Text("No extra files").foregroundStyle(.secondary) }
 				ForEach(extras.indices, id: \.self) { index in
 					let extra = extras[index]

@@ -125,6 +125,7 @@ struct CommandJob: Identifiable, Equatable {
 
 	func sourceBusy(_ source: ImportSourceReservation, excluding owner: UUID? = nil) -> Bool {
 		guard let session else { return true }
+		if session.edits.overlapsFileDeletion(source) { return true }
 		if session.edits.removal?.overlapsDeletion(source) == true { return true }
 		return session.edits.overlapsMove(source) || importSourceBusy(source, excluding: owner)
 	}

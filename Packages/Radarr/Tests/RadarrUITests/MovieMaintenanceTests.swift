@@ -121,7 +121,7 @@ private actor MaintenanceServer: RadarrTransport {
 			#expect(body == ["name": "RescanMovie", "movieId": 7] as NSDictionary)
 		}
 		#expect(session.commands.jobs[request]?.state == .queued)
-		#expect(!session.edits.canManageFiles(7))
+		#expect(!session.edits.reserveFiles(7))
 		#expect(session.commands.searchJobs.isEmpty)
 	}
 
@@ -187,6 +187,11 @@ private actor MaintenanceServer: RadarrTransport {
 		let detail = MovieDetail.Model(id: 7, session: session)
 		await detail.loadMovie()
 		let removal = try #require(MovieRemoval.Model(detail: detail))
+		await detail.files.load()
+		let files = try #require(MovieFiles.Model(detail: detail))
+		files.selection = [9]
+		files.reviewDeletion()
+		try #require(files.review != nil)
 		removal.review()
 		try #require(removal.pending != nil)
 		let summary = try #require(detail.movie.value?.summary)
@@ -209,6 +214,8 @@ private actor MaintenanceServer: RadarrTransport {
 		#expect(session.edits.canEdit(8))
 		#expect(!removal.ready)
 		let before = await server.requests
+		await files.confirmDeletion()
+		#expect(files.problem == .stale)
 		await removal.confirm()
 		await session.edits.save(7, change: .monitored(true))
 		#expect(await server.requests == before)
@@ -216,7 +223,7 @@ private actor MaintenanceServer: RadarrTransport {
 		await submission.value
 		#expect(model.job?.state == .queued)
 		let queued = await server.requests
-		#expect(!session.edits.canManageFiles(7))
+		#expect(!session.edits.reserveFiles(7))
 		let saved = await session.edits.submit(move)
 		#expect(!saved)
 		let result = await session.edits.submitBulk(bulk)
@@ -256,8 +263,8 @@ private actor MaintenanceServer: RadarrTransport {
 		#expect(await server.submissions.count == 1)
 	}
 
-	@Test(arguments: [false, true])
-	func localDeletionExpiresCachedAndInFlightEvidence(loseReply: Bool) async throws {
+	@Test(arguments: [false, true], [false, true])
+	func localDeletionExpiresCachedAndInFlightEvidence(removeMovie: Bool, loseReply: Bool) async throws {
 		let server = MaintenanceServer(.renamed)
 		let session = try await configured(server)
 		let model = MovieMaintenance.Model(session: session, id: 7)
@@ -275,12 +282,20 @@ private actor MaintenanceServer: RadarrTransport {
 		await server.pauseDisk()
 		let check = Task { await model.check() }
 		try await server.waitForDisk()
-		let removal = try #require(MovieRemoval.Model(detail: detail))
-		removal.review()
-		await removal.confirm()
-		#expect(removal.submitted != nil)
-		#expect(removal.uncertain == loseReply)
-		removal.dismissResult()
+		if removeMovie {
+			let removal = try #require(MovieRemoval.Model(detail: detail))
+			removal.review()
+			await removal.confirm()
+			#expect(removal.submitted != nil)
+			#expect(removal.uncertain == loseReply)
+			removal.dismissResult()
+		} else {
+			let files = try #require(MovieFiles.Model(detail: detail))
+			files.selection = [9]
+			files.reviewDeletion()
+			await files.confirmDeletion()
+			#expect(files.outcomes[9] == (loseReply ? .present : .absent))
+		}
 		#expect(model.location == nil)
 		await server.resumeDisk()
 		await check.value
@@ -300,7 +315,7 @@ private actor MaintenanceServer: RadarrTransport {
 		await server.pauseDisk()
 		let load = Task { await model.load() }
 		try await server.waitForDisk()
-		session.edits.invalidateDisk(7)
+		session.edits.reconcileFiles(7, movie: nil, files: nil, deletion: false)
 		await server.resumeDisk()
 		await load.value
 
@@ -321,9 +336,9 @@ private actor MaintenanceServer: RadarrTransport {
 		let model = MovieMaintenance.Model(session: session, id: 7)
 		await model.load()
 		let review = try #require(model.preview?.review)
-		session.edits.invalidateDisk(8)
+		session.edits.reconcileFiles(8, movie: nil, files: nil, deletion: true)
 		#expect(model.fresh)
-		session.edits.invalidateDisk(7)
+		session.edits.reconcileFiles(7, movie: nil, files: nil, deletion: false)
 		#expect(!model.fresh)
 		await model.submit(.renameFile(review))
 		#expect(await server.submissions.isEmpty)

@@ -391,11 +391,17 @@ extension ImportInspectionTests {
 	@Test(arguments: [201, 0])
 	func importLocksEveryMovieUntilTerminalOrAcknowledged(status: Int) async throws {
 		let queued = receipt.replacingOccurrences(of: "completed", with: "queued")
-		let reads = renameReads
+		let reads = renameReads + [(200, movie), (200, disk)]
 		let (session, spy, review) = try await reviewed(reads + [(status, queued), (200, receipt)])
 		let maintenance = MovieMaintenance.Model(session: session, id: 4)
 		await maintenance.load()
 		let rename = try #require(maintenance.preview?.review)
+		let detail = MovieDetail.Model(id: 4, session: session)
+		await detail.loadMovie()
+		await detail.files.load()
+		let files = try #require(MovieFiles.Model(detail: detail))
+		files.selection = [9]
+		files.reviewDeletion()
 		let gate = ManualTick()
 		await spy.suspendNext("POST command", tick: gate)
 		let task = Task {
@@ -420,6 +426,42 @@ extension ImportInspectionTests {
 		#expect(session.edits.canManageFiles(4) && session.edits.canManageFiles(5))
 		#expect(Set(session.edits.diskRevisions.keys) == [4, 5])
 		#expect(!maintenance.fresh)
+		let calls = await spy.calls
+		await files.confirmDeletion()
+		#expect(files.problem == .stale)
+		#expect(await spy.calls == calls)
+	}
+
+	@Test(arguments: [true, false])
+	func fileWriterBlocksReviewedCommand(correction: Bool) async throws {
+		let (session, spy, review) = try await reviewed([
+			(200, movie), (200, disk), (200, #"[{"quality":{"id":7,"name":"HD"}}]"#),
+			(200, #"[{"id":1,"name":"English"}]"#), (200, movie), (200, disk), (0, ""), (200, movie), (200, disk),
+		])
+		let detail = MovieDetail.Model(id: 4, session: session)
+		await detail.loadMovie()
+		await detail.files.load()
+		let files = try #require(MovieFiles.Model(detail: detail))
+		await files.loadOptions()
+		files.selection = [9]
+		files.reviewDeletion()
+		if correction {
+			files.edit(9)
+			files.draft?.edition = "Extended"
+		}
+		let gate = ManualTick()
+		await spy.suspendNext(correction ? "PUT 9" : "DELETE 9", tick: gate)
+		let task = Task {
+			defer { gate.ticks.continuation.finish() }
+			if correction { await files.save() } else { await files.confirmDeletion() }
+		}
+		let response = try await gate.next()
+		await session.commands.submit(.manualImport(review))
+		#expect(session.commands.jobs.isEmpty)
+		#expect(await !spy.calls.contains("POST command"))
+		response.resume()
+		await task.value
+		#expect(Set(session.edits.diskRevisions.keys) == [4])
 	}
 
 	@Test(arguments: [201, 0])
