@@ -43,6 +43,9 @@ struct QualitySizes: View {
 			}
 		}
 		.navigationTitle("Quality Sizes")
+		#if os(iOS)
+			.toolbar(.hidden, for: .tabBar)
+		#endif
 		.toolbar {
 			Button("Save") { Task { await model.save() } }.disabled(!model.canSave)
 		}

@@ -119,7 +119,12 @@ struct Movies: View {
 				NavigationLink("Provider Tests") { ProviderChecks(session: model.session, name: name) }
 				NavigationLink("Import Library") { LibraryImport(session: model.session, name: name) }
 				NavigationLink("Recent RSS Releases") { ReleaseBrowser(session: model.session, scope: .rss) }
-				NavigationLink("Connection Settings") { ConnectionForm(session: model.session, name: name) }
+				NavigationLink("Connection Settings") {
+					ConnectionForm(session: model.session, name: name)
+						#if os(iOS)
+							.toolbar(.hidden, for: .tabBar)
+						#endif
+				}
 			}
 		}
 		.sheet(isPresented: $showingFilters) { SavedMovieFilters(library: model, name: name) }
