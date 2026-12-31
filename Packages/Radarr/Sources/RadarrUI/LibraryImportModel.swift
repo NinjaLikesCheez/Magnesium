@@ -93,24 +93,28 @@ extension LibraryImport {
 		var pendingCount: Int { session.libraryImports.count }
 		var ready: Bool { !busy && !stale && session.generation == generation }
 		var canSubmit: Bool {
-			ready && selectionAvailable
+			ready && selectionAvailable()
 		}
 
-		private var selectionAvailable: Bool {
+		private func selectionAvailable(owners: [Int: RadarrSession.MovieReservations.Attempt] = [:]) -> Bool {
 			guard let profile, profiles.contains(profile), !selected.isEmpty,
 				session.edits.removal?.allowsImport(paths: selected.keys) != false else { return false }
 			let paths = selected.keys.map { String(data: $0, encoding: .utf8) }
 			guard !session.edits.overlapsMove(.init(downloadID: nil, paths: paths)) else { return false }
 			let ids = Set(selected.values.map(\.tmdbId))
-			return ids.count == selected.count && ids.allSatisfy { restriction($0) == nil }
+			return ids.count == selected.count && ids.allSatisfy { restriction($0, owner: owners[$0]) == nil }
 				&& selected.keys.allSatisfy { session.libraryImports[$0] == nil }
 		}
 
-		func restriction(_ id: Int) -> String? {
+		func restriction(_ id: Int) -> String? { restriction(id, owner: nil) }
+
+		private func restriction(_ id: Int, owner: RadarrSession.MovieReservations.Attempt?) -> String? {
 			if session.edits.isRemoving(tmdbID: id) { return "Removal pending" }
 			if inventory.existing.contains(id) { return "Already in library" }
 			if session.exclusions[id] != nil { return "Exclusion pending in Discover" }
-			if session.hasPendingAddition(id) { return "Addition pending" }
+			if session.additions.attempts[id] !== owner || session.libraryImports.values.contains(id) {
+				return "Addition pending"
+			}
 			return nil
 		}
 
@@ -174,17 +178,23 @@ extension LibraryImport {
 					tmdbId: movie.tmdbId, path: row.path, qualityProfileId: profile.id,
 					minimumAvailability: availability, monitored: monitored)
 			}
+			// canSubmit checked that all IDs are distinct and free. Claim them before inventory reads.
+			let ids = batch.values.map(\.tmdbId)
+			let attempts = Dictionary(uniqueKeysWithValues: ids.map { ($0, session.additions.reserve($0)) })
+			defer {
+				// release checks identity and keeps uncertain attempts for exact-path readback.
+				for (id, attempt) in attempts { session.additions.release(id, attempt: attempt) }
+			}
 			await refresh()
 			guard !stale, !Task.isCancelled, generation == session.generation else { return }
 			guard activity == session.activityRevision, selected == batch, self.profile == profile,
-				chosen.allSatisfy(rows.contains), selectionAvailable
+				chosen.allSatisfy(rows.contains), selectionAvailable(owners: attempts)
 			else {
 				// A scan that dropped a selection must not silently submit the remainder.
 				if selected != batch { stale = true }
 				problem = .changed
 				return
 			}
-			let attempts = batch.mapValues { session.additions.reserve($0.tmdbId) }
 			for (path, movie) in batch { session.libraryImports[path] = movie.tmdbId }
 			selected.removeAll()
 			lastBatch = batch.mapValues(\.tmdbId)
@@ -200,7 +210,7 @@ extension LibraryImport {
 			guard generation == session.generation else { return }
 			for (path, movie) in batch {
 				let id = movie.tmdbId
-				guard let attempt = attempts[path], session.additions.attempts[id] === attempt,
+				guard let attempt = attempts[id], session.additions.attempts[id] === attempt,
 					session.libraryImports[path] == id else { continue }
 				if uncertain && !confirmedIDs.contains(id) {
 					session.additions.markUncertain(id, attempt: attempt)
