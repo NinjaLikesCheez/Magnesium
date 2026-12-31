@@ -216,3 +216,76 @@ func client(_ spy: Spy) throws -> RadarrClient {
 		#expect(await spy.requests.count == 1)
 	}
 }
+
+@Suite struct ExternalReleaseClientTests {
+	private let title = "Orbit+2026 & HD"
+	private let link = "https://source.invalid/file?sample=1+2"
+
+	@Test func previewOnlySendsTitleToRadarr() async throws {
+		let spy = Spy(Data("""
+			{"title":"Orbit+2026 & HD","movie":{"id":7,"title":"Orbit","year":2026},
+			 "parsedMovieInfo":{"quality":{"quality":{"id":4,"name":"HD"}}}}
+			""".utf8))
+		let preview = try await client(spy).parseRelease(title)
+		#expect(preview.movie?.id == 7)
+		#expect(preview.quality == "HD")
+		let request = try #require(await spy.requests.first)
+		#expect(request.httpMethod == "GET")
+		#expect(request.httpBody == nil)
+		#expect(request.url?.host == "local.invalid")
+		#expect(request.url?.path.hasSuffix("/radarr/api/v3/parse") == true)
+		#expect(request.url?.query == "title=Orbit%2B2026%20%26%20HD")
+	}
+
+	@Test(arguments: ["", "file:///sample", "https://", "//host/path", "https://bad host/path",
+		"https://name@source.invalid", "https://source.invalid:99999", "magnet:?xt=invalid", "ftp://source.invalid"])
+	func invalidSourceCannotBecomeARequest(_ input: String) {
+		#expect(ExternalRelease(title: title, link: input, kind: .torrent, published: .now) == nil)
+	}
+
+	@Test func pushUsesOnlySupportedFieldsAndChecksTheDecision() async throws {
+		let release = try #require(ExternalRelease(title: title, link: link, kind: .usenet,
+			published: .init(timeIntervalSince1970: 0)))
+		#expect(!String(reflecting: release).contains("source.invalid"))
+		let spy = Spy(Data("""
+			[{"title":"Orbit+2026 & HD","downloadUrl":"\(link)","protocol":"usenet","mappedMovieId":7,
+			  "approved":true,"rejected":false,"temporarilyRejected":false}]
+			""".utf8))
+		let result = try await client(spy).push(release, expectedMovieID: 7)
+		#expect(result == .approved)
+		let request = try #require(await spy.requests.first)
+		#expect(request.httpMethod == "POST")
+		#expect(request.url?.host == "local.invalid")
+		#expect(request.url?.path.hasSuffix("/radarr/api/v3/release/push") == true)
+		#expect(request.url?.query == nil)
+		let data = try #require(request.httpBody)
+		let body = try JSONDecoder().decode([String: String].self, from: data)
+		#expect(body == ["title": title, "downloadUrl": link, "protocol": "usenet", "publishDate": "1970-01-01T00:00:00Z"])
+	}
+
+	@Test func equivalentLinksShareClaimsWithoutRetainingTheLink() throws {
+		let first = try #require(ExternalRelease(title: title, link: link, kind: .usenet, published: .now))
+		let second = try #require(ExternalRelease(title: "Other", link: "https://SOURCE.invalid:443/file?sample=1+2",
+			kind: .torrent, published: .now))
+		#expect(first.identity == second.identity)
+		let magnet = "magnet:?xt=urn:btih:" + String(repeating: "a", count: 40)
+		let one = try #require(ExternalRelease(title: title, link: magnet, kind: .torrent, published: .now))
+		let two = try #require(ExternalRelease(title: title, link: magnet + "&dn=Film", kind: .torrent, published: .now))
+		#expect(one.identity == two.identity)
+	}
+
+	@Test func magnetIsTorrentOnlyAndWrongMatchIsUncertain() async throws {
+		let magnet = "magnet:?xt=urn:btih:" + String(repeating: "a", count: 40)
+		#expect(ExternalRelease(title: title, link: magnet, kind: .usenet, published: .now) == nil)
+		let release = try #require(ExternalRelease(title: title, link: magnet, kind: .torrent, published: .now))
+		let spy = Spy(Data("""
+			[{"title":"Orbit+2026 & HD","magnetUrl":"\(magnet)","protocol":"torrent","mappedMovieId":8,
+			  "approved":true,"rejected":false,"temporarilyRejected":false}]
+			""".utf8))
+		await #expect(throws: RadarrWriteError.uncertain) { try await client(spy).push(release, expectedMovieID: 7) }
+		let data = try #require(await spy.requests.first?.httpBody)
+		let body = try JSONDecoder().decode([String: String].self, from: data)
+		#expect(body["magnetUrl"] == magnet)
+		#expect(body["downloadUrl"] == nil)
+	}
+}
