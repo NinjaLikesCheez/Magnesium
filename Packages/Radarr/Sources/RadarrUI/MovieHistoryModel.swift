@@ -40,11 +40,11 @@ import RadarrAPI
 		predecessors[attempt] = Set(records.dropFirst().map(\.id))
 	}
 
-	func observe(_ rows: [HistoryEvent]) {
+	func observe(_ rows: [HistoryEvent], shifted: Bool = false) {
 		for (attempt, grab) in pending {
 			guard let latest = rows.first(where: { $0.id == grab.id || $0.sameDownload(as: grab) }),
 				!latest.matchesGrab(grab) else { continue }
-			if rows.contains(where: { $0.id == grab.id }) {
+			if !shifted && rows.contains(where: { $0.id == grab.id }) {
 				superseded.insert(grab.id)
 			} else if predecessors[attempt]?.contains(latest.id) != true {
 				// Request start time cannot tell us when the server processed this page.
@@ -103,6 +103,8 @@ extension MovieHistory {
 				// Offset pagination can skip events as well as duplicate them. Rebase once, not in a retry loop.
 				if page > 1 && (revision != version || result.page != page || total != result.totalRecords
 					|| result.records.contains(where: { ids.contains($0.id) })) {
+					// Check conflicts before suspending. A shifted page cannot prove permanent supersession.
+					session.historyChanges.observe(result.records, shifted: true)
 					await load()
 					return
 				}
