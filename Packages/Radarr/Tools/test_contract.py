@@ -26,6 +26,26 @@ def rows(name):
 
 
 class ContractShapes:
+    def test_quality_sizes(self):
+        spec = json.loads(self.spec.read_bytes())
+        shape = rows("QualityDefinitionResource")
+        self.assert_operation(spec, "get", "qualitydefinition", {"200": shape})
+        self.assert_operation(spec, "get", "qualitydefinition/limits", {"200": ref("QualityDefinitionLimitsResource")})
+        op = spec["paths"]["/api/v3/qualitydefinition/update"]["put"]
+        self.assertEqual(op["requestBody"]["content"]["application/json"]["schema"], shape)
+        # v6 documents an opaque 200; its tagged controller actually returns Accepted(list).
+        reply = op["responses"]["200"].get("content", {}).get("application/json", {}).get("schema")
+        self.assertEqual(reply, shape if self.spec == SPEC else None)
+        fields = spec["components"]["schemas"]["QualityDefinitionResource"]["properties"]
+        for field in ("minSize", "preferredSize", "maxSize"):
+            self.assertEqual(fields[field], {"type": "number", "format": "double", "nullable": True})
+        fixture = TOOLS.parent / "Sources/RadarrUI/QualitySizesCapture.swift"
+        self.assertTrue(fixture.exists(), "Missing synthetic quality sizes fixture")
+        definitions = json.loads(fixture.read_text().split('let definitions = #"""')[1].split('"""#')[0])
+        self.assertTrue(any(row["maxSize"] is None for row in definitions))
+        for row in definitions:
+            self.assertEqual(row.keys(), fields.keys())
+
     def test_tag_management(self):
         spec = json.loads(self.spec.read_bytes())
         for route, name in (("tag", "TagResource"), ("autotagging", "AutoTaggingResource")):
