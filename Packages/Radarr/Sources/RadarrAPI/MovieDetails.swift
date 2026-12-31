@@ -26,7 +26,7 @@ extension RadarrClient {
 		return extras
 	}
 
-	private func movieQuery(_ id: Int) throws -> [URLQueryItem] {
+	func movieQuery(_ id: Int) throws -> [URLQueryItem] {
 		try validateMovieID(id)
 		return [URLQueryItem(name: "movieId", value: String(id))]
 	}

@@ -26,6 +26,26 @@ def rows(name):
 
 
 class ContractShapes:
+    def test_release_read_contract(self):
+        spec = json.loads(self.spec.read_bytes())
+        endpoint = spec["paths"]["/api/v3/release"]["get"]
+        movie, = endpoint["parameters"]
+        self.assertEqual((movie["name"], movie["in"], movie["schema"]["format"]), ("movieId", "query", "int32"))
+        self.assertFalse(movie.get("required", False))  # Omit for RSS.
+        rows = endpoint["responses"]["200"]["content"]["application/json"]["schema"]
+        self.assertEqual(rows["type"], "array")
+        self.assertEqual(rows["items"]["$ref"], "#/components/schemas/ReleaseResource")
+        fields = spec["components"]["schemas"]["ReleaseResource"]["properties"]
+        self.assertEqual(fields["size"]["format"], "int64")
+        for field in ("seeders", "leechers", "mappedMovieId"):
+            self.assertTrue(fields[field]["nullable"])
+        fixture = (TOOLS / "ReleaseCapture.md").read_text().split("```json")[1].split("```")[0]
+        reports = json.loads(fixture)
+        self.assertEqual(len({(r["indexerId"], r["guid"]) for r in reports}), len(reports))
+        for report in reports:
+            self.assertTrue(report.keys() <= fields.keys())
+            self.assertTrue(report.keys().isdisjoint({"downloadUrl", "infoUrl", "commentUrl", "magnetUrl", "infoHash"}))
+
     def test_collection_contract(self):
         spec = json.loads(self.spec.read_bytes())
         paths = spec["paths"]
