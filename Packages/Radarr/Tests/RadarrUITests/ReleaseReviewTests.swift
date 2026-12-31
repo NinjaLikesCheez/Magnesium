@@ -4,10 +4,22 @@ import Testing
 
 @testable import RadarrUI
 
+// Arm on the main actor before yielding to the recheck. Cancel the caller, not the transport.
+@MainActor final class ActivityRecheckCancellation {
+	nonisolated init() {}
+	var onHistory: (() -> Void)?
+
+	func fire() {
+		onHistory?()
+		onHistory = nil
+	}
+}
+
 private actor GrabTransport: RadarrTransport {
 	let status: Int
 	let duplicate: String?
 	private(set) var writes: [Data] = []
+	nonisolated let cancellation = ActivityRecheckCancellation()
 	private(set) var reads: [String] = []
 	private var queueStatus: String
 	private var queueGate: AsyncStream<CheckedContinuation<Void, Never>>.Continuation?
@@ -64,6 +76,7 @@ private actor GrabTransport: RadarrTransport {
 					{"id":1,"movieId":8,"title":"Orbit","indexer":"North","status":"\(status)"}]}
 					"""
 			case "history":
+				await cancellation.fire()
 				#expect(url.query?.contains("movieIds=8") == true)
 				body = """
 					{"page":1,"pageSize":50,"totalRecords":1,"records":[
@@ -120,6 +133,31 @@ private actor GrabTransport: RadarrTransport {
 		#expect(action.reply == .none)
 		#expect(queue.items?.first?.status == "downloading")
 		#expect(await spy.reads.filter { $0 == "queue" }.count == 3)
+		#expect(await spy.writes.count == 1)
+	}
+
+	@Test(.timeLimit(.minutes(1))) func cancelledRecheckClearsGrabEvidence() async throws {
+		let spy = GrabTransport(0)
+		let browser = ReleaseBrowser.Model(session: try await session(spy))
+		await browser.load(.rss)
+		let review = try await select(browser)
+		review.movieID = 8
+		review.overrideRejection = true
+		let selection = try #require(review.confirmation)
+		await review.submit(selection)
+		let attempt = try #require(review.attempt)
+		try #require(attempt.historyMatch == true && attempt.queueMatch == false)
+
+		let recheck = Task { await review.checkActivity() }
+		spy.cancellation.onHistory = {
+			#expect(attempt.checking)
+			#expect(attempt.historyMatch == nil && attempt.queueMatch == nil)
+			recheck.cancel()
+		}
+		await recheck.value
+		#expect(recheck.isCancelled)
+		#expect(!attempt.checking && attempt.state == .uncertain)
+		#expect(attempt.historyMatch == nil && attempt.queueMatch == nil)
 		#expect(await spy.writes.count == 1)
 	}
 

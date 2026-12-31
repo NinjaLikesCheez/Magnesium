@@ -8,13 +8,17 @@ extension MovieMaintenance {
 		private let session: RadarrSession
 		private let generation: UUID
 		private let commands: CommandJobs
-		private var revision: RadarrSession.ActivityRevision?
+		private struct Revision: Equatable {
+			let activity: RadarrSession.ActivityRevision
+			let disk: UUID?
+		}
+		private var revision: Revision?
 		private(set) var preview: MovieRename?
 		private(set) var problem: ConnectionForm.Model.Problem?
 		private(set) var loading = false
-		private var evidence: (jobID: UUID, activity: RadarrSession.ActivityRevision, location: MovieRename.Location)?
+		private var evidence: (jobID: UUID, revision: Revision, location: MovieRename.Location)?
 		var location: MovieRename.Location? {
-			guard let evidence, evidence.jobID == job?.id, evidence.activity == session.activityRevision else { return nil }
+			guard let evidence, evidence.jobID == job?.id, evidence.revision == currentRevision else { return nil }
 			return evidence.location
 		}
 		private var checking = false
@@ -27,25 +31,28 @@ extension MovieMaintenance {
 		}
 
 		var job: CommandJob? { commands.maintenance(for: id) }
-		var available: Bool {
-			generation == session.generation && job == nil && !session.edits.saving.contains(id)
-				&& !session.edits.locationUnverified(id) && session.edits.removal?.selection.contains(id) != true
+		private var currentRevision: Revision? {
+			let edits = session.edits
+			guard generation == session.generation, !edits.saving.contains(id), !edits.locationUnverified(id),
+				!commands.importPending(for: id), edits.removal?.selection.contains(id) != true else { return nil }
+			return Revision(activity: session.activityRevision, disk: edits.diskRevisions[id])
 		}
-		var fresh: Bool { available && revision == session.activityRevision }
+		var available: Bool { job == nil && currentRevision != nil }
+		var fresh: Bool { available && revision == currentRevision }
 
 		func load() async {
-			guard generation == session.generation, job == nil, !loading, !Task.isCancelled else { return }
+			guard let snapshot = currentRevision, job == nil, !loading, !Task.isCancelled else { return }
 			loading = true
 			defer { loading = false }
 			preview = nil
 			problem = nil
-			revision = session.activityRevision
+			revision = snapshot
 			do {
 				let result = try await session.withClient { [id] in try await $0.renamePreview(id) }
-				guard generation == session.generation, job == nil, !Task.isCancelled else { return }
+				guard snapshot == currentRevision, job == nil, !Task.isCancelled else { return }
 				preview = result
 			} catch {
-				guard generation == session.generation, job == nil, !Task.isCancelled else { return }
+				guard snapshot == currentRevision, job == nil, !Task.isCancelled else { return }
 				problem = ConnectionForm.Model.Problem(error)
 			}
 		}
@@ -62,14 +69,12 @@ extension MovieMaintenance {
 
 		func check() async {
 			guard let job, job.canDismiss, case .renameFile(let review) = job.request,
-				!checking, generation == session.generation else { return }
+				!checking, let snapshot = currentRevision else { return }
 			checking = true
 			defer { checking = false }
-			let activity = session.activityRevision
 			let result = try? await session.withClient { try await $0.renameLocation(review) }
-			guard self.job == job, !Task.isCancelled, generation == session.generation,
-				activity == session.activityRevision else { return }
-			evidence = (job.id, activity, result ?? .unknown)
+			guard self.job == job, !Task.isCancelled, snapshot == currentRevision else { return }
+			evidence = (job.id, snapshot, result ?? .unknown)
 		}
 
 		func dismiss(_ job: CommandJob) {

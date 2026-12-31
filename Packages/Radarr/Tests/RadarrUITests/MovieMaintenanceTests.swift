@@ -8,14 +8,20 @@ import Testing
 private actor MaintenanceServer: RadarrTransport {
 	enum Scenario { case normal, unchanged, collision, changed, moved, timeout, mismatch, skipped, renamed }
 	private var renamed = false
+	private var removed = false
+	private var deleted = false
+	private var loseReply = false
 	let scenario: Scenario
 	private var previews = 0
+	private var folder = "/Movies/Old"
 	private(set) var submissions: [Data] = []
 	private var command = ""
 	private var holdDisk = false
 	private var waiting = false
 	private(set) var requests = 0
 
+	func moveFolder() { folder = "/Movies/New" }
+	func loseDeleteReply() { loseReply = true }
 	func pauseDisk() { holdDisk = true }
 	func resumeDisk() { holdDisk = false }
 
@@ -30,7 +36,6 @@ private actor MaintenanceServer: RadarrTransport {
 	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
 		requests += 1
 		let url = try #require(request.url)
-		let folder = scenario == .moved && previews > 0 ? "/Movies/New" : "/Movies/Old"
 		let movie = #"""
 			{"id":7,"title":"Example","tmdbId":42,"movieFileId":9,"hasFile":true,"path":"\#(folder)",
 			"monitored":false,"qualityProfileId":1,"minimumAvailability":"released","tags":[]}
@@ -42,13 +47,19 @@ private actor MaintenanceServer: RadarrTransport {
 		switch (request.httpMethod, url.path) {
 		case ("GET", "/api/v3/system/status"): body = #"{"appName":"Radarr","version":"7.1.2.11103"}"#
 		case ("GET", "/api/v3/movie/7"): body = movie
-		case ("GET", "/api/v3/movie"): body = "[\(movie)]"
+		case ("GET", "/api/v3/movie"): body = removed ? "[]" : "[\(movie)]"
+		case ("DELETE", "/api/v3/movie/7"), ("DELETE", "/api/v3/moviefile/9"):
+			if loseReply { throw URLError(.timedOut) }
+			removed = url.lastPathComponent == "7"
+			deleted = url.lastPathComponent == "9"
+			body = ""
 		case ("GET", "/api/v3/qualityprofile"): body = #"[{"id":1,"name":"HD"}]"#
 		case ("GET", "/api/v3/tag"): body = "[]"
 		case ("GET", "/api/v3/rootfolder"): body = #"[{"id":2,"path":"/Archive","accessible":true}]"#
 		case ("GET", "/api/v3/movie/7/folder"): body = #"{"folder":"Example"}"#
 		case ("GET", "/api/v3/moviefile"):
-			body = #"[{"id":9,"movieId":7,"relativePath":"\#(filename)","path":"\#(folder)/\#(filename)","size":500}]"#
+			let file = #"{"id":9,"movieId":7,"relativePath":"\#(filename)","path":"\#(folder)/\#(filename)","size":500}"#
+			body = deleted ? "[]" : "[\(file)]"
 		case ("GET", "/api/v3/rename"):
 			#expect(url.query == "movieId=7")
 			previews += 1
@@ -110,6 +121,7 @@ private actor MaintenanceServer: RadarrTransport {
 			#expect(body == ["name": "RescanMovie", "movieId": 7] as NSDictionary)
 		}
 		#expect(session.commands.jobs[request]?.state == .queued)
+		#expect(!session.edits.canManageFiles(7))
 		#expect(session.commands.searchJobs.isEmpty)
 	}
 
@@ -124,6 +136,7 @@ private actor MaintenanceServer: RadarrTransport {
 			#expect(model.preview?.unchanged == (scenario == .unchanged))
 		} else {
 			let review = try #require(model.preview?.review)
+			if scenario == .moved { await server.moveFolder() }
 			await model.submit(.renameFile(review))
 			#expect(model.preview == nil)
 			#expect(model.job?.state == .rejected(.validation))
@@ -166,6 +179,7 @@ private actor MaintenanceServer: RadarrTransport {
 		await submission.value
 		#expect(model.job?.state == .queued)
 		let queued = await server.requests
+		#expect(!session.edits.canManageFiles(7))
 		let saved = await session.edits.submit(move)
 		#expect(!saved)
 		let result = await session.edits.submitBulk(bulk)
@@ -203,6 +217,79 @@ private actor MaintenanceServer: RadarrTransport {
 		await model.check()
 		#expect(model.location == .proposed)
 		#expect(await server.submissions.count == 1)
+	}
+
+	@Test(arguments: [false, true])
+	func localDeletionExpiresCachedAndInFlightEvidence(loseReply: Bool) async throws {
+		let server = MaintenanceServer(.renamed)
+		let session = try await configured(server)
+		let model = MovieMaintenance.Model(session: session, id: 7)
+		await model.load()
+		let review = try #require(model.preview?.review)
+		await model.submit(.renameFile(review))
+		await session.commands.reconcile(try #require(model.job))
+		await model.check()
+		try #require(model.location == .proposed)
+		let detail = MovieDetail.Model(id: 7, session: session)
+		await detail.loadMovie()
+		await detail.files.load()
+		let activity = session.activityRevision
+		if loseReply { await server.loseDeleteReply() }
+		await server.pauseDisk()
+		let check = Task { await model.check() }
+		try await server.waitForDisk()
+		let removal = try #require(MovieRemoval.Model(detail: detail))
+		removal.review()
+		await removal.confirm()
+		#expect(removal.submitted != nil)
+		#expect(removal.uncertain == loseReply)
+		removal.dismissResult()
+		#expect(model.location == nil)
+		await server.resumeDisk()
+		await check.value
+		#expect(session.activityRevision == activity)
+		#expect(model.location == nil)
+		if loseReply {
+			await model.check()
+			#expect(model.location == .proposed)
+		}
+	}
+
+	@Test func localFileChangeDiscardsInFlightRenamePreview() async throws {
+		let server = MaintenanceServer(.normal)
+		let session = try await configured(server)
+		let model = MovieMaintenance.Model(session: session, id: 7)
+		let activity = session.activityRevision
+		await server.pauseDisk()
+		let load = Task { await model.load() }
+		try await server.waitForDisk()
+		session.edits.invalidateDisk(7)
+		await server.resumeDisk()
+		await load.value
+
+		#expect(session.activityRevision == activity)
+		#expect(!model.loading)
+		#expect(!model.fresh)
+		#expect(model.preview == nil)
+		#expect(model.problem == nil)
+		await model.load()
+		#expect(model.fresh)
+		#expect(model.preview?.review != nil)
+		#expect(await server.submissions.isEmpty)
+	}
+
+	@Test func fileChangesExpireOnlyTheAffectedPreview() async throws {
+		let server = MaintenanceServer(.normal)
+		let session = try await configured(server)
+		let model = MovieMaintenance.Model(session: session, id: 7)
+		await model.load()
+		let review = try #require(model.preview?.review)
+		session.edits.invalidateDisk(8)
+		#expect(model.fresh)
+		session.edits.invalidateDisk(7)
+		#expect(!model.fresh)
+		await model.submit(.renameFile(review))
+		#expect(await server.submissions.isEmpty)
 	}
 
 	@Test func movieEventExpiresConfirmation() async throws {

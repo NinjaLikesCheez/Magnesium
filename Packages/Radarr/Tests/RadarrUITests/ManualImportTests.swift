@@ -98,6 +98,182 @@ extension ImportInspectionTests {
 		#expect(await spy.calls.filter { $0 == "POST command" }.count == (change == .command ? 1 : 0))
 	}
 
+	private func reviewedDownload(_ replies: [(Int, String)]) async throws -> (ManualReview, ReviewedImport, ImportSpy) {
+		let source = #"{"id":8,"downloadId":"one","status":"completed","outputPath":"/Inbox"}"#
+		let item = try JSONDecoder().decode(QueueItem.self, from: Data(source.utf8))
+		let (model, spy) = try await manual([
+			(200, tracked(checked)), (200, "[]"), (200, "[]"),
+		] + replies, source: .download(item))
+		model.edits[1].movieId = 5
+		await model.reprocess()
+		return (model, try #require(model.approval), spy)
+	}
+
+	private func removalPage(_ sameID: Bool) -> String {
+		let id = sameID ? "ONE" : "two"
+		let path = sameID ? "/Other" : "/inbox/A/"
+		return #"""
+		{"page":1,"pageSize":50,"totalRecords":1,"records":[
+		{"id":9,"downloadId":"\#(id)","status":"completed","outputPath":"\#(path)"}]}
+		"""#
+	}
+
+	@Test(arguments: [true, false], [true, false])
+	func removalReservesSourceBeforeDispatchAndAfterTimeout(sameID: Bool, credentials: Bool) async throws {
+		let page = removalPage(sameID)
+		let (model, approval, spy) = try await reviewedDownload([(200, page), (200, page), (0, ""), (200, page)])
+		let session = model.preview.session
+		let queue = MovieQueue.Model(session: session)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let folder = try #require(DownloadScan(.folder(sameID ? "/Other/Film" : "/Inbox")))
+		let tick = ManualTick()
+		if credentials {
+			session.mutationCredentialWait = { await tick.wait() }
+		} else {
+			await spy.suspendNext("DELETE 9", tick: tick)
+		}
+		let task = Task {
+			defer { tick.ticks.continuation.finish() }
+			await review.confirm(.remove(.init(client: .delete)), selection: [9])
+		}
+		let resume = try await tick.next()
+		session.mutationCredentialWait = nil
+		#expect(model.approval == nil)
+		await session.commands.submit(.manualImport(approval))
+		await session.commands.submit(.downloadedMoviesScan(folder))
+		resume.resume()
+		await task.value
+		#expect(review.reply == .uncertain)
+		await session.commands.submit(.manualImport(approval))
+		await session.commands.submit(.downloadedMoviesScan(folder))
+		#expect(await spy.calls.filter { $0 == "POST command" || $0 == "DELETE 9" } == ["DELETE 9"])
+		let unresolved = try #require(session.commands.uncertainRemovals.first)
+		session.commands.acknowledge(unresolved)
+		#expect(session.commands.uncertainRemovals.isEmpty)
+	}
+
+	@Test func removalReservesSourceBeforeQueuePreflightReturns() async throws {
+		let page = removalPage(false)
+		let (model, approval, spy) = try await reviewedDownload([(200, page), (200, page), (200, ""), (200, page)])
+		let queue = MovieQueue.Model(session: model.preview.session)
+		await queue.load()
+		let removal = QueueReview(queue: queue, rows: try #require(queue.items))
+		let tick = ManualTick()
+		await spy.suspendNext("GET queue", tick: tick)
+		let task = Task {
+			defer { tick.ticks.continuation.finish() }
+			await removal.confirm(.remove(.init(client: .delete)), selection: [9])
+		}
+		let response = try await tick.next()
+		await model.preview.commands.submit(.manualImport(approval))
+		response.resume()
+		await task.value
+		#expect(removal.reply == .accepted)
+		#expect(await spy.calls.filter { $0 == "POST command" || $0 == "DELETE 9" } == ["DELETE 9"])
+	}
+
+	@Test(arguments: ["identity", "path", "unrelated"])
+	func completedRemovalDuringFinalReprocessOnlyRevokesOverlappingImports(overlap: String) async throws {
+		let download = #"{"id":8,"downloadId":"one","status":"completed","outputPath":"/Inbox"}"#
+		let sourcePage = #"{"page":1,"pageSize":50,"totalRecords":1,"records":[\#(download)]}"#
+		let page = removalPage(overlap != "path").replacingOccurrences(
+			of: "ONE", with: overlap == "unrelated" ? "two" : "ONE")
+		let empty = #"{"page":1,"pageSize":50,"totalRecords":0,"records":[]}"#
+		let (model, approval, spy) = try await reviewedDownload([
+			(200, page), (200, tracked(candidates)), (200, sourcePage), (200, "[]"), (200, "[]"),
+			(200, tracked(checked)), (200, page), (200, ""), (200, empty), (0, ""),
+		])
+		let queue = MovieQueue.Model(session: model.preview.session)
+		await queue.load()
+		let removal = QueueReview(queue: queue, rows: try #require(queue.items))
+		let tick = ManualTick()
+		await spy.suspendNext("POST manualimport", tick: tick)
+		let submission = Task {
+			defer { tick.ticks.continuation.finish() }
+			await model.confirm(approval)
+		}
+		let response = try await tick.next()
+		await removal.confirm(.remove(.init(client: .delete)), selection: [9])
+		#expect(removal.reply == .accepted)
+		#expect(removal.results[9] == .absent)
+		#expect(model.preview.commands.uncertainRemovals.isEmpty)
+		response.resume()
+		await submission.value
+		#expect(model.approval == nil)
+		#expect(await spy.calls.filter { $0 == "POST command" }.count == (overlap == "unrelated" ? 1 : 0))
+	}
+
+	@Test(arguments: [true, false])
+	func acceptedRemovalKeepsReservationUntilVerified(absent: Bool) async throws {
+		let page = removalPage(false)
+		let empty = #"{"page":1,"pageSize":50,"totalRecords":0,"records":[]}"#
+		let (model, approval, spy) = try await reviewedDownload([
+			(200, page), (200, page), (200, ""), (200, absent ? empty : page), (0, ""),
+		])
+		let session = model.preview.session
+		let queue = MovieQueue.Model(session: session)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		await review.confirm(.remove(.init(client: .delete)), selection: [9])
+		#expect(review.reply == .accepted)
+		await session.commands.submit(.manualImport(approval))
+		#expect(await spy.calls.filter { $0 == "POST command" }.count == (absent ? 1 : 0))
+	}
+
+	@Test(arguments: ["queued", "started"])
+	func folderScanBlocksOnlyOverlappingQueueRemoval(_ state: String) async throws {
+		let page = removalPage(false)
+		let command = #"{"name":"DownloadedMoviesScan","id":1,"status":"\#(state)","body":{"path":"/Inbox"}}"#
+		let siblingCommand = command.replacingOccurrences(of: "/Inbox", with: "/Inbox2")
+			.replacingOccurrences(of: #""id":1"#, with: #""id":2"#)
+		let spy = ImportSpy([(200, page), (201, command), (201, siblingCommand)])
+		let session = try await configured(spy)
+		let queue = MovieQueue.Model(session: session)
+		await queue.load()
+		let rows = try #require(queue.items)
+		let target = try #require(DownloadScan(.folder("/Inbox")))
+		await session.commands.submit(.downloadedMoviesScan(target))
+		let job = try #require(session.commands.scanJob(for: target))
+		#expect(job.state == (state == "queued" ? .queued : .running))
+		let review = QueueReview(queue: queue, rows: rows)
+		await review.confirm(.remove(.init(client: .delete)), selection: [9])
+		#expect(await spy.calls == ["GET queue", "POST command"])
+		let sibling = try #require(DownloadScan(.folder("/Inbox2")))
+		await session.commands.submit(.downloadedMoviesScan(sibling))
+		#expect(session.commands.scanJob(for: sibling)?.state == job.state)
+		#expect(await spy.calls == ["GET queue", "POST command", "POST command"])
+	}
+
+	@Test(arguments: [true, false], [true, false])
+	func importReservesSourceThroughCredentialsAndLostReply(sameID: Bool, credentials: Bool) async throws {
+		let page = removalPage(sameID)
+		let (model, approval, spy) = try await reviewedDownload([(200, page), (0, ""), (200, page), (200, page)])
+		let session = model.preview.session
+		let queue = MovieQueue.Model(session: session)
+		await queue.load()
+		let rows = try #require(queue.items)
+		let tick = ManualTick()
+		if credentials {
+			session.mutationCredentialWait = { await tick.wait() }
+		} else {
+			await spy.suspendNext("POST command", tick: tick)
+		}
+		let task = Task {
+			defer { tick.ticks.continuation.finish() }
+			await session.commands.submit(.manualImport(approval))
+		}
+		let resume = try await tick.next()
+		session.mutationCredentialWait = nil
+		let action = QueueAction.remove(.init(client: .delete))
+		await QueueReview(queue: queue, rows: rows).confirm(action, selection: [9])
+		resume.resume()
+		await task.value
+		#expect(model.preview.job?.state == .submissionUncertain)
+		await QueueReview(queue: queue, rows: rows).confirm(action, selection: [9])
+		#expect(await spy.calls.filter { $0 == "POST command" || $0 == "DELETE 9" } == ["POST command"])
+	}
+
 	@Test func activityDuringCredentialPreventsManualImport() async throws {
 		let (model, spy) = try await manual([
 			(200, checked), (200, existing), (200, "[]"), (200, candidates),
@@ -162,6 +338,109 @@ extension ImportInspectionTests {
 	}
 
 	private var existing: String { #"[{"id":9,"movieId":4,"path":"/Library/Old"}]"# }
+
+	private var movie: String {
+		#"{"id":4,"tmdbId":42,"monitored":true,"movieFileId":9,"path":"/Library"}"#
+	}
+	private var disk: String {
+		#"""
+		[{"id":9,"movieId":4,"path":"/Library/Old.mkv","relativePath":"Old.mkv","size":8,"indexerFlags":0,
+		"quality":{"quality":{"id":7,"name":"HD"}},"languages":[{"id":1,"name":"English"}]}]
+		"""#
+	}
+	private var renameReads: [(Int, String)] {
+		[(200, movie), (200, #"{"folder":"Dawn"}"#), (200, disk),
+		 (200, #"[{"movieId":4,"movieFileId":9,"existingPath":"Old.mkv","newPath":"Dawn.mkv"}]"#),
+		 (200, #"{"directories":[],"files":[{"path":"/Library/Old.mkv","size":8}]}"#)]
+	}
+
+	private func reviewed(_ replies: [(Int, String)]) async throws -> (RadarrSession, ImportSpy, ReviewedImport) {
+		let (model, spy) = try await manual([(200, checked), (200, disk), (200, "[]")] + replies)
+		model.edits[1].movieId = 5
+		model.mode = .move
+		await model.reprocess()
+		return (model.preview.session, spy, try #require(model.approval))
+	}
+
+	@Test(arguments: [4, 6])
+	func finalReviewTracksOnlySelectedDiskRevisions(changed: Int) async throws {
+		let (model, spy) = try await manual([
+			(200, checked), (200, disk), (200, "[]"), (200, candidates), (200, disk), (200, "[]"),
+			(200, checked), (201, receipt),
+		])
+		model.edits[1].movieId = 5
+		model.mode = .move
+		await model.reprocess()
+		let review = try #require(model.approval)
+		let gate = ManualTick()
+		await spy.suspendNext("POST manualimport", tick: gate)
+		let task = Task {
+			defer { gate.ticks.continuation.finish() }
+			await model.confirm(review)
+		}
+		let response = try await gate.next()
+		model.preview.session.edits.invalidateDisk(changed)
+		response.resume()
+		await task.value
+		#expect(await spy.calls.filter { $0 == "POST command" }.count == (changed == 4 ? 0 : 1))
+	}
+
+	@Test(arguments: [201, 0])
+	func importLocksEveryMovieUntilTerminalOrAcknowledged(status: Int) async throws {
+		let queued = receipt.replacingOccurrences(of: "completed", with: "queued")
+		let reads = renameReads
+		let (session, spy, review) = try await reviewed(reads + [(status, queued), (200, receipt)])
+		let maintenance = MovieMaintenance.Model(session: session, id: 4)
+		await maintenance.load()
+		let rename = try #require(maintenance.preview?.review)
+		let gate = ManualTick()
+		await spy.suspendNext("POST command", tick: gate)
+		let task = Task {
+			defer { gate.ticks.continuation.finish() }
+			await session.commands.submit(.manualImport(review))
+		}
+		let response = try await gate.next()
+		#expect(!maintenance.available)
+		#expect(!session.edits.canManageFiles(5))
+		let before = await spy.calls
+		await session.commands.submit(.renameFile(rename))
+		#expect(await spy.calls == before)
+		response.resume()
+		await task.value
+		let job = try #require(session.commands.jobs[.manualImport(review)])
+		#expect(job.state == (status == 201 ? .queued : .submissionUncertain))
+		#expect(!session.edits.canManageFiles(4) && !session.edits.canManageFiles(5))
+		#expect(session.edits.canManageFiles(6))
+		await maintenance.submit(.renameFile(rename))
+		#expect(await spy.calls == before)
+		if status == 201 { await session.commands.reconcile(job) } else { session.commands.dismiss(job) }
+		#expect(session.edits.canManageFiles(4) && session.edits.canManageFiles(5))
+		#expect(Set(session.edits.diskRevisions.keys) == [4, 5])
+		#expect(!maintenance.fresh)
+	}
+
+	@Test(arguments: [201, 0])
+	func renameBlocksReviewedCommand(status: Int) async throws {
+		let queued = #"{"id":3,"name":"RenameFiles","body":{"movieId":4,"files":[9]},"status":"queued"}"#
+		let (session, spy, review) = try await reviewed(renameReads + renameReads + [(status, queued)])
+		let maintenance = MovieMaintenance.Model(session: session, id: 4)
+		await maintenance.load()
+		let rename = try #require(maintenance.preview?.review)
+		let gate = ManualTick()
+		await spy.suspendNext("GET filesystem", tick: gate)
+		let task = Task {
+			defer { gate.ticks.continuation.finish() }
+			await maintenance.submit(.renameFile(rename))
+		}
+		let response = try await gate.next()
+		await session.commands.submit(.manualImport(review))
+		response.resume()
+		await task.value
+		#expect(maintenance.job?.state == (status == 201 ? .queued : .submissionUncertain))
+		await session.commands.submit(.manualImport(review))
+		#expect(session.commands.jobs[.manualImport(review)] == nil)
+		#expect(await spy.calls.filter { $0 == "POST command" }.count == 1)
+	}
 
 	@Test(arguments: [true, false], [ReviewedImport.Mode.copy, .move])
 	func destinationCannotReplaceAnotherSelectedSource(atConfirm: Bool, mode: ReviewedImport.Mode) async throws {

@@ -97,7 +97,7 @@ struct MovieDetail: View {
 					} else {
 						Button("Remove Movie…", role: .destructive) { removal = MovieRemoval.Model(detail: model) }
 							.disabled(model.movie.problem != nil || model.edits.removal != nil)
-							.disabled(session.commands.renamePending(for: id))
+							.disabled(session.commands.blocksMovieEdit(for: id))
 					}
 				}
 			}

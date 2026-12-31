@@ -9,6 +9,11 @@ actor LibraryServer: RadarrTransport {
 	private var mode = Mode.partial
 	private(set) var writes = 0
 	private(set) var scans = 0
+	private var removalGate: ManualTick?
+	private var scanGate: ManualTick?
+	func gateScan(_ gate: ManualTick) { scanGate = gate }
+	private var deleting = false
+	func gateRemoval(_ gate: ManualTick) { removalGate = gate }
 	func set(_ mode: Mode) { self.mode = mode }
 
 	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
@@ -27,14 +32,29 @@ actor LibraryServer: RadarrTransport {
 			let names = (added || mode == .changed ? [] : ["A"]) + (both ? [] : ["B"]) + ["Unknown"]
 			let folders = names.map { #"{"name":"\#($0)","path":"/Films/\#($0)"}"# }.joined(separator: ",")
 			body = #"[{"id":9,"path":"/Films","accessible":true,"unmappedFolders":[\#(folders)]}]"#
-		case ("GET", "qualityprofile"): body = #"[{"id":7,"name":"HD"}]"#
+		case ("GET", "qualityprofile"):
+			if let gate = scanGate {
+				scanGate = nil
+				await gate.wait()
+			}
+			body = #"[{"id":7,"name":"HD"}]"#
 		case ("GET", "movie") where url.path.hasSuffix("/importlist/movie"):
 			body = #"[{"tmdbId":1,"isExisting":true}]"#
 		case ("GET", "movie") where url.query == "tmdbId=1": body = added ? "[\(first)]" : "[]"
 		case ("GET", "movie") where url.query == "tmdbId=2": body = both ? "[\(second)]" : "[]"
 		case ("GET", "movie"):
-			let existing = #"{"id":13,"tmdbId":3,"path":"/Other/C"}"#
+			if deleting {
+				deleting = false
+				await removalGate?.wait()
+				throw URLError(.timedOut)
+			}
+			let folder = removalGate == nil ? "/Other/C" : "/Films/a/Disc"
+			let existing = #"{"id":13,"tmdbId":3,"path":"\#(folder)"}"#
 			body = "[" + ([existing] + (added ? [first] : []) + (both ? [second] : [])).joined(separator: ",") + "]"
+		case ("DELETE", "13"):
+			await removalGate?.wait()
+			deleting = true
+			throw URLError(.timedOut)
 		case ("GET", "lookup"):
 			body =
 				url.query == "term=Unknown"
@@ -149,6 +169,55 @@ actor LibraryServer: RadarrTransport {
 		#expect(await server.writes == 1)
 	}
 
+	@Test(arguments: [true, false])
+	func removalReservesOverlappingImportThroughReadback(deleteFiles: Bool) async throws {
+		let model = try await review()
+		let gate = ManualTick()
+		await server.gateRemoval(gate)
+		let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+		let list = Movies.Model(session: model.session, defaults: defaults)
+		await list.refresh()
+		let removal = MovieRemoval.Model(library: list, rows: try #require(list.movies))
+		removal.selection = [13]
+		removal.deleteFiles = deleteFiles
+		removal.review()
+		let scan = ManualTick()
+		await server.gateScan(scan)
+		let importing = Task {
+			defer { scan.ticks.continuation.finish() }
+			if deleteFiles { await model.submit() } else { await model.scan() }
+		}
+		let profile = try await scan.next()
+		let task = Task {
+			defer { gate.ticks.continuation.finish() }
+			await removal.confirm()
+		}
+		let deletion: CheckedContinuation<Void, Never>
+		do {
+			defer { profile.resume() }
+			deletion = try await gate.next()
+		}
+		await importing.value
+		if deleteFiles { #expect(model.problem == .changed) }
+		#expect(model.canSubmit == !deleteFiles)
+		deletion.resume()
+		let readback = try await gate.next()
+		#expect(model.canSubmit == !deleteFiles)
+		if deleteFiles { await model.submit() }
+		readback.resume()
+		await task.value
+		#expect(removal.uncertain)
+		#expect(model.canSubmit == !deleteFiles)
+		#expect(await server.writes == 0)
+		let first = try #require(model.rows.first)
+		let match = try #require(model.selected[first.id])
+		model.choose(nil, for: first)
+		#expect(model.canSubmit)
+		model.choose(match, for: first)
+		removal.dismissResult()
+		#expect(model.canSubmit)
+	}
+
 	@Test func removalHonorsFolderLockEvenWhenAnotherMovieOccupiesIt() async throws {
 		let model = try await review()
 		let session = model.session
@@ -157,6 +226,7 @@ actor LibraryServer: RadarrTransport {
 		await list.refresh()
 		let removal = MovieRemoval.Model(library: list, rows: try #require(list.movies))
 		removal.selection = [13]
+		removal.deleteFiles = true
 		try #require(removal.ready)
 		session.libraryImports[Data("/Other/C".utf8)] = 1
 		#expect(!removal.ready)
@@ -197,6 +267,7 @@ actor LibraryServer: RadarrTransport {
 		await server.set(mode)
 		await model.submit()
 		#expect(!model.canSubmit)
+		await model.submit()
 		#expect(await server.writes == 0)
 	}
 }
