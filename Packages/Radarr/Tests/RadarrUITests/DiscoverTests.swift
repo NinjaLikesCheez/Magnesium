@@ -346,6 +346,12 @@ private actor DiscoverTransport: RadarrTransport {
 		}
 		await reopened.checkPending()
 		#expect(reopened.results[3] == (action == .exclude ? .excluded : .owned))
+		await writer.checkPending()
+		#expect(writer.results[3] == reopened.results[3])
+		#expect(!writer.pending && writer.problem == nil)
+		#expect(writer.selected.isEmpty)
+		writer.beginReview(action)
+		await writer.submit(action, settings: form)
 		#expect(await transport.writes == [3])
 	}
 

@@ -58,11 +58,12 @@ extension MovieLookup {
 			do {
 				if let selection {
 					// An ID lookup can return id=0 even when the movie is already in this installation.
+					let attempt = session.additions.pending(selection.tmdbId)
 					let match = try await session.withClient { try await $0.libraryMovie(tmdbId: selection.tmdbId) }
 					guard current(token) else { return }
 					self.selection = nil
-					if match != nil, session.additions[selection.tmdbId] == .uncertain {
-						session.additions[selection.tmdbId] = nil
+					if let match, let attempt {
+						session.additions.release(selection.tmdbId, attempt: attempt, confirmation: .owned(match.id))
 					}
 					destination = match.map { .detail($0.id) } ?? .preview(selection)
 				} else {
