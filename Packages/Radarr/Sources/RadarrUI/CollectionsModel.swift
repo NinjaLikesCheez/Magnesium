@@ -96,12 +96,12 @@ extension CollectionsScreen {
 			let snapshot: CollectionSnapshot
 			let targets: CollectionPlan.Targets
 			let generation: UUID?
-			let activity: RadarrSession.ActivityRevision?
+			let activity: RadarrSession.CollectionActivity?
 		}
 
 		func review(_ plan: CollectionPlan, in snapshot: CollectionSnapshot) -> Review {
 			Review(plan: plan, snapshot: snapshot, targets: plan.targets(in: snapshot),
-				generation: session?.generation, activity: session?.activityRevision)
+				generation: session?.generation, activity: session?.collectionActivity)
 		}
 
 		func save(_ review: Review) async {
@@ -116,7 +116,7 @@ extension CollectionsScreen {
 			let reviewed = review.targets
 			guard reviewed.complete else { problem = .incomplete; return }
 			guard review.generation == session.generation, let activity = review.activity,
-				activity == session.activityRevision, plan.targets(in: snapshot) == reviewed,
+				activity == session.collectionActivity, plan.targets(in: snapshot) == reviewed,
 				plan.items.allSatisfy({ snapshot.collection($0.tmdbId) == $0 })
 			else { problem = .changed; return }
 			guard !plan.matches(snapshot, targets: reviewed) else { return }
@@ -139,21 +139,22 @@ extension CollectionsScreen {
 					return try await (current, options)
 				}
 				guard self.session != nil, !Task.isCancelled else { return }
-				guard activity == session.activityRevision else { problem = .changed; return }
+				guard activity == session.collectionActivity else { problem = .changed; return }
 				self.snapshot = current
 				guard plan.items.allSatisfy({ current.collection($0.tmdbId) == $0 }), options.permits(plan),
 					plan.targets(in: current) == reviewed, current.candidates(plan) == review.snapshot.candidates(plan)
 				else { problem = .changed; return }
 				pending = plan
-				try await session.withMutation(activity: activity) {
-					try await $0.updateCollections(plan.items, changes: plan.changes)
-				}
+				try await session.withMutation(
+					isCurrent: { session.collectionActivity == activity },
+					{ try await $0.updateCollections(plan.items, changes: plan.changes) }
+				)
 			} catch {
 				guard self.session != nil else { return }
 				if !(error is RadarrWriteError) {
 					pending = nil
 					if !Task.isCancelled {
-						problem = activity == session.activityRevision ? Problem(error) : .changed
+						problem = activity == session.collectionActivity ? Problem(error) : .changed
 					}
 					return
 				}
