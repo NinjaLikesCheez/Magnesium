@@ -4,12 +4,34 @@ import Testing
 
 @testable import RadarrUI
 
+// Arm on the main actor before yielding to the recheck. Cancel the caller, not the transport.
+@MainActor final class ActivityRecheckCancellation {
+	nonisolated init() {}
+	var onHistory: (() -> Void)?
+
+	func fire() {
+		onHistory?()
+		onHistory = nil
+	}
+}
+
 private actor GrabTransport: RadarrTransport {
 	let status: Int
 	let duplicate: String?
 	private(set) var writes: [Data] = []
+	nonisolated let cancellation = ActivityRecheckCancellation()
 	private(set) var reads: [String] = []
-	init(_ status: Int, duplicate: String? = nil) {
+	private var queueStatus: String
+	private var queueGate: AsyncStream<CheckedContinuation<Void, Never>>.Continuation?
+
+	func suspendQueue() -> AsyncStream<CheckedContinuation<Void, Never>> {
+		let (stream, continuation) = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
+		queueGate = continuation
+		return stream
+	}
+
+	init(_ status: Int, duplicate: String? = nil, queueStatus: String = "downloading") {
+		self.queueStatus = queueStatus
 		self.status = status
 		self.duplicate = duplicate
 	}
@@ -40,11 +62,21 @@ private actor GrabTransport: RadarrTransport {
 					"""
 			case "movie": body = #"[{"id":7,"title":"Orbit","year":2000},{"id":8,"title":"Orbit","year":2026}]"#
 			case "queue":
+				let status = queueStatus
+				if let gate = queueGate {
+					queueGate = nil
+					queueStatus = "downloading"
+					await withCheckedContinuation { continuation in
+						gate.yield(continuation)
+						gate.finish()
+					}
+				}
 				body = """
 					{"page":1,"pageSize":50,"totalRecords":1,"records":[
-					{"id":1,"movieId":8,"title":"Orbit","indexer":"North"}]}
+					{"id":1,"movieId":8,"title":"Orbit","indexer":"North","status":"\(status)"}]}
 					"""
 			case "history":
+				await cancellation.fire()
 				#expect(url.query?.contains("movieIds=8") == true)
 				body = """
 					{"page":1,"pageSize":50,"totalRecords":1,"records":[
@@ -74,6 +106,73 @@ private actor GrabTransport: RadarrTransport {
 		let review = try #require(browser.review)
 		await review.loadMovies()
 		return review
+	}
+
+	@Test func grabDuringQueuePreflightDefersActivityWithoutUsingTheOldSnapshot() async throws {
+		let spy = GrabTransport(200, queueStatus: "delay")
+		let connection = try await session(spy)
+		let queue = MovieQueue.Model(session: connection)
+		await queue.load()
+		let action = QueueReview(queue: queue, rows: try #require(queue.items))
+		let browser = ReleaseBrowser.Model(session: connection)
+		await browser.load(.movie(8))
+		browser.selected = browser.items?.first?.id
+		let review = try #require(browser.review)
+		await review.loadMovies()
+		let confirmation = try #require(review.confirmation)
+		var suspended = await spy.suspendQueue().makeAsyncIterator()
+		let submission = Task { await action.confirm(.grab, selection: [1]) }
+		let response = try #require(await suspended.next())
+		await review.submit(confirmation)
+		await review.checkActivity()
+		#expect(review.attempt?.state == .accepted)
+		#expect(review.attempt?.queueMatch == nil)
+		#expect(await spy.reads.filter { $0 == "queue" }.count == 2)
+		response.resume()
+		await submission.value
+		#expect(action.reply == .none)
+		#expect(queue.items?.first?.status == "downloading")
+		#expect(await spy.reads.filter { $0 == "queue" }.count == 3)
+		#expect(await spy.writes.count == 1)
+	}
+
+	@Test(.timeLimit(.minutes(1))) func cancelledRecheckClearsGrabEvidence() async throws {
+		let spy = GrabTransport(0)
+		let browser = ReleaseBrowser.Model(session: try await session(spy))
+		await browser.load(.rss)
+		let review = try await select(browser)
+		review.movieID = 8
+		review.overrideRejection = true
+		let selection = try #require(review.confirmation)
+		await review.submit(selection)
+		let attempt = try #require(review.attempt)
+		try #require(attempt.historyMatch == true && attempt.queueMatch == false)
+
+		let recheck = Task { await review.checkActivity() }
+		spy.cancellation.onHistory = {
+			#expect(attempt.checking)
+			#expect(attempt.historyMatch == nil && attempt.queueMatch == nil)
+			recheck.cancel()
+		}
+		await recheck.value
+		#expect(recheck.isCancelled)
+		#expect(!attempt.checking && attempt.state == .uncertain)
+		#expect(attempt.historyMatch == nil && attempt.queueMatch == nil)
+		#expect(await spy.writes.count == 1)
+	}
+
+	@Test(arguments: ["delay", "downloadClientUnavailable", "downloading"])
+	func similarTransferRequiresNonPendingQueueEntry(status: String) async throws {
+		let spy = GrabTransport(0, queueStatus: status)
+		let browser = ReleaseBrowser.Model(session: try await session(spy))
+		await browser.load(.movie(8))
+		browser.selected = browser.items?.first?.id
+		let review = try #require(browser.review)
+		await review.loadMovies()
+		let confirmation = try #require(review.confirmation)
+		await review.submit(confirmation)
+		#expect(review.attempt?.state == .uncertain)
+		#expect(review.attempt?.queueMatch == (status == "downloading"))
 	}
 
 	@Test(arguments: [0, 200]) func unmatchedRequiresChoiceOverrideAndSingleConfirmation(status: Int) async throws {

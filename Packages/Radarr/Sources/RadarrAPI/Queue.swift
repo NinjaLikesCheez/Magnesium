@@ -1,6 +1,18 @@
 import Foundation
 
 extension RadarrClient {
+	/// QueueController resolves tracked entries by download ID, not just queue ID.
+	package func queueSnapshot(size: Int = 50) async throws -> [QueueItem] {
+		var page = try await queue(page: 1, pageSize: size)
+		if page.totalRecords > size, page.totalRecords <= 10_000 {
+			page = try await queue(page: 1, pageSize: page.totalRecords)
+		}
+		let downloads = page.records.compactMap(\.downloadId).filter { !$0.isEmpty }
+		guard page.records.count == page.totalRecords, Set(downloads).count == downloads.count,
+			Set(page.records.map(\.id)).count == page.records.count else { throw RadarrError.invalidResponse }
+		return page.records
+	}
+
 	/// QueueController combines transfers and pending releases. Its GET by ID isn't implemented.
 	public func queue(page number: Int, pageSize: Int) async throws -> RadarrPage<QueueItem> {
 		let result: RadarrPage<QueueItem> = try await page(
@@ -27,7 +39,7 @@ public struct QueueItem: Identifiable, Decodable, Sendable {
 	public let movieId: Int?
 	public let movie: MovieSummary?
 	public let title, downloadClient, indexer: String?
-	public let downloadId, added: String?
+	public let downloadId, added, outputPath: String?
 	public let downloadClientHasPostImportCategory: Bool?
 	public let quality: MovieSummary.QualityModel?
 	public let size, sizeleft: Double?

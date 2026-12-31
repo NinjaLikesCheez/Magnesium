@@ -44,16 +44,13 @@ public struct ExternalRelease: Encodable, Sendable, CustomStringConvertible {
 			var parts = URLComponents(string: link, encodingInvalidCharacters: false),
 			let scheme = parts.scheme?.lowercased(), parts.fragment == nil, parts.user == nil, parts.password == nil
 		else { return nil }
-		let key: String
+		let key: Data
 		if scheme == "magnet" {
 			guard kind == .torrent, parts.host == nil, parts.path.isEmpty,
 				let topics = parts.queryItems?.filter({ $0.name.lowercased() == "xt" }), topics.count == 1,
 				let topic = topics.first?.value?.lowercased(), topic.hasPrefix("urn:btih:") else { return nil }
-			let hash = topic.dropFirst("urn:btih:".count)
-			guard (hash.count == 40 && hash.allSatisfy(\.isHexDigit))
-				|| (hash.count == 32 && hash.allSatisfy({ "abcdefghijklmnopqrstuvwxyz234567".contains($0) }))
-			else { return nil }
-			key = topic
+			guard let hash = Self.infoHash(topic.dropFirst("urn:btih:".count)) else { return nil }
+			key = Data("urn:btih:".utf8) + hash
 			magnetUrl = link
 			downloadUrl = nil
 		} else {
@@ -65,14 +62,42 @@ public struct ExternalRelease: Encodable, Sendable, CustomStringConvertible {
 			if parts.port == (scheme == "https" ? 443 : 80) { parts.port = nil }
 			if parts.path.isEmpty { parts.path = "/" }
 			guard let normalized = parts.string else { return nil }
-			key = normalized
+			key = Data(normalized.utf8)
 			downloadUrl = link
 			magnetUrl = nil
 		}
-		identity = Identity(digest: SHA256.hash(data: Data(key.utf8)))
+		identity = Identity(digest: SHA256.hash(data: key))
 		self.title = title
 		self.protocol = kind
 		publishDate = published.ISO8601Format()
+	}
+
+	// Both encodings carry exactly 160 bits, most significant bit first, without padding.
+	private static func infoHash(_ text: Substring) -> Data? {
+		let alphabet: [UInt8]
+		let width: Int
+		switch text.utf8.count {
+		case 40:
+			alphabet = Array("0123456789abcdef".utf8)
+			width = 4
+		case 32:
+			alphabet = Array("abcdefghijklmnopqrstuvwxyz234567".utf8)
+			width = 5
+		default: return nil
+		}
+		var bytes = Data(capacity: 20)
+		var buffer: UInt16 = 0
+		var bits = 0
+		for symbol in text.utf8 {
+			guard let digit = alphabet.firstIndex(of: symbol) else { return nil }
+			buffer = (buffer << width) | UInt16(digit)
+			bits += width
+			if bits >= 8 {
+				bits -= 8
+				bytes.append(UInt8(truncatingIfNeeded: buffer >> bits))
+			}
+		}
+		return bytes
 	}
 }
 
@@ -99,7 +124,10 @@ extension RadarrClient {
 		guard replies.count == 1, let reply = replies.first, reply.title == release.title,
 			reply.protocol == release.protocol.rawValue, reply.downloadUrl == release.downloadUrl,
 			reply.magnetUrl == release.magnetUrl else { throw RadarrWriteError.uncertain }
-		if reply.rejected && !reply.approved && !reply.temporarilyRejected { return .rejected }
+		if reply.rejected && !reply.approved && !reply.temporarilyRejected {
+			if let mapped = reply.mappedMovieId, mapped != expectedMovieID { throw RadarrWriteError.uncertain }
+			return .rejected
+		}
 		guard reply.mappedMovieId == expectedMovieID else { throw RadarrWriteError.uncertain }
 		if reply.temporarilyRejected && !reply.approved && !reply.rejected { return .delayed }
 		guard reply.approved, !reply.rejected, !reply.temporarilyRejected, reply.rejections?.isEmpty != false

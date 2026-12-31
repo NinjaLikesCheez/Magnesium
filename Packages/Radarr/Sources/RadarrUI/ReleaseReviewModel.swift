@@ -152,13 +152,15 @@ extension ReleaseReview {
 				return
 			}
 			guard generation == session.generation else { return }
-			session.historyChanges.revision = UUID()
+			session.historyChanges.invalidateActivity()
 			await checkActivity()
 		}
 
 		func checkActivity() async {
 			guard let attempt, attempt.state != .sending, !attempt.checking, !Task.isCancelled else { return }
 			attempt.checking = true
+			attempt.queueMatch = nil
+			attempt.historyMatch = nil
 			defer { attempt.checking = false }
 			let movieID = attempt.selection.movieID
 			let queue = session.historyChanges.queue ?? MovieQueue.Model(session: session)
@@ -171,8 +173,8 @@ extension ReleaseReview {
 			attempt.historyMatch = history.stale ? nil : history.items?.contains {
 				$0.eventType == "grabbed" && $0.movieId == movieID && $0.data?.releaseID == row.id
 			}
-			attempt.queueMatch = queue.failedPage != nil || queue.loading ? nil : queue.items?.contains {
-				$0.matchedID == movieID && $0.title == row.title && $0.indexer == row.indexer && $0.status != "delay"
+			attempt.queueMatch = queue.activityItems?.contains {
+				!$0.pendingRelease && $0.matchedID == movieID && $0.title == row.title && $0.indexer == row.indexer
 			}
 		}
 	}

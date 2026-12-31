@@ -53,7 +53,13 @@ extension ReleasePush {
 		private let session: RadarrSession
 		private let generation: UUID
 		let movie: MovieSummary
-		var title = "" { didSet { invalidatePreview() } }
+		var title = "" {
+			didSet {
+				guard !title.utf8.elementsEqual(oldValue.utf8) else { return }
+				link = ""
+				invalidatePreview()
+			}
+		}
 		var link = "" { didSet { changed() } }
 		var kind = ExternalRelease.Kind.torrent { didSet { changed() } }
 		var published: Date { didSet { changed() } }
@@ -154,13 +160,15 @@ extension ReleasePush {
 			}
 			guard current else { return }
 			link = ""
-			session.historyChanges.revision = UUID()
+			session.historyChanges.invalidateActivity()
 			await checkActivity()
 		}
 
 		func checkActivity() async {
 			guard let attempt, attempt.state != .sending, !attempt.checking, !Task.isCancelled else { return }
 			attempt.checking = true
+			attempt.queueMatch = nil
+			attempt.historyMatch = nil
 			defer { attempt.checking = false }
 			let selection = attempt.selection
 			let queue = session.historyChanges.queue ?? MovieQueue.Model(session: session)
@@ -173,8 +181,8 @@ extension ReleasePush {
 			attempt.historyMatch = history.stale ? nil : history.items?.contains {
 				$0.eventType == "grabbed" && $0.movieId == selection.movieID && $0.sourceTitle == selection.title
 			}
-			attempt.queueMatch = queue.failedPage != nil || queue.loading ? nil : queue.items?.contains {
-				$0.matchedID == selection.movieID && $0.title == selection.title
+			attempt.queueMatch = queue.activityItems?.contains {
+				!$0.pendingRelease && $0.matchedID == selection.movieID && $0.title == selection.title
 			}
 		}
 	}

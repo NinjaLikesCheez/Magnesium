@@ -8,7 +8,8 @@ import Testing
 private actor CommandSpy: RadarrTransport {
 	enum Reply: Sendable {
 		case status(String, result: String = "unknown", movieIDs: [Int] = [5])
-		case http(Int), timeout, emptyPage
+		case http(Int), timeout, emptyPage, pendingPage
+		case queuedMissingSearch
 	}
 
 	private var replies: [Reply]
@@ -28,16 +29,26 @@ private actor CommandSpy: RadarrTransport {
 		if url.lastPathComponent == "status" { return try await Probe().send(request) }
 		if request.httpMethod == "POST" { submissions.append(try #require(request.httpBody)) }
 		calls.append("\(request.httpMethod ?? "") \(url.lastPathComponent)")
-		try #require(!replies.isEmpty)
-		let reply = replies.removeFirst()
+		// The removed command's stale row can be probed in either dictionary order.
+		let stale = request.httpMethod == "GET" && url.lastPathComponent == "8"
+		try #require(stale || !replies.isEmpty)
+		let reply = stale ? .queuedMissingSearch : replies.removeFirst()
 		if calls.count == pauseAt { await pause?() }
 		let code: Int
 		let body: String
 		switch reply {
+		case .pendingPage:
+			code = 200
+			body = #"""
+			{"page":1,"pageSize":50,"totalRecords":1,"records":[{"id":1,"movieId":5,"status":"delay"}]}
+			"""#
 		case .emptyPage:
 			code = 200
 			body = #"{"page":1,"pageSize":50,"totalRecords":0,"records":[]}"#
 		case .timeout: throw URLError(.timedOut)
+		case .queuedMissingSearch:
+			code = request.httpMethod == "POST" ? 201 : 200
+			body = #"{"name":"MissingMoviesSearch","id":8,"status":"queued"}"#
 		case .http(let value):
 			code = value
 			body = ""
@@ -52,7 +63,7 @@ private actor CommandSpy: RadarrTransport {
 	}
 }
 
-private struct ManualTick: Sendable {
+struct ManualTick: Sendable {
 	let ticks = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
 
 	func wait() async {
@@ -171,6 +182,60 @@ private struct ManualTick: Sendable {
 		#expect(await spy.calls == ["GET missing", "GET queue", "POST command", "GET missing", "GET queue"])
 	}
 
+	@Test(arguments: [true, false])
+	func searchCompletingDuringQueuePreflightPreventsSubmission(entryPresent: Bool) async throws {
+		let tick = ManualTick()
+		let spy = CommandSpy(
+			[.pendingPage, entryPresent ? .pendingPage : .emptyPage, .status("completed"), .emptyPage],
+			pauseAt: 2, pause: tick.wait)
+		let session = try await configured(spy)
+		let queue = MovieQueue.Model(session: session)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let submission = Task {
+			defer { tick.ticks.continuation.finish() }
+			await review.confirm(.remove(.init()), selection: [1])
+		}
+		let response = try await tick.next()
+		await session.commands.submit(request)
+		await queue.refreshAfterSearch()
+		#expect(queue.needsSearchRefresh)
+		#expect(await spy.calls == ["GET queue", "GET queue", "POST command"])
+		response.resume()
+		await submission.value
+		#expect(review.results == [1: .notSent])
+		#expect(review.reply == .none)
+		#expect(queue.items?.isEmpty == true)
+		#expect(!queue.needsSearchRefresh)
+		await queue.refreshAfterSearch()
+		#expect(await spy.calls == ["GET queue", "GET queue", "POST command", "GET queue"])
+	}
+
+	@Test func searchCompletingDuringQueueReconciliationLeavesOutcomeUnknown() async throws {
+		let tick = ManualTick()
+		let spy = CommandSpy(
+			[.pendingPage, .pendingPage, .http(200), .emptyPage, .status("completed"), .pendingPage],
+			pauseAt: 4, pause: tick.wait)
+		let session = try await configured(spy)
+		let queue = MovieQueue.Model(session: session)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let submission = Task {
+			defer { tick.ticks.continuation.finish() }
+			await review.confirm(.remove(.init()), selection: [1])
+		}
+		let response = try await tick.next()
+		await session.commands.submit(request)
+		#expect(queue.needsSearchRefresh)
+		response.resume()
+		await submission.value
+
+		#expect(review.reply == .accepted)
+		#expect(review.results == [1: .unknown])
+		#expect(queue.activityItems?.map(\.id) == [1])
+		#expect(await spy.calls == ["GET queue", "GET queue", "DELETE 1", "GET queue", "POST command", "GET queue"])
+	}
+
 	@Test func duplicateTapAndCancellationDuringSubmissionNeverIssueAnotherWrite() async throws {
 		let tick = ManualTick()
 		let spy = CommandSpy([.status("queued")], pause: tick.wait)
@@ -254,6 +319,82 @@ private struct ManualTick: Sendable {
 		#expect(await spy.calls == ["POST command", "GET 7", "GET 7"])
 	}
 
+	@Test func vanishedRetryTimeoutWakesObservationDespiteRemovedCommand() async throws {
+		let spy = CommandSpy([
+			.queuedMissingSearch, .http(200), .status("queued"), .http(404), .timeout, .status("completed"),
+		])
+		let session = try await configured(spy)
+		let jobs = session.commands
+		let original = jobs.refreshID
+		await jobs.submit(.missingMoviesSearch)
+		let queued = try #require(jobs.jobs[.missingMoviesSearch])
+		await jobs.cancel(queued)
+		await jobs.submit(request)
+		await jobs.observe { throw CancellationError() }
+		let vanished = try #require(jobs.jobs[request])
+		try #require(vanished.state == .vanished && !jobs.needsObservation)
+		let finishedID = try #require(jobs.observationID)
+
+		await jobs.reconcile(vanished)
+		#expect(jobs.jobs[request]?.state == .unavailable)
+		#expect(jobs.refreshID == original)
+		let restartedID = try #require(jobs.observationID)
+		try #require(restartedID != finishedID)
+		await jobs.observe { throw CancellationError() }
+		#expect(jobs.jobs[request]?.state == .completed)
+		#expect(jobs.refreshID != original)
+		#expect(jobs.jobs[.missingMoviesSearch]?.removedFromQueueOnly == true)
+		let calls = await spy.calls
+		#expect(calls.filter { !$0.hasPrefix("GET ") } == ["POST command", "DELETE 8", "POST command"])
+		#expect(calls.filter { $0 == "GET 7" }.count == 3)
+	}
+
+	@Test func resumedObservationTracksRestartedCommandAfterQueueRemoval() async throws {
+		let spy = CommandSpy([.status("queued"), .http(200), .status("started"), .status("completed")])
+		let session = try await configured(spy)
+		let jobs = session.commands
+		let original = jobs.refreshID
+		await jobs.submit(request)
+		let queued = try #require(jobs.jobs[request])
+		await jobs.cancel(queued)
+		let removed = try #require(jobs.jobs[request])
+		#expect(removed.canDismiss && removed.reservesMovies)
+		#expect(!removed.needsObservation && jobs.observationID != nil)
+		await jobs.observe { throw CancellationError() }
+		let running = try #require(jobs.jobs[request])
+		#expect(running.state == .running && running.id == queued.id)
+		#expect(running.reservesMovies && !running.canCancel)
+		#expect(jobs.refreshID == original)
+		await jobs.observe { throw CancellationError() }
+		let completed = try #require(jobs.jobs[request])
+		#expect(completed.state == .completed && !completed.reservesMovies)
+		#expect(jobs.refreshID != original)
+		#expect(jobs.observationID == nil)
+		#expect(await spy.calls == ["POST command", "DELETE 7", "GET 7", "GET 7"])
+	}
+
+	@Test(arguments: [CommandSpy.Reply.status("queued"), .timeout, .http(404)])
+	private func removalOnlyProbesOncePerResume(_ reply: CommandSpy.Reply) async throws {
+		let spy = CommandSpy([.status("queued"), .http(200), reply, .status("cancelled")])
+		let session = try await configured(spy)
+		let jobs = session.commands
+		await jobs.submit(request)
+		let queued = try #require(jobs.jobs[request])
+		await jobs.cancel(queued)
+		await jobs.observe {
+			Issue.record("An inconclusive queue removal probe must not start polling")
+			throw CancellationError()
+		}
+		let removed = try #require(jobs.jobs[request])
+		#expect(removed.canDismiss && removed.reservesMovies && !removed.canCancel)
+		#expect(await spy.calls == ["POST command", "DELETE 7", "GET 7"])
+		await jobs.reconcile(removed)
+		let terminal = try #require(jobs.jobs[request])
+		#expect(terminal.state == .cancelled && !terminal.reservesMovies)
+		#expect(jobs.observationID == nil)
+		#expect(await spy.calls == ["POST command", "DELETE 7", "GET 7", "GET 7"])
+	}
+
 	@Test func lateReadCannotOverrideConfirmedDeletion() async throws {
 		let tick = ManualTick()
 		let spy = CommandSpy([.status("queued"), .status("completed"), .http(200)], pauseAt: 2, pause: tick.wait)
@@ -301,6 +442,29 @@ private struct ManualTick: Sendable {
 		let replacement = try #require(jobs.jobs[request])
 		#expect(replacement.id != queued.id && replacement.canCancel)
 		#expect(await spy.calls == ["POST command", "DELETE 7", "GET 7", "GET 7", "POST command"])
+	}
+
+	@Test func repeatedQueuedReadsAfterMissingCancellationAllowDismissalWithoutReplay() async throws {
+		let spy = CommandSpy([.status("queued"), .timeout, .http(404), .status("queued"), .status("queued")])
+		let session = try await configured(spy)
+		let jobs = session.commands
+		await jobs.submit(request)
+		let queued = try #require(jobs.jobs[request])
+		await jobs.cancel(queued)
+		let vanished = try #require(jobs.jobs[request])
+		#expect(vanished.state == .vanished)
+		await jobs.reconcile(vanished)
+		let stale = try #require(jobs.jobs[request])
+		#expect(stale.state == .cancellationUncertain)
+		await jobs.reconcile(stale)
+		let repeated = try #require(jobs.jobs[request])
+		#expect(repeated.state == .cancellationUncertain)
+		#expect(repeated.canDismiss && !repeated.canCancel)
+		await jobs.cancel(repeated)
+		await jobs.submit(request)
+		jobs.dismiss(repeated)
+		#expect(jobs.jobs[request] == nil)
+		#expect(await spy.calls == ["POST command", "DELETE 7", "GET 7", "GET 7", "GET 7"])
 	}
 
 	@Test func unsuccessfulCompletionDoesNotRefresh() async throws {

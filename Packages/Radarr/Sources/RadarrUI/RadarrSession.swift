@@ -126,28 +126,55 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 		return try await perform(connection, operation)
 	}
 
+	struct ActivityRevision: Equatable {
+		let commands: UUID
+		let localActivity: UUID
+	}
+
+	var activityRevision: ActivityRevision {
+		ActivityRevision(commands: commands.refreshID, localActivity: historyChanges.activityRevision)
+	}
+
+	@ObservationIgnored var mutationCredentialWait: (@Sendable () async -> Void)?
+
 	/// Preserve accepted or uncertain writes even if the initiating view disappeared.
 	func withMutation<Value: Sendable>(
+		activity: ActivityRevision? = nil, isCurrent: @escaping @MainActor @Sendable () -> Bool = { true },
 		_ operation: @escaping @Sendable (RadarrClient) async throws -> Value
 	) async throws -> Value {
 		guard let connection else { throw RadarrError.invalidKey }
-		return try await perform(connection, mutation: true, operation)
+		return try await perform(connection, authorizeWrite: { [weak self] in
+			guard let self, isCurrent() else { return false }
+			return activity == nil || activity == self.activityRevision
+		}, operation)
 	}
 
 	fileprivate func perform<Value: Sendable>(
-		_ record: Connection, mutation: Bool = false, _ operation: @escaping @Sendable (RadarrClient) async throws -> Value
+		_ record: Connection, authorizeWrite: (@MainActor @Sendable () -> Bool)? = nil,
+		_ operation: @escaping @Sendable (RadarrClient) async throws -> Value
 	) async throws -> Value {
 		try Task.checkCancellation()
 		guard let url = URL(string: record.address, encodingInvalidCharacters: false) else { throw RadarrError.invalidURL }
 		let revision = generation
-		let client = try RadarrClient(
+		let wait = authorizeWrite == nil ? nil : mutationCredentialWait
+		var client = try RadarrClient(
 			baseURL: url,
 			apiKey: { [weak self] in
+				await wait?()
 				guard await self?.generation == revision else { throw CancellationError() }
 				return record.secret
 			}, transport: transport)
+		var dispatched = false
+		if let authorizeWrite {
+			client.authorizeWrite = { [weak self] in
+				guard self?.generation == revision, authorizeWrite() else { return false }
+				// RadarrClient hands off to transport in this same MainActor turn.
+				dispatched = true
+				return true
+			}
+		}
 		let id = UUID()
-		let task = Task { try await operation(client) }
+		let task = Task { [client] in try await operation(client) }
 		cancellations[id] = { task.cancel() }
 		defer { cancellations[id] = nil }
 		let result = await withTaskCancellationHandler {
@@ -155,7 +182,11 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 		} onCancel: {
 			task.cancel()
 		}
-		guard revision == generation, mutation || !Task.isCancelled else { throw CancellationError() }
+		guard revision == generation else {
+			if dispatched { throw RadarrWriteError.uncertain }
+			throw CancellationError()
+		}
+		if authorizeWrite == nil { try Task.checkCancellation() }
 		return try result.get()
 	}
 }
