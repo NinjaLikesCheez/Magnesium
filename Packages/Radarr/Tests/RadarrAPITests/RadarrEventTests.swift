@@ -29,6 +29,7 @@ import Testing
 		].joined()
 		let events = try decoder.append(batch)
 		#expect(events == [.connected, .collection, .calendar, .command, .movie])
+		#expect(try decoder.append(frame("tag", "sync")) == [.tag])
 	}
 
 	@Test func rejectedHandshakeDoesNotStartSubscription() {

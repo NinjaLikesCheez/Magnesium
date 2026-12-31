@@ -26,6 +26,24 @@ def rows(name):
 
 
 class ContractShapes:
+    def test_tag_management(self):
+        spec = json.loads(self.spec.read_bytes())
+        for route, name in (("tag", "TagResource"), ("autotagging", "AutoTaggingResource")):
+            self.assert_operation(spec, "get", route, {"200": rows(name)})
+            self.assert_operation(spec, "post", route, {self.create_status: ref(name), **self.not_found}, name)
+            self.assert_operation(spec, "put", route + "/{id}", {self.filter_update_status: ref(name), **self.not_found}, name)
+            self.assert_operation(spec, "delete", route + "/{id}", {"200": None})
+        self.assert_operation(spec, "get", "tag/detail", {"200": rows("TagDetailsResource")})
+        schema = rows("AutoTaggingSpecificationSchema") if self.spec == SPEC else None
+        self.assert_operation(spec, "get", "autotagging/schema", {"200": schema})
+        fields = spec["components"]["schemas"]["TagDetailsResource"]["properties"]
+        fixture = (TOOLS.parent / "Sources/RadarrUI/TagCapture.swift").read_text()
+        details = json.loads(fixture.split('let details = #"""')[1].split('"""#')[0])
+        self.assertTrue(details)
+        for detail in details:
+            self.assertEqual(detail.keys(), fields.keys())
+        self.assertTrue(any(row["indexerIds"] for row in details))
+
     def test_release_grab_contract(self):
         spec = json.loads(self.spec.read_bytes())
         self.assert_operation(spec, "post", "release", self.release_responses, "ReleaseResource")
@@ -102,10 +120,11 @@ class ContractShapes:
         params = op.get("parameters", [])
         self.assertEqual({p["name"]: p["schema"]["type"] for p in params if p["in"] == "query"}, query or {})
         if "{id}" in route:
-            # Both pins describe filter and collection PUT identifiers as strings.
+            # These PUT identifiers are strings in both pins, despite integer resource IDs.
             identifier = next(p for p in params if p["in"] == "path" and p["name"] == "id")
             self.assertTrue(identifier["required"])
-            string_id = method == "put" and route in ("customfilter/{id}", "collection/{id}")
+            string_id = method == "put" and route in (
+                "customfilter/{id}", "collection/{id}", "tag/{id}", "autotagging/{id}")
             self.assertEqual(identifier["schema"], {"type": "string"} if string_id else INT32)
         if body is None:
             self.assertNotIn("requestBody", op)

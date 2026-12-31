@@ -2,7 +2,7 @@ import Foundation
 
 /// Radarr's CustomFilterResource.filters contains open-ended ExpandoObjects.
 /// Retain the entire object, including unrecognized predicates and nested values.
-private enum FilterValue: Codable, Equatable, Sendable {
+enum FilterValue: Codable, Equatable, Sendable {
 	case text(String), flag(Bool), integer(Int), number(Decimal), object([String: FilterValue]), list([FilterValue]), null
 
 	init(from decoder: Decoder) throws {
