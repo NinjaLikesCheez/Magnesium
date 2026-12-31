@@ -29,10 +29,20 @@ import RadarrAPI
 	private let details = NSHashTable<MovieDetail.Model>.weakObjects()
 	private(set) var saving: Set<Int> = []
 	private(set) var fileRevision = UUID()
+	// Local writes can change disk evidence without a socket event, even when the reply is lost.
+	private(set) var diskRevisions: [Int: UUID] = [:]
+
+	func invalidateDisk(_ id: Int) { diskRevisions[id] = UUID() }
+
+	func canManageFiles(_ id: Int, importing owner: UUID? = nil) -> Bool {
+		session?.edits === self && !saving.contains(id) && removal?.selection.contains(id) != true
+			&& session?.commands.importPending(for: id, excluding: owner) != true
+			&& session?.commands.pendingMaintenance(for: id) == nil
+			&& pending[id] == nil && problems[id] == nil && !locationUnverified(id)
+	}
 
 	func reserveFiles(_ id: Int) -> Bool {
-		guard session?.edits === self, removal?.selection.contains(id) != true,
-			pending[id] == nil, problems[id] == nil, !locationUnverified(id) else { return false }
+		guard canManageFiles(id) else { return false }
 		return saving.insert(id).inserted
 	}
 
@@ -40,6 +50,7 @@ import RadarrAPI
 
 	func reconcileFiles(_ id: Int, movie: MovieDetails?, files: [MovieFile]?, deletion: Bool) {
 		guard session?.edits === self else { return }
+		invalidateDisk(id)
 		if let movie { apply(movie) }
 		for detail in details.allObjects where detail.id == id {
 			if let files { detail.files.apply(files) } else { detail.files.retry = UUID() }
@@ -76,7 +87,8 @@ import RadarrAPI
 	func observe(_ detail: MovieDetail.Model) { details.add(detail) }
 
 	func canEdit(_ id: Int) -> Bool {
-		!saving.contains(id) && removal?.selection.contains(id) != true && session?.commands.renamePending(for: id) != true
+		!saving.contains(id) && removal?.selection.contains(id) != true
+			&& session?.commands.blocksMovieEdit(for: id) != true
 	}
 
 	func isRemoving(tmdbID: Int) -> Bool {
@@ -86,7 +98,10 @@ import RadarrAPI
 
 	func invalidateRemoved(_ ids: Set<Int>, replacements: [MovieSummary]) {
 		guard !ids.isEmpty || !replacements.isEmpty else { return }
-		for id in ids { problems[id] = nil }
+		for id in ids {
+			invalidateDisk(id)
+			problems[id] = nil
+		}
 		for list in lists.allObjects { list.invalidateRemoved(ids, replacements: replacements) }
 		for detail in details.allObjects where ids.contains(detail.id) { detail.invalidateRemoved() }
 	}
@@ -166,6 +181,7 @@ import RadarrAPI
 			return false
 		}
 		guard session.edits === self else { return false }
+		if review.changesPath { invalidateDisk(id) }
 		return await reconcile(review, session: session)
 	}
 
@@ -192,6 +208,7 @@ import RadarrAPI
 		}
 		guard session.edits === self else { return result }
 		for entry in review.entries {
+			if entry.changesPath { invalidateDisk(entry.id) }
 			result.outcomes[entry.id] = .pending
 			tracking[entry.id] = result
 			problems[entry.id] = entry.draft.move ? .moving : .uncertain

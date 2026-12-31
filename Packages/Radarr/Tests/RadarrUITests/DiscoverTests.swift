@@ -126,6 +126,22 @@ private actor DiscoverTransport: RadarrTransport {
 		#expect(model.review?.movies.map(\.id) == [4, 5])
 	}
 
+	@Test func pendingLibraryImportBlocksReviewedExclusion() async throws {
+		let model = try await loaded()
+		model.clearSelection()
+		model.toggle(try #require(model.visible.first { $0.id == 1 }))
+		model.beginReview(.exclude)
+		try #require(model.review?.movies.map(\.id) == [1])
+		model.session.libraryImports[Data("/Movies/A".utf8)] = 1
+		await model.submit(.exclude)
+		#expect(await transport.writes.isEmpty)
+		#expect(model.session.exclusions[1] == nil)
+		model.session.libraryImports.removeAll()
+		model.beginReview(.exclude)
+		await model.submit(.exclude)
+		#expect(await transport.writes == [1])
+	}
+
 	@Test func noWriteWithoutMatchingReview() async throws {
 		let model = try await loaded()
 		await model.submit(.exclude)

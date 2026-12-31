@@ -31,6 +31,7 @@ extension MovieFiles {
 		private let session: RadarrSession
 		private let movieRevision: UUID
 		private let filesRevision: UUID
+		private let diskRevision: UUID?
 		let movie: MovieSummary
 		let files: [MovieFile]
 		var selection: Set<Int> = [] {
@@ -67,6 +68,7 @@ extension MovieFiles {
 			self.files = files
 			movieRevision = detail.movie.revision
 			filesRevision = detail.files.revision
+			diskRevision = detail.edits.diskRevisions[movie.id]
 		}
 
 		private static func valid(_ files: [MovieFile], _ movie: Int) -> Bool {
@@ -77,6 +79,7 @@ extension MovieFiles {
 
 		private var current: Bool {
 			session.edits === detail.edits && detail.movie.revision == movieRevision && !detail.removed
+				&& detail.edits.diskRevisions[movie.id] == diskRevision
 				&& detail.files.revision == filesRevision && detail.movie.problem == nil && detail.files.problem == nil
 		}
 

@@ -99,7 +99,7 @@ struct MovieDetail: View {
 					} else {
 						Button("Remove Movie…", role: .destructive) { removal = MovieRemoval.Model(detail: model) }
 							.disabled(model.movie.problem != nil || model.edits.removal != nil)
-							.disabled(session.commands.renamePending(for: id))
+							.disabled(session.commands.blocksMovieEdit(for: id))
 					}
 				}
 			}
@@ -214,7 +214,7 @@ struct MovieDetail: View {
 			if !files.isEmpty, !snapshot.showingCachedFiles {
 				if let manager = MovieFiles.Model(detail: model) {
 					Button("Manage Movie Files", systemImage: "film.stack") { fileManager = manager }
-						.disabled(model.edits.saving.contains(id))
+						.disabled(!model.edits.canManageFiles(id))
 				} else {
 					Text("File management unavailable. Refresh to check again.").foregroundStyle(.secondary)
 				}

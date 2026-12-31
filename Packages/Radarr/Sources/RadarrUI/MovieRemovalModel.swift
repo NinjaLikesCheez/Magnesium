@@ -19,6 +19,11 @@ extension MovieRemoval {
 		var addImportExclusion = false
 		private(set) var pending: Review?
 		private(set) var submitted: Review?
+		private var deletingFolders: [MovieSummary] = []
+
+		func allowsImport(paths: some Collection<Data>) -> Bool {
+			!(busy || uncertain) || MovieSummary.isolatedFromImports(deletingFolders, paths: paths)
+		}
 		private(set) var busy = false
 		private(set) var removed: Set<Int>?
 		private(set) var remaining: [MovieSummary] = []
@@ -66,14 +71,11 @@ extension MovieRemoval {
 		var ready: Bool {
 			guard current, sourceIsCurrent(), let edits, let session = edits.session,
 				edits.removal == nil || edits.removal === self, edits.saving.isDisjoint(with: selection),
-				!selection.contains(where: { session.commands.renamePending(for: $0) }),
+				!selection.contains(where: { session.commands.blocksMovieEdit(for: $0) }),
 				selection.allSatisfy({ edits.pending[$0] == nil && (!deleteFiles || !edits.locationUnverified($0)) }),
 				!selection.isEmpty, selected.count == selection.count, tmdbIDs.count == selection.count, !missingDeletionPath
 			else { return false }
-			guard selected.allSatisfy({ movie in
-				guard let path = movie.path else { return true }
-				return session.libraryImports[Data(path.utf8)] == nil
-			}) else { return false }
+			if deleteFiles, !MovieSummary.isolatedFromImports(selected, paths: session.libraryImports.keys) { return false }
 			return tmdbIDs.allSatisfy {
 				$0 > 0 && Int32(exactly: $0) != nil && !session.hasPendingAddition($0) && session.exclusions[$0] == nil
 			}
@@ -103,6 +105,7 @@ extension MovieRemoval {
 			}
 			busy = true
 			problem = nil
+			deletingFolders = pending.deleteFiles ? selected : []
 			edits.removal = self
 			defer {
 				busy = false
@@ -130,6 +133,8 @@ extension MovieRemoval {
 				return
 			}
 			guard current else { return }
+			// Even an unsuccessful library read cannot rule out a partial deletion.
+			for id in pending.ids { edits.invalidateDisk(id) }
 			rows = rows.filter { pending.ids.contains($0.id) }
 			submitted = pending
 			await reconcile(session, request: pending)

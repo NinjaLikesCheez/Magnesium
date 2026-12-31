@@ -8,7 +8,6 @@ extension ImportInspection {
 		let source: ImportSource
 		let commands: CommandJobs
 		private var revision = UUID()
-		private(set) var checking = false
 		struct Confirmation: Equatable {
 			let revision: UUID
 			let target: DownloadScan
@@ -16,15 +15,21 @@ extension ImportInspection {
 
 		var job: CommandJob? { DownloadScan(source).flatMap { commands.scanJob(for: $0) } }
 		var scan: Confirmation? {
-			guard current, !loading, !checking, !stale, items != nil, job == nil,
-				let target = DownloadScan(source) else { return nil }
+			// Manual inspection uses ImportItem, which can be narrower than the queue's outputPath.
+			guard case .folder = source else { return nil }
+			return reviewSnapshot
+		}
+		var reviewSnapshot: Confirmation? {
+			guard current, !loading, !stale, items != nil, job == nil,
+				let target = DownloadScan(source),
+				!commands.sourceBusy(.init(downloadID: target.downloadClientId, paths: [target.path])) else { return nil }
 			return Confirmation(revision: revision, target: target)
 		}
 
 		func submit(
 			_ review: ReviewedImport, matching snapshot: Confirmation, activity: RadarrSession.ActivityRevision
 		) async {
-			guard !Task.isCancelled, scan == snapshot, review.target == snapshot.target else { return }
+			guard !Task.isCancelled, reviewSnapshot == snapshot, review.target == snapshot.target else { return }
 			revision = UUID()
 			stale = true
 			await commands.submit(.manualImport(review), activity: activity)
@@ -32,23 +37,7 @@ extension ImportInspection {
 
 		func confirm(_ approval: Confirmation) async {
 			guard !Task.isCancelled, scan == approval else { return }
-			checking = true
-			defer { checking = false }
 			let activity = session.activityRevision
-			if case .download(let item) = source {
-				do {
-					let rows = try await session.withClient { try await $0.queueSnapshot() }
-					guard activity == session.activityRevision,
-						let row = rows.first(where: { $0.id == item.id }), row.sameEntry(as: item),
-						DownloadScan(.download(row)) == approval.target else { throw RadarrError.invalidResponse }
-				} catch {
-					guard current, !Task.isCancelled else { return }
-					problem = ConnectionForm.Model.Problem(error)
-					stale = true
-					return
-				}
-			}
-			guard current, !Task.isCancelled, revision == approval.revision, items != nil else { return }
 			revision = UUID()
 			stale = true
 			await commands.submit(.downloadedMoviesScan(approval.target), activity: activity)
@@ -77,7 +66,7 @@ extension ImportInspection {
 		}
 
 		func load() async {
-			guard current, !checking, !Task.isCancelled else { return }
+			guard current, !Task.isCancelled else { return }
 			let token = UUID()
 			revision = token
 			request = token

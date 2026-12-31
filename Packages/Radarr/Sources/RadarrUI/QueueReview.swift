@@ -23,6 +23,7 @@ extension QueueItem {
 	func sameEntry(as row: QueueItem) -> Bool {
 		id == row.id && movieId == row.movieId && matchedID == row.matchedID && added == row.added
 			&& downloadId == row.downloadId && downloadClient == row.downloadClient && title == row.title
+			&& outputPath.map { Data($0.utf8) } == row.outputPath.map { Data($0.utf8) }
 			&& indexer == row.indexer && status == row.status && trackedDownloadState == row.trackedDownloadState
 	}
 }
@@ -33,6 +34,7 @@ extension QueueItem {
 		case ineligible = "Skipped — unavailable for this action"
 		case stale = "Skipped — changed or missing"
 		case notSent = "Not sent"
+		case busy = "Not sent — a download or import operation is unresolved"
 		case unknown = "Queue status unknown"
 		case absent = "No longer shown in the queue"
 		case present = "Still in the queue"
@@ -122,6 +124,19 @@ extension QueueItem {
 		guard !chosen.isEmpty else { return }
 		for row in chosen { results[row.id] = row.supports(action) ? .notSent : .ineligible }
 		guard results.values.contains(.notSent) else { return }
+		let commands = queue.session.commands
+		let removal = CommandJobs.QueueRemoval(rows: chosen.filter { !$0.pendingRelease && results[$0.id] == .notSent })
+		guard commands.reserve(removal) else {
+			for row in chosen where results[row.id] == .notSent { results[row.id] = .busy }
+			return
+		}
+		defer {
+			let unverified = reply == .accepted && removal.rows.contains {
+				submitted.contains($0.id) && results[$0.id] != .absent
+			}
+			let affected: Set<Int> = reply == .accepted || reply == .uncertain ? submitted : []
+			commands.finish(removal, submitted: affected, uncertain: reply == .uncertain || unverified)
+		}
 		await withReview { await submit(action, chosen: chosen, selection: selection) }
 	}
 

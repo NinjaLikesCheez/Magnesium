@@ -68,21 +68,14 @@ actor ImportSpy: RadarrTransport {
 
 	private let download = #"{"id":8,"downloadId":"abc","status":"completed","outputPath":"/Inbox"}"#
 
-	private func queue(_ row: String) -> String {
-		#"{"page":1,"pageSize":50,"totalRecords":1,"records":[\#(row)]}"#
-	}
-
-	@Test(arguments: [true, false])
-	func scanWarnsAboutRecursiveDeletionBeforeSubmitting(fromQueue: Bool) async throws {
+	@Test func scanWarnsAboutRecursiveDeletionBeforeSubmitting() async throws {
 		let spy = ImportSpy([(200, "[]")])
 		let session = try await configured(spy)
-		let item = try JSONDecoder().decode(QueueItem.self, from: Data(download.utf8))
-		let source: ImportSource = fromQueue ? .download(item) : .folder("/A+B & C")
-		let model = ImportInspection.Model(session: session, source: source)
+		let model = ImportInspection.Model(session: session, source: .folder("/A+B & C"))
 		await model.load()
 		let scan = try #require(model.scan)
 		let message = scan.message
-		#expect(message.contains(fromQueue ? "/Inbox" : "/A+B & C"))
+		#expect(message.contains("/A+B & C"))
 		#expect(message.contains("copy, move or replace files"))
 		#expect(message.contains("Preview filters do not limit this scan"))
 		#expect(message.contains("After a successful import, Radarr may recursively delete the source directory"))
@@ -151,60 +144,37 @@ actor ImportSpy: RadarrTransport {
 		#expect(await spy.calls == ["GET manualimport"])
 	}
 
-	@Test(arguments: [true, false])
-	func activityDuringCredentialPreventsScan(fromQueue: Bool) async throws {
-		let spy = ImportSpy([(200, "[]"), (200, queue(download))])
+	@Test func activityDuringCredentialPreventsScan() async throws {
+		let spy = ImportSpy([(200, "[]")])
 		let session = try await configured(spy)
-		let item = try JSONDecoder().decode(QueueItem.self, from: Data(download.utf8))
-		let source: ImportSource = fromQueue ? .download(item) : .folder("/Inbox")
-		let model = ImportInspection.Model(session: session, source: source)
+		let model = ImportInspection.Model(session: session, source: .folder("/Inbox"))
 		await model.load()
 		let approval = try #require(model.scan)
 		try await revokeDuringCredential(session, event: .queue) { await model.confirm(approval) }
 		#expect(model.stale)
 		#expect(model.job == nil)
-		#expect(await spy.calls == (fromQueue ? ["GET manualimport", "GET queue"] : ["GET manualimport"]))
+		#expect(await spy.calls == ["GET manualimport"])
 	}
 
-	@Test func queueEventDuringTargetCheckPreventsScan() async throws {
+	@Test(arguments: ["[]", #"[{"path":"/Inbox/Film/A.mkv","downloadId":"abc"}]"#])
+	func queueOutputIsNotProofOfInspectedScope(_ rows: String) async throws {
 		let item = try JSONDecoder().decode(QueueItem.self, from: Data(download.utf8))
-		let spy = ImportSpy([(200, "[]"), (200, queue(download))])
+		let spy = ImportSpy([(200, rows), (0, "")])
 		let session = try await configured(spy)
 		let model = ImportInspection.Model(session: session, source: .download(item))
 		await model.load()
-		let scan = try #require(model.scan)
-		let tick = ManualTick()
-		await spy.suspendNext("GET queue", tick: tick)
-		let submission = Task {
-			defer { tick.ticks.continuation.finish() }
-			await model.confirm(scan)
-		}
-		let response = try await tick.next()
-		session.recordActivity(.queue)
-		response.resume()
-		await submission.value
-		#expect(model.stale && model.job == nil)
-		#expect(await spy.calls == ["GET manualimport", "GET queue"])
-	}
-
-	@Test func changedQueueTargetPreventsScan() async throws {
-		let changed = download.replacingOccurrences(of: "/Inbox", with: "/Elsewhere")
-		let spy = ImportSpy([(200, rejected), (200, queue(changed))])
-		let session = try await configured(spy)
-		let item = try JSONDecoder().decode(QueueItem.self, from: Data(download.utf8))
-		let model = ImportInspection.Model(session: session, source: .download(item))
-		await model.load()
-		let scan = try #require(model.scan)
-		await model.confirm(scan)
-		#expect(model.stale)
-		#expect(await spy.calls == ["GET manualimport", "GET queue"])
+		#expect(model.scan == nil)
+		#expect((ManualReview(model) != nil) == (rows != "[]"))
+		let target = try #require(DownloadScan(.download(item)))
+		await session.commands.submit(.downloadedMoviesScan(target))
+		#expect(model.job == nil)
+		#expect(await spy.calls == ["GET manualimport"])
 	}
 
 	@Test func interruptedDownloadScanIsNotReplayed() async throws {
-		let spy = ImportSpy([(200, rejected), (200, queue(download)), (0, ""), (200, "[]")])
+		let spy = ImportSpy([(200, rejected), (0, ""), (200, "[]")])
 		let session = try await configured(spy)
-		let item = try JSONDecoder().decode(QueueItem.self, from: Data(download.utf8))
-		let model = ImportInspection.Model(session: session, source: .download(item))
+		let model = ImportInspection.Model(session: session, source: .folder("/Inbox"))
 		await model.load()
 		let scan = try #require(model.scan)
 		await model.confirm(scan)
@@ -217,9 +187,9 @@ actor ImportSpy: RadarrTransport {
 		let body = try #require(await spy.bodies.first)
 		let payload = try JSONDecoder().decode([String: String].self, from: body)
 		#expect(payload == [
-			"name": "DownloadedMoviesScan", "path": "/Inbox", "downloadClientId": "abc", "importMode": "auto",
+			"name": "DownloadedMoviesScan", "path": "/Inbox", "importMode": "auto",
 		])
-		#expect(await spy.calls == ["GET manualimport", "GET queue", "POST command", "GET manualimport"])
+		#expect(await spy.calls == ["GET manualimport", "POST command", "GET manualimport"])
 	}
 
 	@Test func folderScanTracksOnlyItsOwnPath() async throws {
