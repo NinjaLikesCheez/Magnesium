@@ -91,15 +91,34 @@ extension CollectionsScreen {
 			}
 		}
 
-		func save(_ plan: CollectionPlan) async {
+		struct Review: Sendable {
+			let plan: CollectionPlan
+			let snapshot: CollectionSnapshot
+			let targets: CollectionPlan.Targets
+			let generation: UUID?
+			let activity: RadarrSession.ActivityRevision?
+		}
+
+		func review(_ plan: CollectionPlan, in snapshot: CollectionSnapshot) -> Review {
+			Review(plan: plan, snapshot: snapshot, targets: plan.targets(in: snapshot),
+				generation: session?.generation, activity: session?.activityRevision)
+		}
+
+		func save(_ review: Review) async {
 			guard canChangeCollections else { return }
-			await submit(plan)
+			await submit(review)
 			if pending != nil { await reload() }
 		}
 
-		private func submit(_ plan: CollectionPlan) async {
+		private func submit(_ review: Review) async {
 			guard let session, !Task.isCancelled, let snapshot else { return }
-			let reviewed = plan.targets(in: snapshot)
+			let plan = review.plan
+			let reviewed = review.targets
+			guard reviewed.complete else { problem = .incomplete; return }
+			guard review.generation == session.generation, let activity = review.activity,
+				activity == session.activityRevision, plan.targets(in: snapshot) == reviewed,
+				plan.items.allSatisfy({ snapshot.collection($0.tmdbId) == $0 })
+			else { problem = .changed; return }
 			guard !plan.matches(snapshot, targets: reviewed) else { return }
 			guard session.edits.reserveCollectionMovies(Set(reviewed.movieIDs.values)) else {
 				problem = .busy
@@ -120,17 +139,22 @@ extension CollectionsScreen {
 					return try await (current, options)
 				}
 				guard self.session != nil, !Task.isCancelled else { return }
+				guard activity == session.activityRevision else { problem = .changed; return }
 				self.snapshot = current
 				guard plan.items.allSatisfy({ current.collection($0.tmdbId) == $0 }), options.permits(plan),
-					plan.targets(in: current) == reviewed, current.candidates(plan) == snapshot.candidates(plan)
+					plan.targets(in: current) == reviewed, current.candidates(plan) == review.snapshot.candidates(plan)
 				else { problem = .changed; return }
 				pending = plan
-				try await session.withMutation { try await $0.updateCollections(plan.items, changes: plan.changes) }
+				try await session.withMutation(activity: activity) {
+					try await $0.updateCollections(plan.items, changes: plan.changes)
+				}
 			} catch {
 				guard self.session != nil else { return }
 				if !(error is RadarrWriteError) {
 					pending = nil
-					if !Task.isCancelled { problem = Problem(error) }
+					if !Task.isCancelled {
+						problem = activity == session.activityRevision ? Problem(error) : .changed
+					}
 					return
 				}
 			}
@@ -140,12 +164,13 @@ extension CollectionsScreen {
 
 extension CollectionsScreen.Model {
 	@CasePathable enum Problem: VisualError, Identifiable {
-		case changed, unavailable, unsupported, rejected, metadata, busy
+		case changed, unavailable, unsupported, rejected, metadata, busy, incomplete
 		var id: Self { self }
 		var title: String { "Radarr Collections" }
 		var systemName: String { "exclamationmark.triangle" }
 		var subtitle: String {
 			switch self {
+			case .incomplete: "Reload collections to verify existing movies, or leave movie monitoring unchanged."
 			case .busy: "A movie edit is still pending. Check its status before saving the collection policy."
 			case .changed: "Collections or options changed. Reopen the policy and review the new values."
 			case .unavailable: "Couldn’t load data. Check your connection and try again."
