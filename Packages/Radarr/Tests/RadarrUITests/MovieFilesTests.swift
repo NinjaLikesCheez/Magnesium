@@ -15,6 +15,8 @@ private actor FileServer: RadarrTransport {
 	var edition = "Original"
 	var failNextRead = false
 	func replace() { ids[0] = 45 }
+	private var readHook: (@MainActor @Sendable () -> Void)?
+	func onFileReadAfterWrite(_ action: @escaping @MainActor @Sendable () -> Void) { readHook = action }
 
 	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
 		let url = try #require(request.url)
@@ -32,6 +34,10 @@ private actor FileServer: RadarrTransport {
 			let monitored = !bulkConflict || ids.contains(31)
 			body = #"{"id":7,"title":"Harbor","tmdbId":70,"monitored":\#(monitored),"hasFile":true}"#
 		case ("GET", "/api/v3/moviefile"):
+			if !writes.isEmpty, let hook = readHook {
+				readHook = nil
+				await hook()
+			}
 			#expect(url.query == "movieId=7")
 			if failNextRead { failNextRead = false; throw URLError(.timedOut) }
 			body = "[" + files.joined(separator: ",") + "]"
@@ -122,6 +128,35 @@ private actor FileServer: RadarrTransport {
 		await model.confirmDeletion()
 		#expect(model.problem == .stale)
 		#expect(await server.writes.isEmpty)
+	}
+
+	@Test(arguments: [false, true], [false, true])
+	func supersededReadBackCannotVerifyDeletion(diskChanged: Bool, recheck: Bool) async throws {
+		let server = FileServer()
+		let (detail, model) = try await manager(server)
+		let session = try #require(detail.edits.session)
+		model.selection = [32]
+		model.reviewDeletion()
+		if recheck {
+			await model.confirmDeletion()
+			try #require(model.outcomes == [32: .absent])
+		}
+		let original = model.files
+		await server.onFileReadAfterWrite {
+			if diskChanged {
+				session.edits.reconcileFiles(7, movie: nil, files: original, deletion: false)
+			} else {
+				session.recordActivity(.movie)
+			}
+		}
+		if recheck { await model.check() } else { await model.confirmDeletion() }
+		#expect(model.outcomes == [32: .unknown])
+		#expect(model.monitoring == "Monitoring not verified")
+		if diskChanged || !recheck { #expect(detail.files.value?.compactMap(\.id) == [31, 32, 33]) }
+		await model.check()
+		#expect(model.outcomes == [32: .absent])
+		#expect(model.monitoring == "Monitored")
+		#expect(await server.writes == ["DELETE /api/v3/moviefile/32"])
 	}
 
 	@Test func replacedFileBlocksCorrection() async throws {

@@ -362,6 +362,12 @@ private actor DiscoverTransport: RadarrTransport {
 		}
 		await reopened.checkPending()
 		#expect(reopened.results[3] == (action == .exclude ? .excluded : .owned))
+		await writer.checkPending()
+		#expect(writer.results[3] == reopened.results[3])
+		#expect(!writer.pending && writer.problem == nil)
+		#expect(writer.selected.isEmpty)
+		writer.beginReview(action)
+		await writer.submit(action, settings: form)
 		#expect(await transport.writes == [3])
 	}
 
@@ -458,7 +464,8 @@ private actor DiscoverTransport: RadarrTransport {
 		let model = try await loaded()
 		let key = Data("/Films/Island".utf8)
 		model.session.libraryImports[key] = 3
-		model.session.additions[3] = .uncertain
+		let attempt = model.session.additions.reserve(3)
+		model.session.additions.markUncertain(3, attempt: attempt)
 		await transport.own(3)
 		let reader = Discover.Model(session: model.session)
 		await reader.checkPending()
