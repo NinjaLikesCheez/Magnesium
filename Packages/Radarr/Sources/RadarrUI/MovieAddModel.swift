@@ -3,11 +3,47 @@ import Foundation
 import Observation
 import RadarrAPI
 
+extension RadarrSession {
+	// Models can retain the same attempt after another reader confirms it. Never reuse
+	// its identity for a later write, even if the TMDB ID and phase are identical.
+	@MainActor struct MovieReservations {
+		enum Confirmation { case owned(Int), excluded }
+		@Observable @MainActor final class Attempt {
+			fileprivate(set) var phase = Addition.submitting
+			fileprivate(set) var confirmation: Confirmation?
+		}
+
+		private(set) var attempts: [Int: Attempt] = [:]
+		subscript(id: Int) -> Addition? { attempts[id]?.phase }
+		func pending(_ id: Int) -> Attempt? { self[id] == .uncertain ? attempts[id] : nil }
+
+		mutating func reserve(_ id: Int) -> Attempt {
+			let attempt = Attempt()
+			attempts[id] = attempt
+			return attempt
+		}
+
+		mutating func markUncertain(_ id: Int, attempt: Attempt) {
+			guard attempts[id] === attempt else { return }
+			attempt.phase = .uncertain
+		}
+
+		mutating func release(_ id: Int, attempt: Attempt, confirmation: Confirmation? = nil) {
+			guard attempts[id] === attempt, confirmation != nil || attempt.phase == .submitting else { return }
+			attempt.confirmation = confirmation
+			attempts[id] = nil
+		}
+
+		mutating func removeAll() { self = Self() }
+	}
+}
+
 extension MovieAdd {
 	@Observable @MainActor final class Model {
 		let session: RadarrSession
 		let movie: LookupMovie
 		private let generation: UUID
+		private(set) var pendingAttempt: RadarrSession.MovieReservations.Attempt?
 		private(set) var choices: MovieAddChoices?
 		private(set) var savedID: Int?
 		private(set) var busy = false
@@ -23,9 +59,10 @@ extension MovieAdd {
 			self.session = session
 			self.movie = movie
 			generation = session.generation
+			pendingAttempt = session.additions.pending(movie.id)
 		}
 
-		var uncertain: Bool { session.additions[movie.tmdbId] == .uncertain }
+		var uncertain: Bool { current && (pendingAttempt != nil || session.additions[movie.id] == .uncertain) }
 		var submitting: Bool { session.additions[movie.tmdbId] == .submitting }
 		var folder: RootFolder? { root.flatMap { session.rootFolders.resolve($0) } }
 		private var current: Bool { session.generation == generation && savedID == nil }
@@ -88,10 +125,10 @@ extension MovieAdd {
 			problem = nil
 			let id = movie.tmdbId
 			// Reserve before the first suspension so two open forms cannot both pass preflight.
-			session.additions[id] = .submitting
+			let attempt = session.additions.reserve(id)
 			defer {
 				busy = false
-				if generation == session.generation, submitting { session.additions[id] = nil }
+				if generation == session.generation { session.additions.release(id, attempt: attempt) }
 			}
 			do {
 				if let existing = try await session.withClient({ try await $0.libraryMovie(tmdbId: id) }) {
@@ -118,13 +155,13 @@ extension MovieAdd {
 					problem = .stale
 					return
 				}
-				await write(validated, profile: profile.id)
+				await write(validated, profile: profile.id, attempt: attempt)
 			} catch {
 				if current, !Task.isCancelled { problem = Problem(error) }
 			}
 		}
 
-		private func write(_ folder: RootFolder, profile: Int) async {
+		private func write(_ folder: RootFolder, profile: Int, attempt: RadarrSession.MovieReservations.Attempt) async {
 			let id = movie.tmdbId
 			let options = MovieAddOptions(availability: availability, monitor: monitor, searchForMovie: search)
 			let ids = Set(tags.map(\.id))
@@ -137,27 +174,40 @@ extension MovieAdd {
 			} catch {
 				guard current else { return }
 				let ambiguous = error is RadarrWriteError
-				if ambiguous { session.additions[id] = .uncertain }
+				if ambiguous {
+					pendingAttempt = attempt
+					session.additions.markUncertain(id, attempt: attempt)
+				}
 				// A duplicate can arrive between the existence check and Radarr's validator.
 				if ambiguous || error as? RadarrError == .validation || error as? RadarrError == .http(409) {
-					await reconcile()
+					await reconcile(attempt)
 				} else if !Task.isCancelled { problem = Problem(error) }
 			}
 		}
 
 		func checkLibrary() async {
-			guard current, !busy, uncertain else { return }
+			guard current, !busy, !Task.isCancelled, !submitting, session.exclusions[movie.id] == nil else { return }
+			guard let attempt = session.additions.pending(movie.id) else {
+				if case .owned(let id) = pendingAttempt?.confirmation {
+					savedID = id
+					problem = nil
+					pendingAttempt = nil
+				}
+				return
+			}
+			pendingAttempt = attempt
 			busy = true
 			defer { busy = false }
-			await reconcile()
+			await reconcile(attempt)
 		}
 
-		private func reconcile() async {
+		private func reconcile(_ attempt: RadarrSession.MovieReservations.Attempt) async {
 			let id = movie.tmdbId
 			let saved = try? await session.withClient { try await $0.libraryMovie(tmdbId: id) }
-			guard current else { return }
-			if let saved {
-				session.additions[id] = nil
+			guard current, session.additions.attempts[id] === attempt else { return }
+			if let saved, !Task.isCancelled {
+				session.additions.release(id, attempt: attempt, confirmation: .owned(saved.id))
+				pendingAttempt = nil
 				problem = nil
 				savedID = saved.id
 			} else {
