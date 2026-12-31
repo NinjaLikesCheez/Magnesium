@@ -30,10 +30,12 @@ extension MovieQueue {
 		private let pageSize: Int
 		private var request: UUID?
 		private var searchRevision: UUID?
+		private var pendingActivity: UUID?
 		private(set) var items: [QueueItem]?
 		private(set) var nextPage: Int?
 		private(set) var failedPage: Int?
 		var loading: Bool { request != nil }
+		var current: Bool { generation == session.generation && !Task.isCancelled }
 		private(set) var selectedItem: QueueItem?
 		var selected: Int? {
 			didSet {
@@ -52,14 +54,30 @@ extension MovieQueue {
 
 		var needsSearchRefresh: Bool { searchRevision != session.commands.refreshID }
 
+		var activityItems: [QueueItem]? {
+			guard current, !loading, failedPage == nil, !needsSearchRefresh,
+				pendingActivity == nil else { return nil }
+			return items
+		}
+
+		// Invalidate synchronously, before the writer starts its concurrent read-back.
+		func invalidateActivity() {
+			pendingActivity = UUID()
+			request = nil
+			failedPage = 1
+		}
+
 		func refreshAfterSearch() async {
 			guard needsSearchRefresh else { return }
 			await load()
 		}
 
 		func load(page: Int = 1) async {
-			guard !Task.isCancelled, generation == session.generation,
-				page == 1 || (page == nextPage && !needsSearchRefresh) else { return }
+			guard current,
+				page == 1 || (page == nextPage && !needsSearchRefresh && pendingActivity == nil)
+			else {
+				return
+			}
 			session.historyChanges.queue = self
 			let token = UUID()
 			let revision = session.commands.refreshID
@@ -115,17 +133,26 @@ extension MovieQueue {
 					selectedItem = rows.first { $0.id == selected } ?? (more ? selectedItem : nil)
 				}
 				failedPage = nil
+				pendingActivity = nil
 				problem = nil
 			} catch {
 				guard request == token, generation == session.generation, !Task.isCancelled else { return }
-				failedPage = rebuilding ? 1 : page
-				if page == 1 { searchRevision = revision }
-				if let failure = error as? RadarrError, failure == .http(404) || failure == .http(405) {
-					problem = .unsupported
-				} else {
-					problem = ConnectionForm.Model.Problem(error)
-				}
+				recordFailure(error, page: rebuilding ? 1 : page, revision: page == 1 ? revision : nil)
+			}
+		}
+
+		private func recordFailure(_ error: any Error, page: Int, revision: UUID?) {
+			failedPage = page
+			if let revision { searchRevision = revision }
+			if let failure = error as? RadarrError, failure == .http(404) || failure == .http(405) {
+				problem = .unsupported
+			} else {
+				problem = ConnectionForm.Model.Problem(error)
 			}
 		}
 	}
+}
+
+extension QueueItem {
+	var pendingRelease: Bool { status == "delay" || status == "downloadClientUnavailable" }
 }

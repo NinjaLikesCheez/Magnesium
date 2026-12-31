@@ -8,6 +8,11 @@ import RadarrAPI
 	var outcomes: [Int: Outcome] = [:]
 	var revision = UUID()
 	@ObservationIgnored weak var queue: MovieQueue.Model?
+
+	func invalidateActivity() {
+		revision = UUID()
+		queue?.invalidateActivity()
+	}
 }
 
 extension MovieHistory {
@@ -145,7 +150,7 @@ extension MovieHistory {
 				return
 			}
 			guard generation == session.generation else { return }
-			changes.revision = UUID()
+			changes.invalidateActivity()
 			// An unopened queue has no cache and loads on its first appearance.
 			let activeQueue = changes.queue
 			async let queue: Void? = activeQueue?.load()
