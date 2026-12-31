@@ -49,11 +49,12 @@ private actor SettingsServer: RadarrTransport {
 
 	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
 		let url = try #require(request.url)
-		if url.lastPathComponent == "status" { return try await Probe().send(request) }
+		if url.lastPathComponent == "status" { return try await Probe(basePath: "").send(request) }
 		let body: String
 		var status = 200
 		switch (request.httpMethod, url.lastPathComponent) {
 		case ("GET", "7"): body = movie
+		case ("POST", "command"): throw URLError(.timedOut)
 		case ("GET", "folder"): body = #"{"folder":"\#(folder)"}"#
 		case ("GET", "movie"): body = "[\(movie)]"
 		case ("GET", "moviefile"):
@@ -133,6 +134,72 @@ private actor SettingsServer: RadarrTransport {
 		draft.move = move
 		let review = try #require(settings.review(draft))
 		return (detail, review)
+	}
+
+	@Test(arguments: [false, true]) func moveExpiresDiskEvidenceWithoutActivity(_ loseReply: Bool) async throws {
+		let server = SettingsServer()
+		let (detail, move) = try await setup(server, move: true)
+		let session = try #require(detail.edits.session)
+		let activity = session.activityRevision
+		if loseReply { await server.lose() }
+		await detail.edits.submit(move)
+		try #require(await server.writes == 1)
+		#expect(Set(session.edits.diskRevisions.keys) == [7])
+		await server.finish(success: true)
+		await detail.edits.check(7)
+		#expect(detail.edits.pending[7] == nil)
+		#expect(session.activityRevision == activity)
+		#expect(Set(session.edits.diskRevisions.keys) == [7])
+	}
+
+	private func manualImport() throws -> CommandRequest {
+		let json = #"""
+		{"path":"/Inbox/B","size":12,"movieId":7,"movie":{"id":7},"indexerFlags":0,
+		"quality":{"quality":{"id":7,"name":"HD"}},"languages":[{"id":1,"name":"English"}],"rejections":[]}
+		"""#
+		let row = try JSONDecoder().decode(ImportCandidate.self, from: Data(json.utf8))
+		var edit = ImportEdit(row)
+		edit.included = true
+		let target = try #require(DownloadScan(.folder("/Inbox")))
+		let review = try #require(ReviewedImport(
+			revision: UUID(), target: target, mode: .move, edits: [edit], rows: [row], previous: [7: 11]))
+		return .manualImport(review)
+	}
+
+	@Test func lostImportReplyBlocksOpenMoveUntilAcknowledged() async throws {
+		let server = SettingsServer()
+		let (detail, move) = try await setup(server, move: true)
+		let session = try #require(detail.edits.session)
+		let request = try manualImport()
+		await session.commands.submit(request)
+		let job = try #require(session.commands.jobs[request])
+		try #require(job.state == .submissionUncertain)
+		let saved = await detail.edits.submit(move)
+		#expect(!saved)
+		#expect(await server.writes == 0)
+		session.commands.dismiss(job)
+		#expect(detail.edits.canEdit(7))
+	}
+
+	@Test func moveAwaitingCredentialsBlocksReviewedImport() async throws {
+		let server = SettingsServer()
+		let (detail, move) = try await setup(server, move: true)
+		let session = try #require(detail.edits.session)
+		let request = try manualImport()
+		let gate = ManualTick()
+		session.mutationCredentialWait = { await gate.wait() }
+		let task = Task {
+			defer { gate.ticks.continuation.finish() }
+			await detail.edits.submit(move)
+		}
+		let credential = try await gate.next()
+		session.mutationCredentialWait = nil
+		await session.commands.submit(request)
+		#expect(session.commands.jobs[request] == nil)
+		credential.resume()
+		for await subsequent in gate.ticks.stream { subsequent.resume() }
+		await task.value
+		#expect(await server.writes == 1)
 	}
 
 	@Test func unchangedPathSuppressesMoveEvenWithStaleToggle() async throws {
@@ -259,7 +326,8 @@ private actor SettingsServer: RadarrTransport {
 		let server = SettingsServer()
 		let (detail, review) = try await setup(server)
 		await server.changeTags()
-		await detail.edits.submit(review)
+		let saved = await detail.edits.submit(review)
+		#expect(!saved)
 		#expect(await server.writes == 0)
 		#expect(detail.edits.problems[7] == .conflict)
 		#expect(detail.movie.value?.metadata.tags?.isEmpty == true)
