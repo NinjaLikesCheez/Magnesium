@@ -62,7 +62,7 @@ struct ProviderChecks: View {
 		@ViewBuilder private var controls: some View {
 			@Bindable var model = model
 			Section {
-				Picker("Provider", selection: Binding(get: { model.original?.id }, set: model.select)) {
+				Picker("Provider", selection: Binding(get: { model.original?.id }, set: { model.select($0) })) {
 					Text("Choose a provider").tag(nil as Int?)
 					ForEach(model.rows, id: \.id) { row in
 						Text(verbatim: row.name).tag(Optional(row.id))
