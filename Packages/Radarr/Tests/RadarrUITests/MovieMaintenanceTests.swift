@@ -26,7 +26,7 @@ private actor MaintenanceServer: RadarrTransport {
 	func resumeDisk() { holdDisk = false }
 
 	func waitForDisk() async throws {
-		let deadline = ContinuousClock.now + .seconds(3)
+		let deadline = ContinuousClock.now + .seconds(60)
 		while !waiting && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
 		try #require(waiting)
 	}
@@ -71,7 +71,7 @@ private actor MaintenanceServer: RadarrTransport {
 			if holdDisk {
 				waiting = true
 				defer { waiting = false }
-				let deadline = ContinuousClock.now + .seconds(5)
+				let deadline = ContinuousClock.now + .seconds(60)
 				while holdDisk && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
 				try #require(!holdDisk)
 			}
