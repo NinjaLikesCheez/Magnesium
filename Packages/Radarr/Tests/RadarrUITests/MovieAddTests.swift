@@ -9,6 +9,9 @@ private actor AddTransport: RadarrTransport {
 	private var scenario = Scenario.normal
 	private(set) var writes = 0
 	func set(_ next: Scenario) { scenario = next }
+	private var holdPositive = false
+	private(set) var waiting = false
+	func hold(_ value: Bool) { holdPositive = value }
 
 	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
 		let url = try #require(request.url)
@@ -29,6 +32,13 @@ private actor AddTransport: RadarrTransport {
 			#expect(url.query == "tmdbId=42")
 			let visible = scenario == .existing || (writes > 0 && (scenario == .conflict || scenario == .lost))
 			body = visible ? "[\(saved)]" : "[]"
+			if visible, holdPositive, !waiting {
+				waiting = true
+				defer { waiting = false }
+				let deadline = ContinuousClock.now + .seconds(5)
+				while holdPositive, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+				#expect(!holdPositive)
+			}
 		default:
 			Issue.record("Unexpected endpoint")
 			throw RadarrError.invalidURL
@@ -95,7 +105,46 @@ private actor AddTransport: RadarrTransport {
 		await transport.set(.existing)
 		await reopened.checkLibrary()
 		#expect(reopened.savedID == 91)
+		#expect(!model.canAdd)
+		await model.checkLibrary()
+		#expect(model.savedID == 91)
+		#expect(model.problem == nil)
 		#expect(await transport.writes == 1)
+	}
+
+	@Test(arguments: [false, true])
+	func lateLibraryMatchCannotReleaseReplacementAdd(explicitCheck: Bool) async throws {
+		let original = try await form()
+		let replacement = try #require(original.forSelection(original.movie))
+		if explicitCheck {
+			await transport.set(.delayed)
+			await original.submit()
+		}
+		await transport.set(.lost)
+		await transport.hold(true)
+		let read = Task {
+			if explicitCheck { await original.checkLibrary() } else { await original.submit() }
+		}
+		let deadline = ContinuousClock.now + .seconds(2)
+		while !(await transport.waiting), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+		guard await transport.waiting else {
+			await transport.hold(false)
+			await read.value
+			Issue.record("Expected a suspended library match")
+			return
+		}
+		let checker = Discover.Model(session: original.session)
+		await checker.checkPending()
+		#expect(checker.results[42] == .owned)
+		await transport.set(.delayed) // Removed after confirmation; the next POST also loses its reply.
+		await replacement.submit()
+		#expect(replacement.uncertain)
+		await transport.hold(false)
+		await read.value
+		#expect(original.savedID == nil)
+		#expect(original.session.additions[42] == .uncertain)
+		await replacement.submit()
+		#expect(await transport.writes == 2)
 	}
 
 	@Test func noCollectionOrReplacedConnectionCannotSubmit() async throws {

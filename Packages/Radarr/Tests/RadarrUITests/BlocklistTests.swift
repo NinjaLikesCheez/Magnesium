@@ -57,6 +57,28 @@ private actor BlocklistTransport: RadarrTransport {
 		return MovieBlocklist.Model(session: session, movieID: movieID, pageSize: 2)
 	}
 
+	@Test(.timeLimit(.minutes(1)), arguments: [MovieBlocklist.Scope.one(9), .selected, .all])
+	func changedAtCredentialsIsNotSent(scope: MovieBlocklist.Scope) async throws {
+		let transport = BlocklistTransport([page([dawn]), page([dawn])])
+		let list = try await model(transport)
+		await list.load()
+		list.toggle(9)
+		let review = try #require(list.review(scope))
+		let changes = list.session.blocklistChanges
+		let replacement = UUID()
+		list.session.mutationCredentialWait = {
+			await MainActor.run { changes.revision = replacement }
+		}
+		defer { list.session.mutationCredentialWait = nil }
+		await list.confirm(review)
+		#expect(changes.revision == replacement)
+		#expect(await transport.writes.isEmpty)
+		#expect(list.changed && list.stale)
+		#expect(!list.busy && !list.uncertain)
+		#expect(list.requestedCount == 0 && list.remaining == nil)
+		#expect(list.problem == nil)
+	}
+
 	@Test func filteredSelectionAndPartialBulkReadBack() async throws {
 		let initial = [page([dawn, other], total: 3), page([harbor], number: 2, total: 3)]
 		let transport = BlocklistTransport(initial + initial + [page([other, harbor])])

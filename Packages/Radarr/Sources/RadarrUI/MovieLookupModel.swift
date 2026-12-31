@@ -58,10 +58,13 @@ extension MovieLookup {
 			do {
 				if let selection {
 					// An ID lookup can return id=0 even when the movie is already in this installation.
+					let attempt = session.additions.pending(selection.tmdbId)
 					let match = try await session.withClient { try await $0.libraryMovie(tmdbId: selection.tmdbId) }
 					guard current(token) else { return }
 					self.selection = nil
-					if let match { session.reconcileAddition(selection.tmdbId, path: match.path) }
+					if let match, let attempt {
+						session.reconcileAddition(selection.tmdbId, attempt: attempt, saved: match)
+					}
 					destination = match.map { .detail($0.id) } ?? .preview(selection)
 				} else {
 					// A partially typed TMDB number can also be a valid ID.

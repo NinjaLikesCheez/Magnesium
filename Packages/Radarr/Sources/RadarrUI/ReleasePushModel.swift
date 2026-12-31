@@ -173,15 +173,15 @@ extension ReleasePush {
 			let selection = attempt.selection
 			let queue = session.historyChanges.queue ?? MovieQueue.Model(session: session)
 			let history = MovieHistory.Model(session: session, movieID: selection.movieID)
-			async let refresh: Void = queue.load()
+			async let refresh = queue.refreshActivity()
 			await history.load()
-			await refresh
+			let receipt = await refresh
 			guard current, !Task.isCancelled else { return }
 			// PUSH- plus downloadUrl isn't unique for magnets. Similar activity never proves acceptance.
 			attempt.historyMatch = history.stale ? nil : history.items?.contains {
 				$0.eventType == "grabbed" && $0.movieId == selection.movieID && $0.sourceTitle == selection.title
 			}
-			attempt.queueMatch = queue.activityItems?.contains {
+			attempt.queueMatch = queue.activityItems(for: receipt)?.contains {
 				!$0.pendingRelease && $0.matchedID == selection.movieID && $0.title == selection.title
 			}
 		}

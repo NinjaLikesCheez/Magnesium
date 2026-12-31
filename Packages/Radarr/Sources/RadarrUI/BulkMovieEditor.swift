@@ -24,12 +24,12 @@ struct BulkMovieEditor: View {
 				ProgressView("Checking changes with Radarr…")
 			} else if let problem {
 				ErrorPanelCard(error: problem, primaryButtonTitle: "Reload Selection") {
-					draft = .init()
 					refresh = UUID()
 				}
 				Section("Check your selection or cancel and select again") {
 					ForEach(library.bulkSelection.keys.sorted(), id: \.self) { id in
 						Text(library.bulkSelection[id]?.displayTitle ?? "Unavailable").privacySensitive()
+						MovieEditError(id: id, edits: library.edits)
 					}
 				}
 			} else if let review {
@@ -78,19 +78,28 @@ struct BulkMovieEditor: View {
 		}
 	}
 
+	static func accept(_ outcome: MovieEdits.BulkResult, library: Movies.Model) -> MovieEdits.BulkResult? {
+		guard outcome.submitted else { return nil }
+		library.bulkSelection.removeAll()
+		return outcome
+	}
+
 	private func save(_ proposal: BulkMovieEdit.Review) {
 		guard !saving, result == nil else { return }
 		saving = true
 		Task {
 			let outcome = await library.edits.submitBulk(proposal)
-			result = outcome
-			if outcome.submitted { library.bulkSelection.removeAll() }
+			result = Self.accept(outcome, library: library)
+			if result == nil {
+				review = nil
+				problem = proposal.entries.compactMap { library.edits.problems[$0.id] }.first ?? .conflict
+			}
 			saving = false
 		}
 	}
 
 	private func results(_ proposal: BulkMovieEdit.Review, result: MovieEdits.BulkResult) -> some View {
-		Section(result.submitted ? "Verification" : "Not saved. Check the selection before editing again.") {
+		Section("Verification") {
 			ForEach(proposal.entries, id: \.id) { entry in
 				VStack(alignment: .leading) {
 					Text(entry.original.movie.summary.displayTitle).font(.headline).privacySensitive()
@@ -99,7 +108,7 @@ struct BulkMovieEditor: View {
 					case .locationUnverified: Text("Settings saved. File location unverified.")
 					case .stopped: Text("Checking stopped. Change not confirmed.")
 					case .pending, nil:
-						Text(result.submitted ? "Not confirmed" : "Not saved")
+						Text("Not confirmed")
 						MovieEditError(id: entry.id, edits: library.edits)
 					}
 				}
