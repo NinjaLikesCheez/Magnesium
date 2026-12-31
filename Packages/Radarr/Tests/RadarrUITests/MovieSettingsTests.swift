@@ -49,7 +49,7 @@ private actor SettingsServer: RadarrTransport {
 
 	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
 		let url = try #require(request.url)
-		if url.lastPathComponent == "status" { return try await Probe().send(request) }
+		if url.lastPathComponent == "status" { return try await Probe(basePath: "").send(request) }
 		let body: String
 		var status = 200
 		switch (request.httpMethod, url.lastPathComponent) {
@@ -133,6 +133,22 @@ private actor SettingsServer: RadarrTransport {
 		draft.move = move
 		let review = try #require(settings.review(draft))
 		return (detail, review)
+	}
+
+	@Test(arguments: [false, true]) func moveExpiresDiskEvidenceWithoutActivity(_ loseReply: Bool) async throws {
+		let server = SettingsServer()
+		let (detail, move) = try await setup(server, move: true)
+		let session = try #require(detail.edits.session)
+		let activity = session.activityRevision
+		if loseReply { await server.lose() }
+		await detail.edits.submit(move)
+		try #require(await server.writes == 1)
+		#expect(Set(session.edits.diskRevisions.keys) == [7])
+		await server.finish(success: true)
+		await detail.edits.check(7)
+		#expect(detail.edits.pending[7] == nil)
+		#expect(session.activityRevision == activity)
+		#expect(Set(session.edits.diskRevisions.keys) == [7])
 	}
 
 	@Test func removalBlocksOpenReviewWithoutReportingSaveSuccess() async throws {

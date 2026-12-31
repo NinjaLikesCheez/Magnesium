@@ -90,7 +90,12 @@ extension LibraryImport {
 		var pendingCount: Int { session.libraryImports.count }
 		var ready: Bool { !busy && !stale && session.generation == generation }
 		var canSubmit: Bool {
-			guard ready, let profile, profiles.contains(profile), !selected.isEmpty else { return false }
+			ready && selectionAvailable
+		}
+
+		private var selectionAvailable: Bool {
+			guard let profile, profiles.contains(profile), !selected.isEmpty,
+				session.edits.removal?.allowsImport(paths: selected.keys) != false else { return false }
 			let ids = Set(selected.values.map(\.tmdbId))
 			return ids.count == selected.count && ids.allSatisfy { restriction($0) == nil }
 				&& selected.keys.allSatisfy { session.libraryImports[$0] == nil }
@@ -160,9 +165,10 @@ extension LibraryImport {
 			await refresh()
 			guard !stale, !Task.isCancelled, generation == session.generation else { return }
 			guard activity == session.activityRevision, selected == batch, self.profile == profile,
-				chosen.allSatisfy(rows.contains),
-				batch.allSatisfy({ session.libraryImports[$0.key] == nil && restriction($0.value.tmdbId) == nil })
+				chosen.allSatisfy(rows.contains), selectionAvailable
 			else {
+				// A scan that dropped a selection must not silently submit the remainder.
+				if selected != batch { stale = true }
 				problem = .changed
 				return
 			}
