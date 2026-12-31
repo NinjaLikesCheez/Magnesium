@@ -111,6 +111,35 @@ private actor HistoryTransport: RadarrTransport {
 		#expect(!stale.canMark(9))
 	}
 
+	@Test func newerFailureDuringMarkFailedCredentialsPreventsPost() async throws {
+		let initial = page([grab], total: 1)
+		let latest = page([failed, grab], total: 2)
+		// Leave a fourth response for reconciliation if the stale POST escapes.
+		let transport = HistoryTransport([initial, initial, latest, latest])
+		let history = try await model(transport)
+		await history.load()
+		let event = try #require(history.items?.first)
+		try #require(history.canMark(9))
+		history.session.mutationCredentialWait = { @MainActor in
+			history.session.mutationCredentialWait = nil
+			#expect(await transport.validations == 1)
+			#expect(await transport.writes.isEmpty)
+			#expect(history.outcome(9) == .sending)
+			#expect(history.items?.map(\.id) == [9])
+			await history.load()
+			#expect(!history.stale)
+			#expect(history.items?.map(\.id) == [10, 9])
+			#expect(history.related(to: 9).map(\.id) == [10])
+		}
+		defer { history.session.mutationCredentialWait = nil }
+		await history.markFailed(event)
+		#expect(history.session.mutationCredentialWait == nil)
+		#expect(await transport.validations == 1)
+		#expect(await transport.writes.isEmpty)
+		#expect(history.outcome(9) == nil)
+		#expect(!history.canMark(9))
+	}
+
 	@Test func failedValidationNeverSubmitsOnRefresh() async throws {
 		let transport = HistoryTransport([page([grab]), nil, page([grab])])
 		let history = try await model(transport)
