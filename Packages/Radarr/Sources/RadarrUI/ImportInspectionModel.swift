@@ -11,6 +11,7 @@ extension ImportInspection {
 		struct Confirmation: Equatable {
 			let revision: UUID
 			let target: DownloadScan
+			let activity: RadarrSession.ActivityRevision
 		}
 
 		var job: CommandJob? { DownloadScan(source).flatMap { commands.scanJob(for: $0) } }
@@ -19,24 +20,28 @@ extension ImportInspection {
 			guard case .folder = source else { return nil }
 			return reviewSnapshot
 		}
-		var reviewSnapshot: Confirmation? {
-			guard current, !loading, !stale, items != nil, job == nil,
+		var reviewSnapshot: Confirmation? { confirmation(during: nil) }
+
+		func confirmation(during activity: RadarrSession.ActivityRevision?) -> Confirmation? {
+			guard current, !loading, !invalidated, let inspectedActivity, items != nil, job == nil,
+				(activity ?? inspectedActivity) == session.activityRevision,
 				let target = DownloadScan(source),
 				!commands.sourceBusy(.init(downloadID: target.downloadClientId, paths: [target.path])) else { return nil }
-			return Confirmation(revision: revision, target: target)
+			return Confirmation(revision: revision, target: target, activity: inspectedActivity)
 		}
 
 		func confirm(_ approval: Confirmation) async {
 			guard !Task.isCancelled, scan == approval else { return }
-			let activity = session.activityRevision
 			revision = UUID()
-			stale = true
-			await commands.submit(.downloadedMoviesScan(approval.target), activity: activity)
+			invalidated = true
+			await commands.submit(.downloadedMoviesScan(approval.target), activity: approval.activity)
 		}
 
 		private var request: UUID?
 		private(set) var items: [ImportCandidate]?
-		private(set) var stale = false
+		private var invalidated = false
+		private var inspectedActivity: RadarrSession.ActivityRevision?
+		var stale: Bool { invalidated || (items != nil && inspectedActivity != session.activityRevision) }
 		var problem: ConnectionForm.Model.Problem?
 		var loading: Bool { request != nil }
 		var current: Bool { session.commands === commands && session.isConfigured }
@@ -45,7 +50,8 @@ extension ImportInspection {
 				guard filterExistingFiles != oldValue else { return }
 				request = nil
 				items = nil
-				stale = false
+				inspectedActivity = nil
+				invalidated = false
 				problem = nil
 			}
 		}
@@ -59,6 +65,8 @@ extension ImportInspection {
 		func load() async {
 			guard current, !Task.isCancelled else { return }
 			let token = UUID()
+			let activity = session.activityRevision
+			inspectedActivity = nil
 			revision = token
 			request = token
 			problem = nil
@@ -68,11 +76,16 @@ extension ImportInspection {
 					try await client.importCandidates(from: source, filterExistingFiles: filterExistingFiles)
 				}
 				guard current, request == token, !Task.isCancelled else { return }
+				guard activity == session.activityRevision else {
+					invalidated = true
+					return
+				}
+				inspectedActivity = activity
 				items = rows
-				stale = false
+				invalidated = false
 			} catch {
 				guard current, request == token, !Task.isCancelled else { return }
-				stale = true
+				invalidated = true
 				switch error as? RadarrError {
 				case .http(404), .http(405): problem = .unsupported
 				default: problem = ConnectionForm.Model.Problem(error)

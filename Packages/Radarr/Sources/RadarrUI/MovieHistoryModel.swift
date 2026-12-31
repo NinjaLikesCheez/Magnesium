@@ -19,6 +19,14 @@ import RadarrAPI
 		pending.values.contains { $0.sameDownload(as: event) }
 	}
 
+	// Match the download independently of movie attribution. No path is known from History.
+	func conflicts(with sources: [ImportSourceReservation]) -> Bool {
+		pending.values.contains { event in
+			let download = ImportSourceReservation(downloadID: event.downloadId, paths: [])
+			return sources.contains(where: download.conflicts)
+		}
+	}
+
 	func reserve(_ event: HistoryEvent) -> UUID {
 		let attempt = UUID()
 		pending[attempt] = event
@@ -153,7 +161,7 @@ extension MovieHistory {
 
 		func canMark(_ id: Int) -> Bool {
 			guard outcome(id) == nil, let grab = eligibleGrab(id) else { return false }
-			return !session.historyChanges.isPending(grab)
+			return !session.historyChanges.isPending(grab) && !session.commands.removalBusy(for: grab)
 		}
 
 		private func eligibleGrab(_ id: Int) -> HistoryEvent? {
@@ -169,7 +177,7 @@ extension MovieHistory {
 
 		func markFailed(_ event: HistoryEvent) async {
 			guard !Task.isCancelled, outcome(event.id) == nil, !session.historyChanges.isPending(event),
-				eligibleGrab(event.id)?.matchesGrab(event) == true else { return }
+				!session.commands.removalBusy(for: event), eligibleGrab(event.id)?.matchesGrab(event) == true else { return }
 			let changes = session.historyChanges
 			let validatedRevision = changes.revision
 			let activity = session.activityRevision
@@ -198,6 +206,7 @@ extension MovieHistory {
 				try await session.withMutation(activity: activity, isCurrent: {
 					changes.revision == validatedRevision && self.outcome(event.id) == .sending
 						&& changes.authorizes(attempt, for: event)
+						&& !self.session.commands.removalBusy(for: event)
 						&& self.eligibleGrab(event.id)?.matchesGrab(event) == true
 				}, { try await $0.markFailed(historyID: event.id) })
 				changes.outcomes[event.id] = .accepted

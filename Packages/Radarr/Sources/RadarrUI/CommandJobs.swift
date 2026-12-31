@@ -76,6 +76,11 @@ struct CommandJob: Identifiable, Equatable {
 		}
 	}
 
+	func removalBusy(for event: HistoryEvent) -> Bool {
+		let download = ImportSourceReservation(downloadID: event.downloadId, paths: [])
+		return removals.values.contains { $0.sources().contains(where: download.conflicts) }
+	}
+
 	func reserve(_ removal: QueueRemoval) -> Bool {
 		// A pending action can clear other releases for the movie, including hidden ones.
 		let movies = removal.pendingMovies
