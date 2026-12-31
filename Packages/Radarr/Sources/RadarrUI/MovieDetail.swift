@@ -9,6 +9,7 @@ struct MovieDetail: View {
 	private let id: Int
 	private let name: String
 	@State private var model: Model
+	@State private var removal: MovieRemoval.Model?
 	@State private var artwork = MediaHeroState(backdropLabel: "Movie backdrop")
 	@State private var poster: CGImage?
 	@Environment(\.scenePhase) private var phase
@@ -25,7 +26,14 @@ struct MovieDetail: View {
 	}
 
 	var body: some View {
+		destination.sheet(item: $removal) { MovieRemoval(model: $0, name: name) }
+	}
+
+	@ViewBuilder private var destination: some View {
 		if model.removed {
+			if let result = model.edits.removal, result.selection.contains(id) {
+				RemovalResult(model: result, name: name).padding()
+			}
 			ContentUnavailableView {
 				Label("Movie not found", systemImage: "film")
 			} description: {
@@ -83,6 +91,15 @@ struct MovieDetail: View {
 				}
 				information(movie)
 				secondary
+				Section {
+					if let result = model.edits.removal, result.selection.contains(id) {
+						RemovalResult(model: result, name: name)
+					} else {
+						Button("Remove Movie…", role: .destructive) { removal = MovieRemoval.Model(detail: model) }
+							.disabled(model.movie.problem != nil || model.edits.removal != nil)
+							.disabled(session.commands.blocksMovieEdit(for: id))
+					}
+				}
 			}
 			.task(id: model.movie.revision) { await load(cover) }
 			.task(id: model.movie.revision) { await load(backdrop) }

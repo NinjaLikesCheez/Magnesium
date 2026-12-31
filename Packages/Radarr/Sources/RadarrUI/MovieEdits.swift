@@ -24,6 +24,7 @@ import RadarrAPI
 	}
 
 	@ObservationIgnored private(set) weak var session: RadarrSession?
+	var removal: MovieRemoval.Model?
 	// Root editors share this generation, including while a lost reply awaits reconciliation.
 	var creatingRoots: [UUID: ImportSourceReservation] = [:]
 	private let lists = NSHashTable<Movies.Model>.weakObjects()
@@ -35,7 +36,7 @@ import RadarrAPI
 	func invalidateDisk(_ id: Int) { diskRevisions[id] = UUID() }
 
 	func canManageFiles(_ id: Int, importing owner: UUID? = nil) -> Bool {
-		session?.edits === self && !saving.contains(id)
+		session?.edits === self && !saving.contains(id) && removal?.selection.contains(id) != true
 			&& session?.commands.importPending(for: id, excluding: owner) != true
 			&& pending[id] == nil && problems[id] == nil && !locationUnverified(id)
 	}
@@ -77,8 +78,23 @@ import RadarrAPI
 	func releaseCollectionMovies(_ ids: Set<Int>) { saving.subtract(ids) }
 
 	func canEdit(_ id: Int) -> Bool {
-		!saving.contains(id)
+		!saving.contains(id) && removal?.selection.contains(id) != true
 			&& session?.commands.blocksMovieEdit(for: id) != true
+	}
+
+	func isRemoving(tmdbID: Int) -> Bool {
+		guard let removal, removal.busy || removal.uncertain else { return false }
+		return removal.tmdbIDs.contains(tmdbID)
+	}
+
+	func invalidateRemoved(_ ids: Set<Int>, replacements: [MovieSummary]) {
+		guard !ids.isEmpty || !replacements.isEmpty else { return }
+		for id in ids {
+			invalidateDisk(id)
+			problems[id] = nil
+		}
+		for list in lists.allObjects { list.invalidateRemoved(ids, replacements: replacements) }
+		for detail in details.allObjects where ids.contains(detail.id) { detail.invalidateRemoved() }
 	}
 
 	func save(_ id: Int, change: MovieMonitoringChange) async {
@@ -172,6 +188,7 @@ import RadarrAPI
 		if entry.draft.move, creatingRoots.values.contains(where: { trees.conflicts(with: $0) }) { return false }
 		// The ID guard owns this entry; other IDs (including bulk siblings) still reserve their paths.
 		guard !overlapsMove(trees, excluding: entry.id) else { return false }
+		if removal?.overlapsDeletion(trees) == true { return false }
 		return !session.commands.importSourceBusy(trees)
 	}
 

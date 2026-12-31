@@ -169,6 +169,21 @@ private actor SettingsServer: RadarrTransport {
 		#expect(Set(session.edits.diskRevisions.keys) == [7])
 	}
 
+	@Test func removalBlocksOpenReviewWithoutReportingSaveSuccess() async throws {
+		let server = SettingsServer()
+		let (detail, review) = try await setup(server, root: 5)
+		let removal = try #require(MovieRemoval.Model(detail: detail))
+		detail.edits.removal = removal
+		let blocked = await detail.edits.submit(review)
+		#expect(!blocked)
+		#expect(detail.edits.problems[7] == nil)
+		#expect(await server.writes == 0)
+		removal.dismissResult()
+		let saved = await detail.edits.submit(review)
+		#expect(saved)
+		#expect(await server.writes == 1)
+	}
+
 	@Test func unchangedPathSuppressesMoveEvenWithStaleToggle() async throws {
 		let server = SettingsServer()
 		let (detail, review) = try await setup(server, root: 5, move: true)

@@ -16,6 +16,8 @@ struct Movies: View {
 	@State private var showingFilters = false
 	@State private var selecting = false
 	@State private var editingSelection = false
+	@State private var removal: MovieRemoval.Model?
+	@State private var displayedQuery: Query?
 	private let name: String
 	private let detail: Detail?
 
@@ -69,6 +71,9 @@ struct Movies: View {
 			} else if model.saved.active != nil && model.saved.stale {
 				Button("Showing cached filter. Retry") { retry = UUID() }
 			}
+			if let result = model.edits.removal {
+				RemovalResult(model: result, name: name).padding(.horizontal)
+			}
 			content
 		}
 		.navigationTitle(name)
@@ -103,6 +108,11 @@ struct Movies: View {
 					Text("Largest First").tag(MovieChoices.Order.size)
 				}
 				Button("Refresh", systemImage: "arrow.clockwise") { retry = UUID() }
+				if let results, !results.isEmpty {
+					Button("Remove Movies…", systemImage: "trash", role: .destructive) {
+						removal = MovieRemoval.Model(library: model, rows: results)
+					}.disabled(selecting || model.failed || displayedQuery != query || model.edits.removal != nil)
+				}
 				NavigationLink("Collections") { CollectionsScreen(session: model.session, name: name) }
 				NavigationLink("Root Folders") { RootFolders(model: model.session.rootFolders, name: name) }
 				NavigationLink("Recent RSS Releases") { ReleaseBrowser(session: model.session, scope: .rss) }
@@ -129,6 +139,7 @@ struct Movies: View {
 		.onChange(of: editingSelection) {
 			if !editingSelection && model.bulkSelection.isEmpty { selecting = false }
 		}
+		.sheet(item: $removal) { MovieRemoval(model: $0, name: name) }
 		.refreshable { await model.refresh() }
 		.radarrUpdates(model.session, .movies, busy: { model.liveRefreshBlocked }, refresh: { await model.refreshVisible() })
 		.onChange(of: model.session.commands.refreshID) { retry = UUID() }
@@ -136,7 +147,10 @@ struct Movies: View {
 			if phase == .active { await model.refresh() }
 		}
 		.task(id: query) {
-			await query.run(model) { results = $0 }
+			await query.run(model) {
+				results = $0
+				displayedQuery = query
+			}
 		}
 		.navigationDestination(item: $model.selected) { id in
 			if let detail, let covers = model.covers { detail(id, covers) }

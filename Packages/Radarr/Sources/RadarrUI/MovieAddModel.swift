@@ -68,6 +68,7 @@ extension MovieAdd {
 		private var current: Bool { session.generation == generation && savedID == nil }
 		var canAdd: Bool {
 			settingsReady && !uncertain && !submitting && session.exclusions[movie.id] == nil
+				&& !session.edits.isRemoving(tmdbID: movie.tmdbId)
 		}
 		var settingsReady: Bool {
 			guard current, !busy, folder != nil, let choices, let profile else { return false }

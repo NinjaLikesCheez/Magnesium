@@ -190,7 +190,8 @@ extension Discover {
 		private func exclude(_ movie: LookupMovie) async throws -> Outcome {
 			if unresolved(movie.id) { return .uncertain }
 			let id = movie.id
-			guard session.exclusions[id] == nil, session.additions[id] == nil else { return .failed }
+			guard session.exclusions[id] == nil, session.additions[id] == nil,
+				!session.edits.isRemoving(tmdbID: id) else { return .failed }
 			let attempt = session.exclusions.reserve(id)
 			defer { if current { session.exclusions.release(id, attempt: attempt) } }
 			let excluded = try await session.withClient { try await $0.excludedMovieIDs().contains(id) }

@@ -17,6 +17,12 @@ private actor BulkTransport: RadarrTransport {
 
 	init(importStatus: String = "queued") { self.importStatus = importStatus }
 
+	private var duringRead: (@MainActor @Sendable () async -> Void)?
+
+	func interceptRead(_ action: @escaping @MainActor @Sendable () async -> Void) {
+		duringRead = action
+	}
+
 	func pauseNextRead(_ tick: ManualTick) { preflight = tick }
 
 	func addRoot(_ path: String, afterDiskCheck: Bool) {
@@ -47,6 +53,11 @@ private actor BulkTransport: RadarrTransport {
 			let reply = #"{"name":"ManualImport","id":7,"status":"\#(importStatus)","body":\#(payload)}"#
 			let response = try #require(HTTPURLResponse(url: url, statusCode: 201, httpVersion: nil, headerFields: nil))
 			return (Data(reply.utf8), response)
+		}
+		if request.httpMethod == "GET", let duringRead {
+			self.duringRead = nil
+			await duringRead()
+			throw URLError(.timedOut)
 		}
 		if request.httpMethod == "GET", let preflight {
 			self.preflight = nil
@@ -155,10 +166,15 @@ private actor BulkTransport: RadarrTransport {
 		return try context.review(draft)
 	}
 
-	@Test(arguments: ["queued", "started", "timeout"])
-	func pendingImportBlocksReviewedMoves(status: String) async throws {
+	@Test(arguments: ["queued", "started", "timeout"], [false, true])
+	func pendingImportBlocksReviewedRemovalAndMoves(status: String, deleteFiles: Bool) async throws {
 		let server = BulkTransport(importStatus: status)
 		let list = try await library(server)
+		let removal = MovieRemoval.Model(library: list, rows: try #require(list.movies))
+		removal.selection = [2]
+		removal.deleteFiles = deleteFiles
+		removal.review()
+		try #require(removal.pending != nil)
 		let bulk = try await moveReview(list)
 		let move = try #require(bulk.entries.first { $0.id == 2 })
 		let request = try manualImport()
@@ -170,6 +186,13 @@ private actor BulkTransport: RadarrTransport {
 		default: .submissionUncertain
 		}
 		try #require(job.state == expected)
+		#expect(!removal.ready)
+		await removal.confirm()
+		#expect(removal.problem == .stale)
+		removal.selection = [1, 2]
+		#expect(!removal.ready)
+		removal.selection = [1]
+		#expect(removal.ready)
 		#expect(list.edits.canEdit(1))
 		#expect(!list.edits.canEdit(2))
 		let result = await list.edits.submitBulk(bulk)
@@ -180,12 +203,15 @@ private actor BulkTransport: RadarrTransport {
 		#expect(await server.mutations == ["POST"])
 	}
 
-	enum Writer: Sendable { case move, bulkMove }
+	enum Writer: Sendable { case removal, move, bulkMove }
 
-	@Test(arguments: [Writer.move, .bulkMove])
+	@Test(arguments: [Writer.removal, .move, .bulkMove])
 	func activeWriterBlocksManualImport(_ writer: Writer) async throws {
 		let server = BulkTransport()
 		let list = try await library(server)
+		let removal = MovieRemoval.Model(library: list, rows: try #require(list.movies))
+		removal.selection = [2]
+		removal.review()
 		let bulk = try await moveReview(list)
 		let move = try #require(bulk.entries.first { $0.id == 2 })
 		let request = try manualImport()
@@ -194,6 +220,7 @@ private actor BulkTransport: RadarrTransport {
 		let task = Task {
 			defer { gate.ticks.continuation.finish() }
 			switch writer {
+			case .removal: await removal.confirm()
 			case .move: await list.edits.submit(move)
 			case .bulkMove: await list.edits.submitBulk(bulk)
 			}
@@ -239,6 +266,33 @@ private actor BulkTransport: RadarrTransport {
 		if !importFirst { await list.session.commands.submit(request) }
 		#expect((list.session.commands.jobs[request] != nil) == (importFirst || sibling))
 		#expect(await server.mutations.count == (sibling ? 2 : 1))
+	}
+
+	@Test(arguments: [false, true], [false, true])
+	func recursiveRemovalAndOtherMovieImport(delete: Bool, importFirst: Bool) async throws {
+		let server = BulkTransport(importStatus: "timeout")
+		let list = try await library(server)
+		let removal = MovieRemoval.Model(library: list, rows: try #require(list.movies))
+		removal.selection = [1]
+		removal.deleteFiles = delete
+		removal.review()
+		try #require(removal.pending != nil)
+		let request = try manualImport(path: "/Old/F1/disc/a.mkv")
+		if importFirst {
+			await list.session.commands.submit(request)
+			#expect(removal.ready == !delete)
+			removal.selection = [2]
+			#expect(!removal.ready)
+			return
+		}
+		await server.interceptRead {
+			#expect(removal.busy)
+			await list.session.commands.submit(request)
+		}
+		await removal.confirm()
+		#expect(removal.problem != nil)
+		#expect((list.session.commands.jobs[request] == nil) == delete)
+		#expect(await server.mutations.count == (delete ? 0 : 1))
 	}
 
 	@Test func scopeDoesNotFollowFiltersOrSilentlyShrink() async throws {

@@ -104,6 +104,46 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 			expectedStatuses: expectedStatus.map { [$0] })
 	}
 
+	/// MovieController returns bare Ok(); MovieEditorController returns Ok(new { }).
+	public func removeMovies(_ ids: Set<Int>, deleteFiles: Bool, addImportExclusion: Bool) async throws {
+		try await removeMovies(ids, deleteFiles: deleteFiles, addImportExclusion: addImportExclusion, review: nil)
+	}
+
+	package func removeMovies(
+		_ ids: Set<Int>, deleteFiles: Bool, addImportExclusion: Bool,
+		review: (@Sendable ([MovieSummary]) async throws -> Void)?
+	) async throws {
+		guard let first = ids.first, ids.allSatisfy(validID) else { throw RadarrError.validation }
+		if deleteFiles || review != nil {
+			let library = try await movies()
+			try await review?(library)
+			if deleteFiles {
+				let roots = try await rootFolders()
+				try MovieSummary.validateDeletion(ids, library: library, roots: roots)
+				// The selection or connection may have changed during the root read.
+				try await review?(library)
+			}
+		}
+		try Task.checkCancellation()
+		if ids.count == 1 {
+			let flags = [
+				URLQueryItem(name: "deleteFiles", value: String(deleteFiles)),
+				URLQueryItem(name: "addImportExclusion", value: String(addImportExclusion)),
+			]
+			let reply = try await request(
+				endpoint("movie/\(first)", query: flags), accept: "application/json", method: .delete, expectedStatuses: [200])
+			guard reply.isEmpty else { throw RadarrWriteError.uncertain }
+		} else {
+			struct Removal: Encodable, Sendable {
+				let movieIds: [Int]
+				let deleteFiles, addImportExclusion: Bool
+			}
+			let body = Removal(movieIds: ids.sorted(), deleteFiles: deleteFiles, addImportExclusion: addImportExclusion)
+			let reply: [String: String] = try await write(.delete, "movie/editor", [], body, expectedStatuses: [200])
+			guard reply.isEmpty else { throw RadarrWriteError.uncertain }
+		}
+	}
+
 	public func removeBlocklistEntries(_ ids: Set<Int>) async throws {
 		guard !ids.isEmpty, ids.allSatisfy({ $0 > 0 && Int32(exactly: $0) != nil }) else {
 			throw RadarrError.validation

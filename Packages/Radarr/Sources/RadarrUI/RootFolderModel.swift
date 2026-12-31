@@ -122,7 +122,7 @@ extension RootFolders {
 			let edits = session.edits
 			if case .add(let path, _) = change {
 				let tree = ImportSourceReservation(downloadID: nil, paths: [path])
-				guard !edits.overlapsPhysicalMove(tree) else {
+				guard !edits.overlapsPhysicalMove(tree), edits.removal?.overlapsDeletion(tree) != true else {
 					problem = .invalid
 					return
 				}

@@ -65,7 +65,8 @@ extension MovieDetail {
 			notFound = false
 		}
 
-		func invalidate() {
+		func invalidate(removed: Bool = false) {
+			if removed { notFound = true }
 			invalidated = true
 			token = nil
 			value = nil
@@ -131,12 +132,14 @@ extension MovieDetail {
 		func loadMovie(started: ContinuousClock.Instant = .now) async {
 			await movie.load(started: started)
 			// A secondary 404 is local to that section. Only the movie can confirm removal.
-			if removed {
-				movie.invalidate()
-				files.invalidate()
-				extras.invalidate()
-				credits.invalidate()
-			}
+			if removed { invalidateRemoved() }
+		}
+
+		func invalidateRemoved() {
+			movie.invalidate(removed: true)
+			files.invalidate()
+			extras.invalidate()
+			credits.invalidate()
 		}
 
 		var liveRefreshBlocked: Bool {
