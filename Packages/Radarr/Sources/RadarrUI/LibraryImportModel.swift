@@ -216,7 +216,7 @@ extension LibraryImport {
 			do {
 				confirmedIDs = try await session.withMutation(activity: activity, isCurrent: {
 					chosen.allSatisfy { edits.allowsLibraryImport($0.rootUse) }
-				}) { try await $0.importLibrary(items) }
+				}, { try await $0.importLibrary(items) })
 				uncertain = confirmedIDs.count != batch.count
 			} catch {
 				uncertain = error is RadarrWriteError
