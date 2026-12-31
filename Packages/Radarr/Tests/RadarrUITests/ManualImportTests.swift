@@ -174,12 +174,12 @@ extension ImportInspectionTests {
 		#expect(await spy.calls.filter { $0 == "POST command" || $0 == "DELETE 9" } == ["DELETE 9"])
 	}
 
-	@Test(arguments: ["identity", "path", "unrelated"])
+	@Test(arguments: ["identity", "path", "unrelated", "priorEvent", "activity"])
 	func completedRemovalDuringFinalReprocessOnlyRevokesOverlappingImports(overlap: String) async throws {
 		let download = #"{"id":8,"downloadId":"one","status":"completed","outputPath":"/Inbox"}"#
 		let sourcePage = #"{"page":1,"pageSize":50,"totalRecords":1,"records":[\#(download)]}"#
 		let page = removalPage(overlap != "path").replacingOccurrences(
-			of: "ONE", with: overlap == "unrelated" ? "two" : "ONE")
+			of: "ONE", with: overlap == "identity" ? "ONE" : "two")
 		let empty = #"{"page":1,"pageSize":50,"totalRecords":0,"records":[]}"#
 		let (model, approval, spy) = try await reviewedDownload([
 			(200, page), (200, tracked(candidates)), (200, sourcePage), (200, "[]"), (200, "[]"),
@@ -195,10 +195,12 @@ extension ImportInspectionTests {
 			await model.confirm(approval)
 		}
 		let response = try await tick.next()
+		if overlap == "priorEvent" { model.preview.session.recordActivity(.queue) }
 		await removal.confirm(.remove(.init(client: .delete)), selection: [9])
 		#expect(removal.reply == .accepted)
 		#expect(removal.results[9] == .absent)
 		#expect(model.preview.commands.uncertainRemovals.isEmpty)
+		if overlap == "activity" { model.preview.session.historyChanges.invalidateActivity() }
 		response.resume()
 		await submission.value
 		#expect(model.approval == nil)

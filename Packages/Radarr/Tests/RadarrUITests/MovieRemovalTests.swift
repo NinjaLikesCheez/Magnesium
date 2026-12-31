@@ -31,6 +31,13 @@ private actor RemovalTransport: RadarrTransport {
 		return #"{"id":7,"tmdbId":70,"title":"Harbor","movieFileId":31\#(folder)}"#
 	}
 
+	private var readEvent: (@MainActor @Sendable () -> Void)?
+	private var duringExclusions = false
+	func onRead(exclusions: Bool, perform: @escaping @MainActor @Sendable () -> Void) {
+		duringExclusions = exclusions
+		readEvent = perform
+	}
+
 	func release(with path: String?) { preflightMovie = Self.movie(path: path) }
 
 	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
@@ -74,6 +81,10 @@ private actor RemovalTransport: RadarrTransport {
 				? #"{"page":1,"pageSize":250,"totalRecords":0,"records":[]}"#
 				: #"{"page":1,"pageSize":250,"totalRecords":1,"records":[{"id":1,"tmdbId":70}]}"#
 		default: throw URLError(.unsupportedURL)
+		}
+		if let event = readEvent, duringExclusions ? url.lastPathComponent == "paged" : reads == 3 {
+			readEvent = nil
+			await event()
 		}
 		let response = try #require(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil))
 		return (Data(body.utf8), response)
@@ -313,6 +324,40 @@ private actor RemovalTransport: RadarrTransport {
 		await model.check()
 		#expect(list.selected == 9 && model.uncertain)
 		#expect(list.movies?.map(\.id).sorted() == [8, 9])
+		#expect(await spy.operations.filter { $0.hasPrefix("DELETE") } == ["DELETE 7"])
+	}
+
+	@Test(arguments: [false, true])
+	func movieActivityDuringReadbackRetainsRemoval(exclusions: Bool) async throws {
+		let spy = RemovalTransport()
+		let list = try await library(spy)
+		list.selected = 7
+		let detail = MovieDetail.Model(id: 7, session: list.session)
+		await detail.loadMovie()
+		let model = try #require(MovieRemoval.Model(detail: detail))
+		model.deleteFiles = true
+		model.addImportExclusion = exclusions
+		model.review()
+		await spy.onRead(exclusions: exclusions) { list.session.recordActivity(.movie) }
+		await model.confirm()
+		#expect(!model.busy && model.uncertain)
+		#expect(list.edits.isRemoving(tmdbID: 70))
+		let source = ImportSourceReservation(downloadID: nil, paths: ["/films/A/Disc"])
+		#expect(model.overlapsDeletion(source))
+		#expect(model.excluded == nil)
+		if exclusions {
+			#expect(model.removed == [7])
+		} else {
+			#expect(model.removed == nil)
+			#expect(list.selected == 7 && !detail.removed)
+			#expect(list.movies?.count == 2)
+		}
+		await model.check()
+		#expect(model.removed == [7] && !model.uncertain)
+		if exclusions { #expect(model.excluded == [70]) }
+		#expect(list.selected == nil && detail.removed)
+		#expect(!list.edits.isRemoving(tmdbID: 70))
+		#expect(!model.overlapsDeletion(source))
 		#expect(await spy.operations.filter { $0.hasPrefix("DELETE") } == ["DELETE 7"])
 	}
 
