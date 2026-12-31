@@ -114,6 +114,7 @@ extension MovieHistory {
 			guard !Task.isCancelled, outcome(event.id) == nil,
 				eligibleGrab(event.id)?.matchesGrab(event) == true else { return }
 			let changes = session.historyChanges
+			let validatedRevision = changes.revision
 			changes.outcomes[event.id] = .sending
 			problem = nil
 			// Reserve the event across both timelines while checking for changes made outside this session.
@@ -134,7 +135,11 @@ extension MovieHistory {
 				return
 			}
 			do {
-				try await session.withMutation { try await $0.markFailed(historyID: event.id) }
+				// Credentials can suspend while a refresh supersedes the validated grab.
+				try await session.withMutation(isCurrent: {
+					changes.revision == validatedRevision && self.outcome(event.id) == .sending
+						&& self.eligibleGrab(event.id)?.matchesGrab(event) == true
+				}, { try await $0.markFailed(historyID: event.id) })
 				changes.outcomes[event.id] = .accepted
 			} catch is RadarrWriteError {
 				// A later failure with the same download ID isn't proof this POST succeeded.
