@@ -52,6 +52,18 @@ extension MovieDetail {
 			}
 		}
 
+		func apply(_ fresh: Value) {
+			guard !invalidated, generation == session.generation else { return }
+			token = nil
+			retry = nil
+			latestStart = .now
+			snapshotDate = latestStart
+			value = fresh
+			revision = UUID()
+			problem = nil
+			notFound = false
+		}
+
 		func invalidate() {
 			invalidated = true
 			token = nil
@@ -68,6 +80,8 @@ extension MovieDetail {
 	}
 
 	@MainActor final class Model {
+		let id: Int
+		let edits: MovieEdits
 		let movie: Part<MovieDetails>
 		let files: Part<[MovieFile]>
 		let extras: Part<[MovieExtra]>
@@ -75,10 +89,13 @@ extension MovieDetail {
 		var removed: Bool { movie.notFound }
 
 		init(id: Int, session: RadarrSession) {
+			self.id = id
+			edits = session.edits
 			movie = Part(session) { try await $0.movie(id) }
 			files = Part(session) { try await $0.movieFiles(id) }
 			extras = Part(session) { try await $0.extraFiles(id) }
 			credits = Part(session) { try await $0.credits(id) }
+			edits.observe(self)
 		}
 
 		// Compare successful reads by request start, not arrival. The dedicated endpoint

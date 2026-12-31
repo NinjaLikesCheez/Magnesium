@@ -1,0 +1,182 @@
+import CommonArrUI
+import CommonUI
+import RadarrAPI
+import SwiftUI
+
+struct MovieQueue: View {
+	@Environment(\.scenePhase) private var phase
+	@State private var model: Model
+	@State private var requestedPage: Int?
+
+	init(session: RadarrSession) {
+		_model = State(initialValue: Model(session: session))
+	}
+
+	var body: some View {
+		List {
+			#if !os(iOS)
+				if let problem = model.problem { errorCard(problem) }
+			#endif
+			if let page = model.failedPage {
+				Button {
+					retry(page)
+				} label: {
+					Label(model.items == nil ? "Queue unavailable. Retry" : "Queue may be outdated. Retry",
+						systemImage: "exclamationmark.triangle")
+				}
+			}
+			if let items = model.items {
+				rows(items)
+			} else if model.failedPage == nil {
+				ProgressView("Loading queue…")
+			}
+		}
+		.navigationTitle("Queue")
+		.toolbar {
+			Button("Refresh queue", systemImage: "arrow.clockwise") { retry(1) }.disabled(model.loading)
+			ActivityFilters(value: $model.options, baseline: Options()) { draft in
+				Picker("Show", selection: draft.filter) {
+					Text("All downloads").tag(Options.Filter.all)
+					Text("Needs attention").tag(Options.Filter.attention)
+					Text("Delayed").tag(Options.Filter.delayed)
+					Text("Unmatched").tag(Options.Filter.unmatched)
+				}
+				Picker("Sort loaded downloads", selection: draft.byTitle) {
+					Text("Time left").tag(false)
+					Text("Title").tag(true)
+				}
+				ActivitySortDirection(ascending: draft.ascending)
+			}
+		}
+		.refreshable { await model.load() }
+		.task(id: phase) {
+			guard phase == .active, requestedPage == nil, model.items == nil else { return }
+			await model.load()
+		}
+		.onChange(of: phase) { _, current in
+			if current == .active, model.items != nil, requestedPage == nil, model.selected == nil { retry(1) }
+		}
+		.task(id: phase == .active ? requestedPage : nil) {
+			guard phase == .active, let requestedPage else { return }
+			await model.load(page: requestedPage)
+			if !Task.isCancelled { self.requestedPage = nil }
+		}
+		.navigationDestination(item: $model.selected) { id in
+			if let row = model.selectedItem, row.id == id {
+				QueueInspection(item: row, session: model.session, covers: model.covers)
+			} else {
+				ContentUnavailableView("No longer in the queue", systemImage: "tray")
+			}
+		}
+		#if os(iOS)
+			.panel(item: $model.problem) { errorCard($0) }
+		#endif
+	}
+
+	@ViewBuilder private func rows(_ items: [QueueItem]) -> some View {
+		let visible = model.options.visible(items)
+		if items.isEmpty {
+			ContentUnavailableView("Queue is empty", systemImage: "tray")
+		} else if visible.isEmpty {
+			ContentUnavailableView("No matches in loaded downloads", systemImage: "line.3.horizontal.decrease.circle")
+			Button("Clear filters") { model.options = Options() }
+		}
+		ForEach(visible) { item in
+			Button { model.selected = item.id } label: {
+				ActivityRow(title: item.heading, subtitle: item.facts.isEmpty ? nil : item.facts.joined(separator: " · ")) {
+					QueuePoster(item: item, covers: model.covers)
+				} content: {
+					QueueStatusView(item: item)
+					if let message = item.messages.first { Text(message).lineLimit(2) }
+				}
+			}.buttonStyle(.plain)
+		}
+		if model.loading {
+			ProgressView("Updating queue…")
+		} else if let page = model.nextPage, model.failedPage == nil {
+			Button("Load more downloads") { requestedPage = page }
+		}
+	}
+
+	private func retry(_ page: Int) {
+		model.problem = nil
+		requestedPage = page
+	}
+
+	private func errorCard(_ problem: ConnectionForm.Model.Problem) -> some View {
+		ErrorPanelCard(error: problem, primaryButtonTitle: "Retry") { retry(model.failedPage ?? 1) }
+	}
+}
+
+private struct QueuePoster: View {
+	let item: QueueItem
+	let covers: MovieCovers?
+	var body: some View {
+		if let id = item.matchedID, let covers {
+			MoviePoster(movieID: id, revision: item.movie?.posterRevision, covers: covers)
+		} else {
+			ActivityPlaceholder()
+		}
+	}
+}
+
+private struct QueueStatusView: View {
+	let item: QueueItem
+	var body: some View {
+		if item.needsAttention {
+			Label("\(item.stateLabel) · Needs attention", systemImage: "exclamationmark.triangle.fill")
+		} else {
+			Text(item.stateLabel)
+		}
+		if let progress = item.progress {
+			ProgressView(value: progress).progressViewStyle(.linear).accessibilityLabel("Downloaded")
+			Text(progress, format: .percent.precision(.fractionLength(0))).monospacedDigit().accessibilityHidden(true)
+		}
+		if let eta = item.eta { Text("ETA: \(eta)").foregroundStyle(.secondary) }
+	}
+}
+
+private struct QueueInspection: View {
+	let item: QueueItem
+	let session: RadarrSession
+	let covers: MovieCovers?
+	@State private var artwork: CGImage?
+	@Environment(\.scenePhase) private var phase
+
+	var body: some View {
+		List {
+			ActivityHeader(title: item.heading, facts: item.facts) {
+				if let artwork { Image(decorative: artwork, scale: 1).resizable().scaledToFill() }
+			} poster: {
+				QueuePoster(item: item, covers: covers)
+			}
+			Section("Status") { QueueStatusView(item: item) }
+			if !item.messages.isEmpty {
+				Section("Needs attention") {
+					ForEach(item.messages.indices, id: \.self) { Text(item.messages[$0]) }
+				}
+			}
+			if let id = item.matchedID, let covers {
+				NavigationLink("View movie") { MovieDetail(id: id, session: session, covers: covers).id(id) }
+			}
+			Section("Release") {
+				if let title = item.title, !title.isEmpty { Text(title) }
+				if let indexer = item.indexer { LabeledContent("Indexer", value: indexer) }
+				if let total = item.bytes.total {
+					LabeledContent("Size", value: total.formatted(.byteCount(style: .file)))
+				}
+				if item.matchedID == nil { Text("No matching movie in the library.") }
+			}
+		}
+		.navigationTitle("Download")
+		#if os(iOS)
+			.navigationBarTitleDisplayMode(.inline)
+		#endif
+		.task(id: phase == .active ? item.matchedID : nil) {
+			guard phase == .active, let id = item.matchedID, let covers else { return }
+			let cover = MovieCover(movieID: id, kind: .fanart, revision: item.movie?.fanartRevision)
+			let image = try? await covers.image(cover)
+			if !Task.isCancelled { artwork = image }
+		}
+	}
+}

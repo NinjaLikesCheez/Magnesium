@@ -25,6 +25,8 @@ Lidarr and Prowlarr are previews with empty API targets. [LunaSea's wider featur
 
 ## Radarr connections
 
+Radarr 6 and 7 both use `/api/v3`. The [offline contract checks](../Packages/Radarr/Tools/README.md) cover selected endpoints in 6.0.4.10291, 6.4.4.10685 and 7.1.2.11103, not every server build or live behavior. The 6 schema omits the credits response shape and lists 200 for movie creation despite the controller returning Created (201). Keep the client’s 201 check.
+
 Existing `radarr` previews retain their installation IDs and open setup. The root and the host's settings stack share one session per installation. Test the connection before saving it. **Forget Connection** removes the local address and API key but keeps the installation and tab preferences. Removing the integration also clears those preferences. If Keychain cleanup fails, the installation stays available for retry. Neither action modifies Radarr.
 
 Movies is the first tab. Add a `RadarrTab` case only with a working destination. The tab editor appears when there is more than one choice.

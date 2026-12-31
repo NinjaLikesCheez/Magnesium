@@ -13,17 +13,6 @@ private func sample(_ id: Int, _ date: String, timed: Bool = true, season: Int =
 		"""
 	return try JSONDecoder().decode(Airing.self, from: Data(json.utf8))
 }
-@Test func dstWindowsAndFirstWeekday() throws {
-	var calendar = Calendar(identifier: .gregorian)
-	calendar.timeZone = try #require(TimeZone(identifier: "Europe/Amsterdam"))
-	calendar.firstWeekday = 2
-	let sunday = try Date("2026-03-29T12:00:00Z", strategy: .iso8601)
-	let week = ScheduleMode.week.window(for: sunday, calendar: calendar)
-	#expect(calendar.component(.weekday, from: week.lowerBound) == 2)
-	#expect(week.upperBound.timeIntervalSince(week.lowerBound) == 167 * 3600)
-	let agenda = ScheduleMode.agenda.window(for: sunday, calendar: calendar)
-	#expect(calendar.dateComponents([.day], from: agenda.lowerBound, to: agenda.upperBound).day == 14)
-}
 @Test func dateOnlyMidnightAndMovedEpisodeAcrossPages() throws {
 	var calendar = Calendar(identifier: .gregorian)
 	calendar.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))

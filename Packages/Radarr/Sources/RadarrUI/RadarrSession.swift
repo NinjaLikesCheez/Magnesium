@@ -25,6 +25,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	@ObservationIgnored private(set) lazy var commands = CommandJobs(session: self)
 	@ObservationIgnored private(set) lazy var collections = CollectionsScreen.Model(session: self)
 	@ObservationIgnored private(set) lazy var rootFolders = RootFolders.Model(session: self)
+	@ObservationIgnored private(set) lazy var edits = MovieEdits(session: self)
 	private enum Storage { case ready, locked, malformed, removalFailed, removed }
 	private var storage = Storage.locked
 	var locked: Bool { storage == .locked || storage == .removalFailed }
@@ -93,6 +94,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 		rootFolders = RootFolders.Model(session: self)
 		commands.invalidate()
 		commands = CommandJobs(session: self)
+		edits = MovieEdits(session: self)
 		self.storage = storage
 		for cancel in cancellations.values { cancel() }
 		cancellations.removeAll()
@@ -194,9 +196,9 @@ extension ConnectionForm {
 					problem = .service
 					return
 				}
-				// Only display a numeric Radarr 7 build, never untrusted status text.
+				// Only display a numeric Radarr build, never untrusted status text.
 				let parts = status.version.split(separator: ".", omittingEmptySubsequences: false)
-				guard parts.count == 4, parts.first == "7",
+				guard parts.count == 4, parts.first == "6" || parts.first == "7",
 					parts.allSatisfy({ part in
 						(1...10).contains(part.count) && part.utf8.allSatisfy { (48...57).contains($0) }
 					})

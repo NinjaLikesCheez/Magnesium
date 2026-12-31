@@ -18,9 +18,7 @@ struct MovieRow: View {
 			VStack(alignment: .leading, spacing: 4) {
 				Text(movie.displayTitle).font(.headline).fixedSize(horizontal: false, vertical: true)
 				Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
-				if let monitored = movie.monitored {
-					Label(monitored ? "Monitored" : "Unmonitored", systemImage: monitored ? "bookmark.fill" : "bookmark")
-				}
+				if movie.monitored == nil { Text("Monitoring unknown") }
 				if let present = movie.filePresent {
 					if present {
 						Label("On disk", systemImage: "checkmark.circle")
@@ -40,6 +38,7 @@ struct MovieRow: View {
 
 	private var subtitle: String {
 		let availability = movie.isAvailable.map { $0 ? "Available" : "Not yet available" } ?? "Availability unknown"
-		return [movie.releaseYear.map(String.init), availability].compactMap { $0 }.joined(separator: " · ")
+		return [movie.releaseYear.map(String.init), movie.releaseStatus, availability]
+			.compactMap { $0 }.joined(separator: " · ")
 	}
 }
