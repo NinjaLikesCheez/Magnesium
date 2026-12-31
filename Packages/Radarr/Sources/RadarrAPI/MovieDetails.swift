@@ -57,11 +57,23 @@ public struct MovieDetails: Decodable, Sendable {
 		public let inCinemas, digitalRelease, physicalRelease, releaseDate, physicalReleaseNote: String?
 		public let collection: Collection?
 		public let ratings: Ratings?
-		public let movieFile: MovieFile?
+		public fileprivate(set) var movieFile: MovieFile?
 	}
 
 	public let summary: MovieSummary
 	public let metadata: Metadata
+
+	/// MovieEditorController skips format calculation, but can return a rename or correction for the same file.
+	init(editor: MovieDetails, fresh: MovieDetails) {
+		summary = editor.summary
+		var metadata = editor.metadata
+		if let id = editor.summary.movieFileId, id > 0, id == fresh.summary.movieFileId,
+			editor.summary.hasFile != false, let file = fresh.metadata.movieFile {
+			metadata.movieFile?.customFormats = file.customFormats
+			metadata.movieFile?.customFormatScore = file.customFormatScore
+		}
+		self.metadata = metadata
+	}
 
 	public init(from decoder: any Decoder) throws {
 		summary = try MovieSummary(from: decoder)
@@ -105,7 +117,8 @@ public struct MovieFile: Decodable, Sendable {
 	public let relativePath, path, edition: String?
 	public let size: Int64?
 	public let quality: MovieSummary.QualityModel?
-	public let languages, customFormats: [Named]?
-	public let customFormatScore: Int?
+	public let languages: [Named]?
+	public fileprivate(set) var customFormats: [Named]?
+	public fileprivate(set) var customFormatScore: Int?
 	public let mediaInfo: MediaInfo?
 }

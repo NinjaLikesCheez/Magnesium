@@ -5,12 +5,14 @@ package enum CommandRequest: Hashable, Sendable {
 	case moviesSearch(Set<Int>)
 	case missingMoviesSearch
 	case cutoffUnmetMoviesSearch
+	case refreshCollections
 
 	fileprivate var name: String {
 		switch self {
 		case .moviesSearch: "MoviesSearch"
 		case .missingMoviesSearch: "MissingMoviesSearch"
 		case .cutoffUnmetMoviesSearch: "CutoffUnmetMoviesSearch"
+		case .refreshCollections: "RefreshCollections"
 		}
 	}
 
@@ -40,6 +42,7 @@ package struct RadarrCommand: Equatable, Sendable {
 
 	fileprivate init?(_ resource: CommandResource, matching request: CommandRequest) {
 		guard resource.id > 0, resource.name == request.name else { return nil }
+		if request == .refreshCollections, resource.body?.collectionIds?.isEmpty == false { return nil }
 		if case .moviesSearch(let ids) = request {
 			guard let returned = resource.body?.movieIds, Set(returned) == ids else { return nil }
 		}
@@ -49,7 +52,7 @@ package struct RadarrCommand: Equatable, Sendable {
 }
 
 private struct CommandResource: Decodable, Sendable {
-	struct Body: Decodable { let movieIds: [Int]? }
+	struct Body: Decodable { let movieIds, collectionIds: [Int]? }
 	enum Result: String, Decodable { case successful, unsuccessful, unknown }
 	let id: Int32
 	let name: String
@@ -62,7 +65,8 @@ extension RadarrClient {
 	package func submit(_ request: CommandRequest) async throws -> RadarrCommand {
 		let resource: CommandResource
 		do {
-			resource = try await post("command", body: request.payload())
+			let expectedStatus = request == .refreshCollections ? 201 : nil
+			resource = try await post("command", body: request.payload(), expectedStatus: expectedStatus)
 		} catch RadarrError.http(404) {
 			// StartCommand calls Created(id) *after* Push. A missing resource is not a rejection.
 			throw RadarrWriteError.uncertain

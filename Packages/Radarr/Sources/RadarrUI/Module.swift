@@ -2,6 +2,10 @@ import Common
 import MagnesiumModule
 import SwiftUI
 
+extension EnvironmentValues {
+	@Entry var radarrName = "Radarr"
+}
+
 #if DEBUG
 	// Hosted tests drive the same models installed by SwiftUI, including navigation and view-bound tasks.
 	enum RadarrScreen {
@@ -64,11 +68,12 @@ struct RadarrModule: MagnesiumFeatureModule {
 			case .setup:
 				ModuleStack(menu: menu) { ConnectionForm(session: session, name: name) }
 			case .tabs:
-				RadarrTabs(id: session.installationID, menu: menu, defaults: defaults) {
+				RadarrTabs(session: session, menu: menu, defaults: defaults) {
 					Movies(session: session, name: name, defaults: defaults) { id, covers in
-						AnyView(MovieDetail(id: id, session: session, covers: covers).id(id))
+						AnyView(MovieDetail(id: id, session: session, covers: covers, name: name).id(id))
 					}
 				}
+				.environment(\.radarrName, name)
 				.modifier(CommandObservation(commands: session.commands))
 			}
 		}

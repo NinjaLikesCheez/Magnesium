@@ -4,10 +4,14 @@ import SwiftUI
 // Add cases only when their destinations ship. Unknown saved IDs must not hide a working tab.
 enum RadarrTab: String, CaseIterable {
 	case movies
+	case calendar
+	case queue
 
 	var icon: String {
 		switch self {
 		case .movies: "film"
+		case .calendar: "calendar"
+		case .queue: "tray.and.arrow.down"
 		}
 	}
 }
@@ -81,15 +85,17 @@ struct TabEditor: View {
 }
 
 struct RadarrTabs<Content: View>: View {
+	let session: RadarrSession
 	let movies: () -> Content
 	let menu: AnyView
 	@AppStorage private var data: Data
 	@State private var selected: RadarrTab
 
-	init(id: UUID, menu: AnyView, defaults: UserDefaults, @ViewBuilder movies: @escaping () -> Content) {
+	init(session: RadarrSession, menu: AnyView, defaults: UserDefaults, @ViewBuilder movies: @escaping () -> Content) {
+		self.session = session
 		self.movies = movies
 		self.menu = menu
-		let key = TabLayout.key(id)
+		let key = TabLayout.key(session.installationID)
 		_data = AppStorage(wrappedValue: Data(), key, store: defaults)
 		let layout = TabLayout.read(defaults.data(forKey: key) ?? Data())
 		_selected = State(initialValue: layout.visible.first.flatMap(RadarrTab.init(rawValue:)) ?? .movies)
@@ -103,6 +109,8 @@ struct RadarrTabs<Content: View>: View {
 					ModuleStack(menu: menu) {
 						switch tab {
 						case .movies: movies()
+						case .calendar: ReleaseCalendar(session: session)
+						case .queue: MovieQueue(session: session)
 						}
 					}
 				}

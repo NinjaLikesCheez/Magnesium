@@ -150,7 +150,8 @@ import UIKit
 		editor.address = fixture.address
 		editor.secret = server.secret
 		editor.beginTest()
-		try await wait { editor.version != nil }
+		try await wait { editor.attempt == nil }
+		try #require(editor.version == fixture.version)
 		try #require(editor.save())
 		return try await library(fixture, id: id)
 	}
