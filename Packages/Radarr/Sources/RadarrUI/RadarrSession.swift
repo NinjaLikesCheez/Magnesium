@@ -21,7 +21,8 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	private(set) var covers: MovieCovers?
 	// Retain unresolved additions across navigation, never across connection replacements.
 	enum Addition { case submitting, uncertain }
-	var additions: [Int: Addition] = [:]
+	var additions = MovieReservations()
+	var exclusions = MovieReservations()
 	@ObservationIgnored private(set) lazy var commands = CommandJobs(session: self)
 	@ObservationIgnored private(set) lazy var collections = CollectionsScreen.Model(session: self)
 	@ObservationIgnored private(set) lazy var rootFolders = RootFolders.Model(session: self)
@@ -88,6 +89,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 
 	private func apply(_ record: Connection?, storage: Storage = .ready) {
 		additions.removeAll()
+		exclusions.removeAll()
 		collections.invalidate()
 		collections = CollectionsScreen.Model(session: self)
 		rootFolders.invalidate()

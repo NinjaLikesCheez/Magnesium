@@ -21,7 +21,9 @@ struct MovieAdd: View {
 				Text(model.movie.displayTitle).font(.headline)
 				LabeledContent("Radarr", value: name)
 			}
-			if model.uncertain {
+			if model.session.exclusions[model.movie.id] != nil {
+				Text("Check the pending import list exclusion in Discover before adding this movie.")
+			} else if model.uncertain {
 				Section {
 					Text("This movie may already be saved. Checking the library won’t repeat the add or search.")
 					Button("Check Library") { operation = Task { await model.checkLibrary() } }.disabled(model.busy)
@@ -29,8 +31,7 @@ struct MovieAdd: View {
 			} else if !model.submitting || model.busy {
 				if let choices = model.choices {
 					Group {
-						destination(choices)
-						policy
+						MovieAddSettings(model: model, name: name, choices: choices, allowCollection: model.movie.hasCollection)
 						Section {
 							Button(model.search ? "Add and Search" : "Add Movie") {
 								operation = Task { await model.submit() }
@@ -60,8 +61,20 @@ struct MovieAdd: View {
 	private func errorCard(_ problem: Model.Problem) -> some View {
 		ErrorPanelCard(error: problem) { model.problem = nil }
 	}
+}
 
-	@ViewBuilder private func destination(_ choices: MovieAddChoices) -> some View {
+struct MovieAddSettings: View {
+	@Bindable var model: MovieAdd.Model
+	let name: String
+	let choices: MovieAddChoices
+	let allowCollection: Bool
+
+	var body: some View {
+		destination
+		policy
+	}
+
+	@ViewBuilder private var destination: some View {
 		Section("Library") {
 			NavigationLink {
 				RootFolders(model: model.session.rootFolders, name: name, selection: $model.root)
@@ -91,7 +104,7 @@ struct MovieAdd: View {
 		Section {
 			Picker("Monitor", selection: $model.monitor) {
 				Text("Movie Only").tag(MovieMonitor.movieOnly)
-				if model.movie.hasCollection { Text("Movie and Collection").tag(MovieMonitor.movieAndCollection) }
+				if allowCollection { Text("Movie and Collection").tag(MovieMonitor.movieAndCollection) }
 				Text("None").tag(MovieMonitor.none)
 			}
 		} footer: {

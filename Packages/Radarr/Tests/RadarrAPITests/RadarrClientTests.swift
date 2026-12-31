@@ -3,7 +3,7 @@ import Testing
 
 @testable import RadarrAPI
 
-private actor Spy: RadarrTransport {
+actor Spy: RadarrTransport {
 	private(set) var requests: [URLRequest] = []
 	let respond: @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
@@ -28,7 +28,7 @@ private actor Spy: RadarrTransport {
 	}
 }
 
-private func client(_ spy: Spy) throws -> RadarrClient {
+func client(_ spy: Spy) throws -> RadarrClient {
 	try RadarrClient(
 		baseURL: #require(URL(string: "https://local.invalid:8443/media%20box/radarr/")),
 		apiKey: { "synthetic" }, transport: spy)
