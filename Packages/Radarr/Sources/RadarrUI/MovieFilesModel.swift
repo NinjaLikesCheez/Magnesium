@@ -163,7 +163,9 @@ extension MovieFiles {
 
 		private func matches(_ fresh: MovieSummary, _ disk: [MovieFile], _ rows: [MovieFile]) -> Bool {
 			guard fresh.tmdbId == movie.tmdbId, fresh.movieFileId == movie.movieFileId, fresh.hasFile == movie.hasFile,
-				fresh.monitored == movie.monitored, fresh.path == movie.path, Self.valid(disk, movie.id) else { return false }
+				fresh.monitored == movie.monitored, Self.valid(disk, movie.id),
+				fresh.path.map({ Data($0.utf8) }) == movie.path.map({ Data($0.utf8) }) else { return false }
+			if rows.contains(where: { $0.path?.isEmpty != false }), movie.path?.isEmpty != false { return false }
 			return rows.allSatisfy { original in
 				guard let file = disk.first(where: { $0.id == original.id }) else { return false }
 				return file.sameFile(as: original) && file.indexerFlags == original.indexerFlags
