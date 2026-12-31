@@ -21,7 +21,8 @@ extension CommandJob {
 		case .vanished: "Radarr no longer reports this search. Its outcome is unknown."
 		case .completed: "Search complete. There may be no download. Check Queue for activity."
 		case .failed: "Search failed"
-		case .cancelled: "Cancelled on Radarr"
+		case .cancelled:
+			removedFromQueueOnly ? "Removed from the queue. Radarr may run this search after a restart." : "Cancelled on Radarr"
 		}
 	}
 }
@@ -73,7 +74,7 @@ private struct SearchJobSection: View {
 				Text(job.statusText)
 				if job.canDismiss { Button("Dismiss Status") { commands.dismiss(job) } }
 			}
-			if job.needsObservation || job.state == .vanished {
+			if job.canCheckStatus {
 				Button("Check Status") { Task { await commands.reconcile(job) } }
 			}
 			if job.canCancel {
