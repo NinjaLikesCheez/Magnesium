@@ -2,6 +2,13 @@ import Foundation
 import Observation
 import RadarrAPI
 
+private extension QueueAction {
+	var reportsFailure: Bool {
+		guard case .remove(let removal) = self else { return false }
+		return removal.block != .none
+	}
+}
+
 extension QueueItem {
 	var pendingRelease: Bool { status == "delay" || status == "downloadClientUnavailable" }
 
@@ -127,7 +134,8 @@ extension QueueItem {
 		guard results.values.contains(.notSent) else { return }
 		let commands = queue.session.commands
 		let removal = CommandJobs.QueueRemoval(id: reservationID, rows: chosen.filter { results[$0.id] == .notSent })
-		guard !queue.session.historyChanges.conflicts(with: removal.sources()), commands.reserve(removal) else {
+		guard !queue.session.historyChanges.conflicts(with: removal.sources(), reportsFailure: action.reportsFailure),
+			commands.reserve(removal) else {
 			for row in chosen where results[row.id] == .notSent { results[row.id] = .busy }
 			return
 		}
@@ -159,7 +167,8 @@ extension QueueItem {
 		do {
 			try await queue.session.withMutation(
 				activity: activity, isCurrent: {
-					self.queue.actionIsCurrent && !self.cancelled && !history.conflicts(with: sources)
+					self.queue.actionIsCurrent && !self.cancelled
+						&& !history.conflicts(with: sources, reportsFailure: action.reportsFailure)
 				},
 				{ [submitted] client in try await client.applyQueueAction(action, ids: submitted) }
 			)
