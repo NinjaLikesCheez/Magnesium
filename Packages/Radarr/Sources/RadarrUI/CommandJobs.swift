@@ -38,7 +38,16 @@ struct CommandJob: Identifiable, Equatable {
 	private(set) var refreshID = UUID()
 	private var wake = UUID()
 	private var reads: [UUID: UUID] = [:]
-	var searchJobs: [CommandJob] { jobs.values.filter { $0.request != .refreshCollections } }
+	var searchJobs: [CommandJob] { jobs.values.filter { $0.request != .refreshCollections && $0.request.scan == nil } }
+	var scans: [CommandJob] { jobs.values.filter { $0.request.scan != nil } }
+
+	func scanJob(for target: DownloadScan) -> CommandJob? {
+		scans.first { job in
+			guard let scan = job.request.scan else { return false }
+			return scan.path.utf8.elementsEqual(target.path.utf8)
+				|| (scan.downloadClientId != nil && scan.downloadClientId == target.downloadClientId)
+		}
+	}
 	var needsObservation: Bool { jobs.values.contains(where: \.needsObservation) }
 	var observationID: UUID? { needsObservation ? wake : nil }
 
@@ -53,6 +62,7 @@ struct CommandJob: Identifiable, Equatable {
 	func submit(_ request: CommandRequest, movies: [String] = []) async {
 		guard let session, session.isConfigured, !Task.isCancelled, jobs[request] == nil else { return }
 		if request == .refreshCollections && !session.collections.canChangeCollections { return }
+		if let scan = request.scan, scanJob(for: scan) != nil { return }
 		let job = CommandJob(request: request, movies: movies)
 		jobs[request] = job
 		do {

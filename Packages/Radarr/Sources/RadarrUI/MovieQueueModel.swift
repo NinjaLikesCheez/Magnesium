@@ -168,17 +168,7 @@ extension MovieQueue {
 			let activity = pendingActivity
 			// A full snapshot covers searches completed before the read, not during it.
 			let revision = session.commands.refreshID
-			let rows = try await session.withClient { client in
-				var page = try await client.queue(page: 1, pageSize: size)
-				if page.totalRecords > size, page.totalRecords <= 10_000 {
-					page = try await client.queue(page: 1, pageSize: page.totalRecords)
-				}
-				// QueueController resolves tracked entries by download ID, not just queue ID.
-				let downloads = page.records.compactMap(\.downloadId).filter { !$0.isEmpty }
-				guard page.records.count == page.totalRecords, Set(downloads).count == downloads.count,
-					Set(page.records.map(\.id)).count == page.records.count else { throw RadarrError.invalidResponse }
-				return page.records
-			}
+			let rows = try await session.withClient { try await $0.queueSnapshot(size: size) }
 			guard current else { throw CancellationError() }
 			// A superseded snapshot can neither authorize a write nor establish its outcome.
 			guard activity == pendingActivity, revision == session.commands.refreshID else { return nil }

@@ -33,11 +33,13 @@ struct RootFolders: View {
 				Text(verbatim: name).textCase(nil)
 			}
 			if browsing {
-				FolderBrowser(model: model) { path in
-					Task {
-						await model.add(path)
-						if model.problem == nil || model.unresolved { browsing = false }
-					}
+				FolderBrowser(model: model, adding: true) { path in
+					Button("Add \(path)", systemImage: "plus") {
+						Task {
+							await model.add(path)
+							if model.problem == nil || model.unresolved { browsing = false }
+						}
+					}.disabled(!model.ready)
 				}
 			}
 			ForEach(model.items ?? []) { root in
@@ -147,9 +149,10 @@ extension RootFolders {
 	}
 }
 
-private struct FolderBrowser: View {
+struct FolderBrowser<Action: View>: View {
 	let model: RootFolders.Model
-	let add: (String) -> Void
+	let adding: Bool
+	@ViewBuilder let action: (String) -> Action
 	@State private var browser = RootFolders.BrowserState()
 
 	var body: some View {
@@ -168,10 +171,7 @@ private struct FolderBrowser: View {
 				} else if !browser.path.isEmpty {
 					Button("Server Folders", systemImage: "server.rack") { browser.browse("") }
 				}
-				if !browser.path.isEmpty {
-					Button("Add \(browser.path)", systemImage: "plus") { add(browser.path) }
-						.disabled(!model.ready)
-				}
+				if !browser.path.isEmpty { action(browser.path) }
 				ForEach(listing.directories) { entry in
 					Button(entry.name ?? entry.path, systemImage: "folder") { browser.browse(entry.path) }
 				}
@@ -180,7 +180,11 @@ private struct FolderBrowser: View {
 		} header: {
 			Text("Browse Radarr")
 		} footer: {
-			Text("Browse a server path, then add it. Radarr checks that the folder exists and is writable.")
+			if adding {
+				Text("Browse a server path, then add it. Radarr checks that the folder exists and is writable.")
+			} else {
+				Text("Choose a folder on Radarr to preview files without importing them.")
+			}
 		}
 		.disabled(model.busy)
 		.task(id: browser.request) { [request = browser.request, path = browser.path] in
