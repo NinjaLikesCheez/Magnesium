@@ -109,6 +109,20 @@ private actor EventSource: RadarrTransport, RadarrEventTransport {
 		#expect(await source.reads == 2)
 	}
 
+	@Test func collectionEventRevokesOnlyCollectionApprovalBeforeBatchDelivery() async throws {
+		let source = EventSource()
+		let clock = UpdateClock()
+		let session = try await configured(source, clock)
+		let reader = Task { await session.updates.watch(.commands) { Issue.record("Premature refresh") } }
+		defer { reader.cancel() }
+		try await eventually { await source.starts == 1 }
+		let before = session.collectionActivity
+		await source.emit(.collection)
+		try await eventually { await source.delivered == 1 }
+		#expect(session.collectionActivity != before)
+		#expect(session.activityRevision == before.shared)
+	}
+
 	@Test(arguments: [RadarrEvent.queue, .movie])
 	func eachEventRevokesActivityBeforeBatchDelivery(_ event: RadarrEvent) async throws {
 		let source = EventSource()
