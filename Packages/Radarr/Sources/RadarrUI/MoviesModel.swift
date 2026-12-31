@@ -53,6 +53,16 @@ extension Movies {
 			edits.observe(self)
 		}
 
+		func invalidateRemoved(_ ids: Set<Int>, replacements: [MovieSummary]) {
+			request = nil
+			let updated = ids.union(replacements.map(\.id))
+			for id in updated { bulkSelection.removeValue(forKey: id) }
+			movies?.removeAll { updated.contains($0.id) }
+			movies?.append(contentsOf: replacements)
+			if let selected, ids.contains(selected) { self.selected = nil }
+			revision = UUID()
+		}
+
 		func apply(_ movie: MovieSummary) {
 			guard let index = movies?.firstIndex(where: { $0.id == movie.id }) else { return }
 			// An older in-flight library read must not undo the edit.

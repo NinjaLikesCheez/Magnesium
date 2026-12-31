@@ -23,7 +23,8 @@ import RadarrAPI
 		}
 	}
 
-	@ObservationIgnored private weak var session: RadarrSession?
+	@ObservationIgnored private(set) weak var session: RadarrSession?
+	var removal: MovieRemoval.Model?
 	private let lists = NSHashTable<Movies.Model>.weakObjects()
 	private let details = NSHashTable<MovieDetail.Model>.weakObjects()
 	private(set) var saving: Set<Int> = []
@@ -54,9 +55,22 @@ import RadarrAPI
 	func observe(_ list: Movies.Model) { lists.add(list) }
 	func observe(_ detail: MovieDetail.Model) { details.add(detail) }
 
+	func isRemoving(tmdbID: Int) -> Bool {
+		guard let removal, removal.busy || removal.uncertain else { return false }
+		return removal.tmdbIDs.contains(tmdbID)
+	}
+
+	func invalidateRemoved(_ ids: Set<Int>, replacements: [MovieSummary]) {
+		guard !ids.isEmpty || !replacements.isEmpty else { return }
+		for id in ids { problems[id] = nil }
+		for list in lists.allObjects { list.invalidateRemoved(ids, replacements: replacements) }
+		for detail in details.allObjects where ids.contains(detail.id) { detail.invalidateRemoved() }
+	}
+
 	func save(_ id: Int, change: MovieMonitoringChange) async {
 		guard pending[id] == nil else { return }
-		guard let session, session.edits === self, !Task.isCancelled, saving.insert(id).inserted else { return }
+		guard let session, session.edits === self, !Task.isCancelled,
+			removal?.selection.contains(id) != true, saving.insert(id).inserted else { return }
 		defer { saving.remove(id) }
 		problems[id] = nil
 		do {
@@ -84,7 +98,8 @@ import RadarrAPI
 	}
 
 	func check(_ id: Int) async {
-		guard let session, session.edits === self, !Task.isCancelled, saving.insert(id).inserted else { return }
+		guard let session, session.edits === self, !Task.isCancelled,
+			removal?.selection.contains(id) != true, saving.insert(id).inserted else { return }
 		defer { saving.remove(id) }
 		if let review = pending[id] {
 			await reconcile(review, session: session)
@@ -103,11 +118,11 @@ import RadarrAPI
 	func submit(_ review: MovieSettings.Review) async {
 		let id = review.id
 		guard let session, session.edits === self, !Task.isCancelled, problems[id] == nil,
-			pending[id] == nil, saving.insert(id).inserted else { return }
+			pending[id] == nil, removal?.selection.contains(id) != true, saving.insert(id).inserted else { return }
 		defer { saving.remove(id) }
 		pending[id] = review
 		do {
-			try await session.withMutation { try await $0.saveSettings(review) }
+			try await session.withMutation(activity: session.activityRevision) { try await $0.saveSettings(review) }
 		} catch is RadarrWriteError {
 			// A lost response is not permission to repeat a PUT.
 		} catch {
@@ -133,14 +148,14 @@ import RadarrAPI
 		let result = BulkResult()
 		let ids = Set(review.entries.map(\.id))
 		guard let session, session.edits === self, session.generation == review.context.generation,
-			!Task.isCancelled, !ids.isEmpty,
+			!Task.isCancelled, !ids.isEmpty, removal?.selection.isDisjoint(with: ids) != false,
 			saving.isDisjoint(with: ids), ids.allSatisfy({ pending[$0] == nil && problems[$0] == nil })
 		else { return result }
 		saving.formUnion(ids)
 		defer { saving.subtract(ids) }
 		for entry in review.entries { pending[entry.id] = entry }
 		do {
-			try await session.withMutation { try await $0.saveBulk(review) }
+			try await session.withMutation(activity: session.activityRevision) { try await $0.saveBulk(review) }
 		} catch is RadarrWriteError {
 			// An incomplete response may still represent a partial change.
 		} catch {

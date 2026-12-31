@@ -41,7 +41,7 @@ struct MonitoringButton: View {
 			}
 			.accessibilityLabel(monitored ? "Stop monitoring \(movie.displayTitle)" : "Monitor \(movie.displayTitle)")
 			.accessibilityValue(monitored ? "Monitored" : "Unmonitored")
-			.disabled(edits.problems[movie.id] != nil)
+			.disabled(edits.problems[movie.id] != nil || edits.removal?.selection.contains(movie.id) == true)
 		}
 	}
 }
@@ -72,6 +72,7 @@ struct MovieMonitoringControls: View {
 			}
 		}
 		.disabled(edits.saving.contains(movie.id) || edits.problems[movie.id] != nil)
+		.disabled(edits.removal?.selection.contains(movie.id) == true)
 		if edits.saving.contains(movie.id) { ProgressView("Updating movie settings") }
 		MovieEditError(id: movie.id, edits: edits)
 	}
@@ -85,7 +86,7 @@ struct MovieEditError: View {
 		if let problem = edits.problems[id] {
 			ErrorPanelCard(error: problem, primaryButtonTitle: "Check Settings") {
 				Task { await edits.check(id) }
-			}.disabled(edits.saving.contains(id))
+			}.disabled(edits.saving.contains(id) || edits.removal?.selection.contains(id) == true)
 		}
 	}
 }

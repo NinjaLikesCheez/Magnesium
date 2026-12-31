@@ -55,7 +55,19 @@ public struct MovieSummary: Identifiable, Decodable, Sendable {
 	public let movieFileId: Int?
 	public let movieFile: File?
 	public let sizeOnDisk: Int64?
+	private let path: String?
 	private let images: [Cover]?
+
+	var deletionFolder: DeletionFolder? { DeletionFolder(path) }
+	package var hasRemovalPath: Bool { deletionFolder != nil }
+
+	/// Compare the server folder without exposing it in presentation or diagnostics.
+	package func matchesRemovalTarget(_ other: Self) -> Bool {
+		id == other.id && tmdbId == other.tmdbId && title == other.title && year == other.year
+			&& path.map { Data($0.utf8) } == other.path.map { Data($0.utf8) }
+			&& movieFileId == other.movieFileId && hasFile == other.hasFile
+			&& movieFile?.size == other.movieFile?.size
+	}
 
 	/// Only retain Radarr's short cache token in the cache key, never a URL or arbitrary query.
 	public var posterRevision: String? { revision("poster") }
