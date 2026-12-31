@@ -35,10 +35,12 @@ private actor FranchiseTransport: RadarrTransport {
 	func loseReply() { lost = true }
 	func publishPolicy() { monitored = true }
 	private var refreshFixture: String?
+	private var rootID = 1
 	private var profile = #"[{"id":2,"name":"HD","items":[{"allowed":true}]}]"#
 	private var tag = #"[{"id":5,"label":"Orbit","category":1}]"#
 	func changeOption(_ field: String) {
 		switch field {
+		case "rootID": rootID = 2
 		case "name": profile = profile.replacingOccurrences(of: "HD", with: "SD")
 		case "label": tag = tag.replacingOccurrences(of: "Orbit", with: "Moon")
 		case "items": profile = profile.replacingOccurrences(of: "true", with: "false")
@@ -159,7 +161,7 @@ private actor FranchiseTransport: RadarrTransport {
 			let action = duringPreflight
 			duringPreflight = nil
 			await action?()
-			body = #"[{"id":1,"accessible":true,"path":"/Films"}]"#
+			body = #"[{"id":\#(rootID),"accessible":true,"path":"/Films"}]"#
 		case "9":
 			#expect(request.httpMethod == "PUT")
 			writes += 1
@@ -344,7 +346,7 @@ private extension CollectionsScreen.Model {
 }
 
 extension CollectionTests {
-	@Test(arguments: ["items", "category"])
+	@Test(arguments: ["items", "category", "rootID"])
 	func refreshRechecksInheritedMetadata(_ field: String) async throws {
 		await transport.useRefreshFixture()
 		let session = try await connected()
@@ -354,12 +356,13 @@ extension CollectionTests {
 		await store.refresh(approval)
 		#expect(store.problem == .refreshChanged)
 		#expect(await transport.commands == 0)
+		#expect(await transport.writes == 0)
 		let fresh = try #require(await store.reviewRefresh())
 		await store.refresh(fresh)
 		#expect(await transport.commands == 1)
 	}
 
-	@Test(arguments: ["items", "category"])
+	@Test(arguments: ["items", "category", "rootID"])
 	func bulkRechecksUnselectedInheritedMetadata(_ field: String) async throws {
 		await transport.useBulkFixture(known: true)
 		await transport.includeThirdCollection(known: true)
@@ -372,6 +375,7 @@ extension CollectionTests {
 		await transport.changeOption(field)
 		await store.save(review)
 		#expect(store.problem == .optionsChanged)
+		#expect(await transport.commands == 0)
 		#expect(await transport.writes == 0)
 		#expect(store.pending == nil)
 		let updated = try await store.loadOptions()
