@@ -72,7 +72,10 @@ final class VaultDouble: Keychain {
 	private let store = InMemoryKeychain()
 	private let address = "https://server.invalid/movies"
 
-	@Test(arguments: ["6.1.2.3", "7", "7..1.2", "7.0.0.private", "", "8.0.0.1"])
+	@Test(arguments: [
+		"5.1.2.3", "8.0.0.1", "", "7", "7..1.2", "7.0.0.private", "6.1.2", "6.1.2.3.4", "6..2.3",
+		"6.1.2.", "6.1.2.beta", "6.1.2.٣", "6.1.2.12345678901", "06.1.2.3",
+	])
 	func rejectsUnsupportedOrMalformedVersion(_ version: String) async {
 		let session = RadarrSession(installationID: UUID(), store: store, transport: Probe(version: version))
 		let editor = ConnectionForm.Model(session: session)
@@ -84,7 +87,8 @@ final class VaultDouble: Keychain {
 		#expect(!editor.save())
 	}
 
-	@Test func wrongServiceCannotReplaceWorkingConnection() async {
+	@Test(arguments: ["6.4.4.10685", "7.1.2.11103"])
+	func wrongServiceCannotReplaceWorkingConnection(_ version: String) async {
 		let id = UUID()
 		let original = RadarrSession(installationID: id, store: store, transport: Probe())
 		let first = ConnectionForm.Model(session: original)
@@ -92,11 +96,13 @@ final class VaultDouble: Keychain {
 		first.secret = UUID().uuidString
 		await first.test()
 		#expect(first.save())
-		let session = RadarrSession(installationID: id, store: store, transport: Probe(name: "Sonarr"))
+		let session = RadarrSession(
+			installationID: id, store: store, transport: Probe(name: "Sonarr", version: version))
 		let editor = ConnectionForm.Model(session: session)
 		editor.secret = UUID().uuidString
 		await editor.test()
 		#expect(editor.problem == .service)
+		#expect(editor.version == nil)
 		#expect(!editor.save())
 		#expect(session.generation == original.generation)
 	}
@@ -308,21 +314,27 @@ final class VaultDouble: Keychain {
 		#expect(!editor.save())
 	}
 
-	@Test func testBeforeSaveAndRestore() async throws {
+	@Test(arguments: ["6.0.4.10291", "6.4.4.10685", "6.1.2.3", "7.1.2.11103"])
+	func testBeforeSaveAndRestore(_ version: String) async throws {
 		let id = UUID()
-		let session = RadarrSession(installationID: id, store: store, transport: Probe())
+		let key = UUID().uuidString
+		let probe = Probe(version: version, expectedKey: key)
+		let session = RadarrSession(installationID: id, store: store, transport: probe)
 		let editor = ConnectionForm.Model(session: session)
 		editor.address = address
-		editor.secret = UUID().uuidString
+		editor.secret = key
 		#expect(!editor.save())
 		await editor.test()
-		#expect(editor.version == "7.1.2.11103")
+		#expect(editor.problem == nil)
+		#expect(editor.version == version)
 		#expect(!session.isConfigured)
-		#expect(editor.save())
-		let restored = RadarrSession(installationID: id, store: store, transport: Probe())
+		try #require(editor.save())
+		let restored = RadarrSession(installationID: id, store: store, transport: probe)
 		#expect(restored.isConfigured)
+		#expect(restored.address == address)
 		#expect(restored.generation == session.generation)
 		let status = try await restored.withClient { try await $0.systemStatus() }
 		#expect(status.appName == "Radarr")
+		#expect(status.version == version)
 	}
 }

@@ -1,4 +1,4 @@
-"""Offline checks for the Radarr v3 pin and the client's read-only entry points."""
+"""Offline checks for Radarr 6 and 7 API v3 contracts."""
 import json
 from pathlib import Path
 import subprocess
@@ -8,6 +8,7 @@ import unittest
 
 TOOLS = Path(__file__).resolve().parent
 SPEC = TOOLS / "Contract/openapi.json"
+INT32 = {"type": "integer", "format": "int32"}
 
 
 def check(*args):
@@ -16,9 +17,113 @@ def check(*args):
     )
 
 
-class ContractTests(unittest.TestCase):
+def ref(name):
+    return {"$ref": f"#/components/schemas/{name}"}
+
+
+def rows(name):
+    return {"type": "array", "items": ref(name)}
+
+
+class ContractShapes:
+    def assert_operation(self, spec, method, route, responses, body=None, query=None):
+        op = spec["paths"]["/api/v3/" + route][method]
+        params = op.get("parameters", [])
+        self.assertEqual({p["name"]: p["schema"]["type"] for p in params if p["in"] == "query"}, query or {})
+        if "{id}" in route:
+            # Both pins describe the filter PUT path as string, unlike DELETE and the resource ID.
+            identifier = next(p for p in params if p["in"] == "path" and p["name"] == "id")
+            self.assertTrue(identifier["required"])
+            filter_put = (method, route) == ("put", "customfilter/{id}")
+            self.assertEqual(identifier["schema"], {"type": "string"} if filter_put else INT32)
+        if body is None:
+            self.assertNotIn("requestBody", op)
+        else:
+            self.assertEqual(op["requestBody"]["content"]["application/json"]["schema"], ref(body))
+        self.assertEqual(set(op["responses"]), set(responses), (method, route))
+        for status, schema in responses.items():
+            reply = op["responses"][status]
+            if schema is None:  # Undocumented body, not a guarantee of an empty reply.
+                self.assertNotIn("content", reply)
+            else:
+                self.assertEqual(reply["content"]["application/json"]["schema"], schema)
+
+    def test_command_contract(self):
+        spec = json.loads(self.spec.read_bytes())
+        command = ref("CommandResource")
+        self.assert_operation(spec, "post", "command", {self.create_status: command, **self.not_found}, "CommandResource")
+        self.assert_operation(spec, "get", "command/{id}", {"200": command, **self.not_found})
+        self.assert_operation(spec, "delete", "command/{id}", {"200": None})
+        schemas = spec["components"]["schemas"]
+        fields = schemas["CommandResource"]["properties"]
+        self.assertEqual(fields["id"], INT32)
+        self.assertEqual(fields["name"]["type"], "string")
+        self.assertEqual(fields["body"], ref("Command"))
+        # The generic schema doesn't describe MoviesSearch's command-specific payload.
+        self.assertNotIn("movieIds", schemas["Command"]["properties"])
+        self.assertEqual(fields["status"], ref("CommandStatus"))
+        self.assertEqual(fields["result"], ref("CommandResult"))
+        self.assertCountEqual(schemas["CommandStatus"]["enum"],
+                              ["queued", "started", "completed", "failed", "aborted", "cancelled", "orphaned"])
+        self.assertCountEqual(schemas["CommandResult"]["enum"], ["unknown", "successful", "unsuccessful"])
+
+    def test_root_folder_contract(self):
+        spec = json.loads(self.spec.read_bytes())
+        self.assert_operation(spec, "post", "rootfolder", {self.create_status: ref("RootFolderResource"), **self.not_found},
+                              "RootFolderResource")
+        self.assert_operation(spec, "delete", "rootfolder/{id}", {"200": None})
+        fields = spec["components"]["schemas"]["RootFolderResource"]["properties"]
+        self.assertEqual(fields["id"], INT32)
+        self.assertEqual(fields["path"]["type"], "string")
+        self.assertEqual(fields["accessible"]["type"], "boolean")
+        self.assertEqual(fields["freeSpace"]["format"], "int64")
+        self.assertEqual(fields["unmappedFolders"]["items"], ref("UnmappedFolder"))
+
+    def test_folder_browsing_contract(self):
+        spec = json.loads(self.spec.read_bytes())
+        browse = {"path": "string", "includeFiles": "boolean", "allowFoldersWithoutTrailingSlashes": "boolean"}
+        for route, query, resource in (("filesystem", browse, "FileSystemResult"),
+                                       ("filesystem/type", {"path": "string"}, "FileSystemTypeResource")):
+            with self.subTest(route=route):
+                schema = ref(resource) if self.filesystem_documented else None
+                self.assert_operation(spec, "get", route, {"200": schema}, query=query)
+        if self.filesystem_documented:
+            schemas = spec["components"]["schemas"]
+            self.assertEqual(schemas["FileSystemResult"]["properties"]["directories"]["items"], ref("FileSystemModel"))
+            for name in ("FileSystemModel", "FileSystemTypeResource"):
+                self.assertEqual(schemas[name]["properties"]["type"], ref("FileSystemEntityType"))
+            self.assertTrue({"drive", "folder"}.issubset(schemas["FileSystemEntityType"]["enum"]))
+
+    def test_movie_monitoring_contract(self):
+        spec = json.loads(self.spec.read_bytes())
+        # The client decodes a movie array; v6 omits that controller response shape.
+        self.assert_operation(spec, "put", "movie/editor", self.editor_responses, "MovieEditorResource")
+        schemas = spec["components"]["schemas"]
+        fields = schemas["MovieEditorResource"]["properties"]
+        self.assertEqual(fields["movieIds"]["type"], "array")
+        self.assertEqual(fields["movieIds"]["items"], INT32)
+        self.assertEqual(fields["monitored"], {"type": "boolean", "nullable": True})
+        self.assertEqual(fields["minimumAvailability"], ref("MovieStatusType"))
+        self.assertTrue({"announced", "inCinemas", "released"}.issubset(schemas["MovieStatusType"]["enum"]))
+
+    def test_saved_filter_contract(self):
+        spec = json.loads(self.spec.read_bytes())
+        resource = ref("CustomFilterResource")
+        self.assert_operation(spec, "get", "customfilter", {"200": rows("CustomFilterResource")})
+        self.assert_operation(spec, "post", "customfilter", {self.create_status: resource, **self.not_found},
+                              "CustomFilterResource")
+        self.assert_operation(spec, "put", "customfilter/{id}", {self.filter_update_status: resource, **self.not_found},
+                              "CustomFilterResource")
+        self.assert_operation(spec, "delete", "customfilter/{id}", {"200": None})
+        fields = spec["components"]["schemas"]["CustomFilterResource"]["properties"]
+        self.assertEqual(fields["id"], INT32)
+        for name in ("type", "label"):
+            self.assertEqual(fields[name]["type"], "string")
+        self.assertEqual(fields["filters"]["type"], "array")
+        self.assertEqual(fields["filters"]["items"], {"type": "object", "additionalProperties": {}})
+
     def test_queue_read_contract(self):
-        spec = json.loads(SPEC.read_bytes())
+        spec = json.loads(self.spec.read_bytes())
         queue = spec["paths"]["/api/v3/queue"]["get"]
         params = {p["name"]: p["schema"] for p in queue["parameters"] if p["in"] == "query"}
         for name in ("page", "pageSize"):
@@ -36,45 +141,22 @@ class ContractTests(unittest.TestCase):
         self.assertIn("delay", schemas["QueueStatus"]["enum"])
         self.assertIn("importBlocked", schemas["TrackedDownloadState"]["enum"])
 
-    def test_vendored_schema_matches_pin(self):
-        result = check()
-        self.assertEqual(result.returncode, 0, result.stderr)
-
-    def test_changed_schema_is_rejected_without_disclosing_input(self):
-        with tempfile.TemporaryDirectory() as directory:
-            candidate = Path(directory) / "private-candidate.json"
-            data = SPEC.read_bytes().replace(b'"MovieResource"', b'"PrivateMarker"')
-            candidate.write_bytes(data)
-            result = check("--spec", candidate)
-            self.assertEqual(result.returncode, 1)
-            self.assertIn("schema drift", result.stderr)
-            self.assertNotIn("PrivateMarker", result.stdout + result.stderr)
-            self.assertNotIn(candidate.name, result.stdout + result.stderr)
-            self.assertEqual(candidate.read_bytes(), data)
-
-    def test_missing_input_does_not_disclose_path(self):
-        with tempfile.TemporaryDirectory() as directory:
-            result = check("--spec", Path(directory) / "private-candidate.json")
-            self.assertNotEqual(result.returncode, 0)
-            self.assertNotIn(directory, result.stdout + result.stderr)
-
     def test_movie_add_contract(self):
-        spec = json.loads(SPEC.read_bytes())
+        spec = json.loads(self.spec.read_bytes())
         schemas = spec["components"]["schemas"]
         for route, resource in (("qualityprofile", "QualityProfile"), ("tag", "Tag"), ("rootfolder", "RootFolder")):
             reply = spec["paths"]["/api/v3/" + route]["get"]["responses"]["200"]
             items = reply["content"]["application/json"]["schema"]["items"]
             self.assertEqual(items["$ref"], f"#/components/schemas/{resource}Resource")
-        post = spec["paths"]["/api/v3/movie"]["post"]
-        for message in (post["requestBody"], post["responses"]["201"]):
-            self.assertEqual(message["content"]["application/json"]["schema"]["$ref"], "#/components/schemas/MovieResource")
+        self.assert_operation(spec, "post", "movie", {self.create_status: ref("MovieResource"), **self.not_found},
+                              "MovieResource")
         self.assertEqual(schemas["MonitorTypes"]["enum"], ["movieOnly", "movieAndCollection", "none"])
         options = schemas["AddMovieOptions"]["properties"]
         self.assertEqual(options["monitor"]["$ref"], "#/components/schemas/MonitorTypes")
         self.assertEqual(options["searchForMovie"]["type"], "boolean")
 
     def test_v3_read_contract(self):
-        spec = json.loads(SPEC.read_bytes())
+        spec = json.loads(self.spec.read_bytes())
         self.assertEqual(spec["info"]["title"], "Radarr")
         self.assertEqual(spec["info"]["version"], "3.0.0")
         auth = spec["components"]["securitySchemes"]["X-Api-Key"]
@@ -115,9 +197,17 @@ class ContractTests(unittest.TestCase):
             ("extrafile", "ExtraFileResource"),
         ):
             with self.subTest(route=route):
-                rows = response(route)
-                self.assertEqual(rows["type"], "array")
-                self.assertEqual(rows["items"]["$ref"], f"#/components/schemas/{resource}")
+                if route == "credit" and not self.credit_body_documented:
+                    # Radarr 6 declares the component but not the list response body.
+                    reply = spec["paths"]["/api/v3/credit"]["get"]["responses"]["200"]
+                    self.assertNotIn("content", reply)
+                    credit = spec["components"]["schemas"][resource]
+                    self.assertEqual(credit["type"], "object")
+                    self.assertEqual(credit["properties"]["personName"]["type"], "string")
+                else:
+                    rows = response(route)
+                    self.assertEqual(rows["type"], "array")
+                    self.assertEqual(rows["items"]["$ref"], f"#/components/schemas/{resource}")
                 params = spec["paths"]["/api/v3/" + route]["get"]["parameters"]
                 movie = next(param for param in params if param["name"] == "movieId")
                 self.assertEqual(movie["in"], "query")
@@ -126,6 +216,65 @@ class ContractTests(unittest.TestCase):
                     self.assertEqual(schema["type"], "array")
                     schema = schema["items"]
                 self.assertEqual(schema["format"], "int32")
+
+
+class Radarr6Tests(ContractShapes, unittest.TestCase):
+    # OpenAPI expectations only: 200 here doesn't override Created (201) or Accepted (202)
+    # in controller code, or establish which responses a running server will send.
+    create_status = "200"
+    filter_update_status = "200"
+    not_found = {}
+    editor_responses = {"200": None}
+    filesystem_documented = False
+    credit_body_documented = False
+    spec = TOOLS / "Contract/openapi-v6.json"
+
+
+class Radarr7Tests(ContractShapes, unittest.TestCase):
+    create_status = "201"
+    filter_update_status = "202"
+    not_found = {"404": None}
+    editor_responses = {"200": rows("MovieResource"), "400": None}
+    filesystem_documented = True
+    credit_body_documented = True
+    spec = SPEC
+
+
+class PinTests(unittest.TestCase):
+    def test_vendored_schema_matches_pin(self):
+        result = check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("v6.4.4.10685", result.stdout)
+        self.assertIn("v7.1.2.11103", result.stdout)
+
+    def test_candidates_are_checked_against_only_the_selected_major(self):
+        for major, candidate, other in (("6", Radarr6Tests.spec, SPEC), ("7", SPEC, Radarr6Tests.spec)):
+            with self.subTest(major=major):
+                result = check("--major", major, "--spec", candidate)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                result = check("--major", major, "--spec", other)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"Radarr v{major}.", result.stderr)
+                self.assertIn("schema drift", result.stderr)
+        self.assertIn("Radarr v7.", check("--spec", Radarr6Tests.spec).stderr)
+
+    def test_changed_schema_is_rejected_without_disclosing_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            candidate = Path(directory) / "private-candidate.json"
+            data = SPEC.read_bytes().replace(b'"MovieResource"', b'"PrivateMarker"')
+            candidate.write_bytes(data)
+            result = check("--spec", candidate)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("schema drift", result.stderr)
+            self.assertNotIn("PrivateMarker", result.stdout + result.stderr)
+            self.assertNotIn(candidate.name, result.stdout + result.stderr)
+            self.assertEqual(candidate.read_bytes(), data)
+
+    def test_missing_input_does_not_disclose_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = check("--spec", Path(directory) / "private-candidate.json")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn(directory, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

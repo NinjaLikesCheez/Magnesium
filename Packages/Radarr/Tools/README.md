@@ -1,9 +1,14 @@
-# Radarr v3 contract
+# Radarr 6 and 7: API v3 contracts
 
-`Contract/openapi.json` is the unmodified [Radarr v7.1.2.11103 release schema](https://github.com/Radarr/Radarr/blob/v7.1.2.11103/src/Radarr.Api.V3/openapi.json),
-from [commit 20851c9cdf742c91a2d2d44a025ff0bf5d86273b](https://github.com/Radarr/Radarr/commit/20851c9cdf742c91a2d2d44a025ff0bf5d86273b).
-The document declares OpenAPI 3.0.4, API version 3.0.0 and GPL-3.0; see the
-[upstream license](Contract/LICENSE) copied from the same commit.
+Both unmodified schemas declare OpenAPI 3.0.4 and API version 3.0.0. The API
+version does not identify the application major. All three releases share
+byte-identical [GPL-3.0 license text](Contract/LICENSE).
+
+| Release | Upstream schema at commit | Local copy |
+| --- | --- | --- |
+| v6.4.4.10685 | [a96bf7c3ecb23cb76993770727285dc17a613fbc](https://github.com/Radarr/Radarr/blob/a96bf7c3ecb23cb76993770727285dc17a613fbc/src/Radarr.Api.V3/openapi.json) | `Contract/openapi-v6.json` |
+| v6.0.4.10291 | [90cd8df1ae4985387ad1965d95a8bebad5c2bb10](https://github.com/Radarr/Radarr/blob/90cd8df1ae4985387ad1965d95a8bebad5c2bb10/src/Radarr.Api.V3/openapi.json) | Byte-identical to the v6.4.4.10685 pin |
+| v7.1.2.11103 | [20851c9cdf742c91a2d2d44a025ff0bf5d86273b](https://github.com/Radarr/Radarr/blob/20851c9cdf742c91a2d2d44a025ff0bf5d86273b/src/Radarr.Api.V3/openapi.json) | `Contract/openapi.json` |
 
 ## Offline verification
 
@@ -17,7 +22,9 @@ python3 Packages/Radarr/Tools/test_contract.py -v
 Like Sonarr's generator, the checker verifies the SHA-256 of the original bytes
 before trusting a schema. Unlike that generator, it defaults to a local file,
 never fetches anything and emits no Swift. Keep `Tools` outside SwiftPM targets.
-Pass `--spec FILE` to check a local candidate instead. Any byte change, including
+The default checks both pins. Use `--major 6` or `--major 7` for one pin.
+`--spec FILE` still checks a local candidate against **7** only; use
+`--major 6 --spec FILE` for either reviewed 6 release. Any byte change, including
 reformatting, exits nonzero. The tests alter a temporary copy and check that
 failures disclose neither the input nor its path.
 
@@ -28,6 +35,23 @@ and extra queries. Pair new client mappings with synthetic Swift
 request and decoding tests. Use `X-Api-Key` only, not the query alternative
 advertised by the schema. Never use daemon exports or captured traffic here.
 
+## Where the documents differ from controller behavior
+
+The same tests cover both schemas, including lookup, calendar, queue and add.
+Two differences need explicit expectations:
+
+- `POST /api/v3/movie`: both describe `MovieResource` in and out, but 6 lists
+  200 and 7 lists 201. In both reviewed 6 releases, [AddMovie](https://github.com/Radarr/Radarr/blob/a96bf7c3ecb23cb76993770727285dc17a613fbc/src/Radarr.Api.V3/Movies/MovieController.cs#L239-L243)
+  calls [Created](https://github.com/Radarr/Radarr/blob/a96bf7c3ecb23cb76993770727285dc17a613fbc/src/Radarr.Http/REST/RestController.cs#L149-L152)
+  (201). Keep the client's 201 check. Do not retry a write on an unexpected status.
+- `GET /api/v3/credit`: 7 declares a `CreditResource` array. The 6 schema
+  lists 200 without a body schema. Tests verify that omission, the component
+  and the `movieId` query. The [6 controller](https://github.com/Radarr/Radarr/blob/a96bf7c3ecb23cb76993770727285dc17a613fbc/src/Radarr.Api.V3/Credits/CreditController.cs#L30-L56)
+  maps to `IEnumerable<CreditResource>`; only a decoding test can exercise
+  the client's handling of that array.
+
+These checks do not run a daemon or establish compatibility with every build.
+
 ## Command tracking (#230)
 
 This slice provides the client, installation-local tracker and foreground
@@ -35,7 +59,7 @@ observation. Visible search, cancellation and acknowledgement controls belong
 to #240. Stopping observation pauses GETs and retains the job for resume;
 it never asks Radarr to stop. Only an explicit queued-job cancellation sends DELETE.
 
-On the pinned release, `CommandController.CancelCommand` returns HTTP 200 after
+On the pinned Radarr 7 release, `CommandController.CancelCommand` returns HTTP 200 after
 `CommandQueueManager.Cancel` removes the in-memory entry. A GET by ID can then
 fall back to a persisted `queued` row. After a lost reply or HTTP 202, keep the
 outcome uncertain on such reads. Offer explicit local dismissal with a warning
@@ -44,7 +68,7 @@ replays a write; a new submission requires a separate action.
 
 ## Saved movie filters (#237) — synthetic capture checklist
 
-The pinned `CustomFilterController` serves several screens. Only `movieIndex`
+The pinned Radarr 7 `CustomFilterController` serves several screens. Only `movieIndex`
 belongs here (`MovieIndexFilterModal.tsx`). Follow `movieIndexActions.js`,
 `FilterBuilderRow.js`, `FilterBuilderRowValue.js` and `createClientSideCollectionSelector.js`
 at the same tag: AND between rules, typed arrays under `value`. This editor
@@ -86,7 +110,7 @@ For the build owner, after the iPhone slot is available:
 ## Reviewing a release update (manual, online)
 
 Resolve the chosen release tag to a commit and download the public files into
-a disposable directory. These commands reproduce the current pin:
+a disposable directory. Set `tag` to a release above:
 
 ```sh
 tag=v7.1.2.11103
@@ -96,11 +120,11 @@ candidate=$(mktemp -d)
 curl -fsS "$base/src/Radarr.Api.V3/openapi.json" -o "$candidate/openapi.json"
 curl -fsS "$base/LICENSE" -o "$candidate/LICENSE"
 shasum -a 256 "$candidate/openapi.json"
-python3 Packages/Radarr/Tools/check_contract.py --spec "$candidate/openapi.json"
+python3 Packages/Radarr/Tools/check_contract.py --major "${tag:1:1}" --spec "$candidate/openapi.json"
 ```
 
 For a different digest, review the schema and license diffs, including auth,
 parameters, response types and any embedded examples. Check affected controllers
-at the same revision. Only after review, replace the two files byte for byte,
-update `TAG`, `REVISION` and `DIGEST` in `check_contract.py` and the provenance
+at the same revision. Only after review, replace the affected files byte for byte,
+update the matching `PINS` entry in `check_contract.py` and the provenance
 above, adjust affected mappings and tests, then rerun both offline commands.

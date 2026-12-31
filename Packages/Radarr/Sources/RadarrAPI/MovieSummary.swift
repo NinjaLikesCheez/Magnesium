@@ -58,8 +58,18 @@ public struct MovieSummary: Identifiable, Decodable, Sendable {
 
 	private func revision(_ kind: String) -> String? {
 		guard let url = images?.first(where: { $0.coverType == kind })?.url,
-			let query = URLComponents(string: url)?.query, query.hasPrefix("h=")
+			let components = URLComponents(string: url), let query = components.query
 		else { return nil }
+		// Early Radarr 6 emits canonical decimal DateTime.Ticks, at most 19 digits (never a 20-byte hash).
+		let prefix = "lastWrite="
+		if let raw = components.percentEncodedQuery, raw.hasPrefix(prefix) {
+			let value = raw.dropFirst(prefix.count)
+			guard value.utf8.count <= 19, let ticks = UInt64(value), ticks <= 3_155_378_975_999_999_999,
+				String(ticks) == value
+			else { return nil }
+			return String(value)
+		}
+		guard query.hasPrefix("h=") else { return nil }
 		let token = query.dropFirst(2)
 		guard token.utf8.count == 20, token.allSatisfy(\.isHexDigit) else { return nil }
 		return String(token)
