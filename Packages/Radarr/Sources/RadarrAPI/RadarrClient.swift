@@ -90,7 +90,9 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 	}
 
 	// Bulk editors return resource arrays with 202 on Radarr 6 and 200 on Radarr 7.
-	enum BulkEditor: String { case movies = "movie/editor", collections = "collection" }
+	enum BulkEditor: String {
+		case movies = "movie/editor", collections = "collection", qualitySizes = "qualitydefinition/update"
+	}
 
 	func putBulk<Body: Encodable & Sendable, Resource: Decodable & Sendable>(
 		_ editor: BulkEditor, body: Body

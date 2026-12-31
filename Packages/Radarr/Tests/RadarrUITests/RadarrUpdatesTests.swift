@@ -44,7 +44,7 @@ private actor EventSource: RadarrTransport, RadarrEventTransport {
 	func drop() { stream?.finish() }
 }
 
-@MainActor private final class UpdateClock {
+@MainActor final class UpdateClock {
 	var alarms: [Duration: AsyncStream<Void>.Continuation] = [:]
 
 	func sleep(_ duration: Duration) async throws {

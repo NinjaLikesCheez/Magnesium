@@ -79,7 +79,10 @@ struct CommandJob: Identifiable, Equatable {
 	private(set) var outcomes: [UUID: ImportOutcome] = [:]
 	private var checkingImports: Set<UUID> = []
 	var searchJobs: [CommandJob] {
-		jobs.values.filter { $0.request != .refreshCollections && $0.request.scan == nil && $0.request.maintenanceID == nil }
+		jobs.values.filter {
+			$0.request != .refreshCollections && $0.request != .resetQualityDefinitions
+				&& $0.request.scan == nil && $0.request.maintenanceID == nil
+		}
 	}
 
 	func maintenance(for id: Int) -> CommandJob? {
@@ -212,8 +215,12 @@ struct CommandJob: Identifiable, Equatable {
 		outcomes.removeAll()
 	}
 
-	func submit(_ request: CommandRequest, movies: [String] = [], activity: RadarrSession.ActivityRevision? = nil) async {
+	func submit(
+		_ request: CommandRequest, movies: [String] = [], activity: RadarrSession.ActivityRevision? = nil,
+		qualityReview: UUID? = nil
+	) async {
 		guard let session, session.isConfigured, !Task.isCancelled, jobs[request] == nil else { return }
+		if request == .resetQualityDefinitions && !session.qualitySizes.authorizesReset(qualityReview) { return }
 		if request == .refreshCollections && !session.collections.consumeRefreshAuthorization() { return }
 		let refreshActivity = request == .refreshCollections ? session.collectionActivity : nil
 		if case .downloadedMoviesScan(let scan) = request, scan.downloadClientId != nil { return }
@@ -228,6 +235,7 @@ struct CommandJob: Identifiable, Equatable {
 		do {
 			let command = try await session.withMutation(activity: activity, isCurrent: {
 				if let refreshActivity { return refreshActivity == session.collectionActivity }
+				if request == .resetQualityDefinitions { return session.qualitySizes.authorizesReset(qualityReview) }
 				if let source, self.sourceBusy(source, excluding: job.id) { return false }
 				if case .manualImport(let review) = request {
 					return review.files.allSatisfy { session.edits.canManageFiles($0.movieId, importing: job.id) }

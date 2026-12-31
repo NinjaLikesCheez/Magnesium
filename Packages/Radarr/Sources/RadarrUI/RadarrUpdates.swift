@@ -13,12 +13,13 @@ func visiblePages(count: Int?, pageSize: Int) -> Int {
 @MainActor final class RadarrUpdates {
 	typealias Sleep = @MainActor @Sendable (Duration) async throws -> Void
 	enum Surface {
-		case movies, calendar, collections, queue, commands, history, tags
+		case movies, calendar, collections, queue, commands, history, tags, qualitySizes
 
 		func affected(by events: Set<RadarrEvent>) -> Bool {
 			if events.contains(.connected) { return true }
 			switch self {
 			case .movies: return events.contains(.movie)
+			case .qualitySizes: return events.contains(.qualityDefinition)
 			case .tags: return !events.isDisjoint(with: [.tag, .movie])
 			case .calendar: return !events.isDisjoint(with: [.movie, .calendar])
 			case .collections: return !events.isDisjoint(with: [.movie, .collection])

@@ -35,6 +35,7 @@ extension EnvironmentValues {
 	var explanation: String {
 		switch request {
 		case .refreshCollections: "Refresh all collections."
+		case .resetQualityDefinitions: "Reset all quality sizes."
 		case .refreshMovie, .rescanMovie, .renameFile: request.scopeTitle
 		case .downloadedMoviesScan: "Scan for imports."
 		case .manualImport: "Import only reviewed files."
@@ -54,6 +55,7 @@ extension CommandRequest {
 		switch self {
 		case .moviesSearch(let ids): ids.count == 1 ? "1 movie" : "\(ids.count) movies"
 		case .refreshCollections: "All collections"
+		case .resetQualityDefinitions: "All quality sizes"
 		case .refreshMovie: "Refresh Metadata"
 		case .rescanMovie: "Rescan Disk"
 		case .renameFile: "Rename File"

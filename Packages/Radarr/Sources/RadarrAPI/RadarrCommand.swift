@@ -39,6 +39,7 @@ package enum CommandRequest: Hashable, Sendable {
 	case missingMoviesSearch
 	case cutoffUnmetMoviesSearch
 	case refreshCollections
+	case resetQualityDefinitions
 	case refreshMovie(Int), rescanMovie(Int)
 	case renameFile(MovieRename.Review)
 	case downloadedMoviesScan(DownloadScan)
@@ -64,6 +65,7 @@ package enum CommandRequest: Hashable, Sendable {
 		case .missingMoviesSearch: "MissingMoviesSearch"
 		case .cutoffUnmetMoviesSearch: "CutoffUnmetMoviesSearch"
 		case .refreshCollections: "RefreshCollections"
+		case .resetQualityDefinitions: "ResetQualityDefinitions"
 		case .refreshMovie: "RefreshMovie"
 		case .rescanMovie: "RescanMovie"
 		case .renameFile: "RenameFiles"
@@ -78,9 +80,11 @@ package enum CommandRequest: Hashable, Sendable {
 		var movieId: Int?
 		var path, downloadClientId, importMode: String?
 		var files: CommandFiles?
+		var resetTitles: Bool?
 	}
 
 	fileprivate func payload() throws -> Payload {
+		if self == .resetQualityDefinitions { return Payload(name: name, movieIds: nil, resetTitles: false) }
 		if let id = maintenanceID {
 			guard validID(id) else { throw RadarrError.validation }
 			if case .renameFile(let review) = self {
@@ -132,6 +136,7 @@ package struct RadarrCommand: Equatable, Sendable {
 				body.importMode == nil || body.importMode == "auto" else { return nil }
 		}
 		if request == .refreshCollections, resource.body?.collectionIds?.isEmpty == false { return nil }
+		if request == .resetQualityDefinitions, resource.body?.resetTitles != false { return nil }
 		if case .moviesSearch(let ids) = request {
 			guard let returned = resource.body?.movieIds, Set(returned) == ids else { return nil }
 		}
@@ -164,6 +169,7 @@ private enum CommandFiles: Codable, Sendable {
 private struct CommandResource: Decodable, Sendable {
 	struct Body: Decodable {
 		let movieIds, collectionIds: [Int]?
+		let resetTitles: Bool?
 		let movieId: Int?
 		let files: CommandFiles?
 		let path, downloadClientId, importMode: String?
@@ -183,7 +189,8 @@ extension RadarrClient {
 		}
 		let resource: CommandResource
 		do {
-			let strict = request == .refreshCollections || request.scan != nil || request.maintenanceID != nil
+			let strict = request == .refreshCollections || request == .resetQualityDefinitions
+				|| request.scan != nil || request.maintenanceID != nil
 			let expectedStatus = strict ? 201 : nil
 			resource = try await post("command", body: request.payload(), expectedStatus: expectedStatus)
 		} catch RadarrError.http(404) {
