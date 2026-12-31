@@ -46,7 +46,7 @@ private actor FranchiseTransport: RadarrTransport {
 			{"tmdbId":5,"status":"announced","isExcluded":false},{}]}
 			"""#
 		switch url.lastPathComponent {
-		case "status": return try await Probe().send(request)
+		case "status": return try await Probe(basePath: "").send(request)
 		case "collection":
 			if offline { throw URLError(.notConnectedToInternet) }
 			if let emptyMembersKnown {

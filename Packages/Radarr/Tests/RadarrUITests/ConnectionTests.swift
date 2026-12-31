@@ -19,10 +19,11 @@ struct Probe: RadarrTransport {
 	var version = "7.1.2.11103"
 	var status = 200
 	var expectedKey: String?
+	var basePath = "/movies"
 
 	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
 		let url = try #require(request.url)
-		#expect(url.path == "/movies/api/v3/system/status")
+		#expect(url.path == basePath + "/api/v3/system/status")
 		if let expectedKey, request.value(forHTTPHeaderField: "X-Api-Key") != expectedKey {
 			Issue.record("Incorrect installation credential")
 		}

@@ -77,35 +77,41 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 	func post<Body: Encodable & Sendable, Value: Decodable & Sendable>(
 		_ path: String, query: [URLQueryItem] = [], body: Body, expectedStatus: Int? = nil
 	) async throws -> Value {
-		try await write(.post, path, query, body, expectedStatus: expectedStatus)
+		try await write(.post, path, query, body, expectedStatuses: expectedStatus.map { [$0] })
 	}
 
 	func put<Body: Encodable & Sendable, Value: Decodable & Sendable>(
 		_ path: String, query: [URLQueryItem] = [], body: Body, expectedStatus: Int? = nil
 	) async throws -> Value {
-		try await write(.put, path, query, body, expectedStatus: expectedStatus)
+		try await write(.put, path, query, body, expectedStatuses: expectedStatus.map { [$0] })
+	}
+
+	// The bulk collection editor returns a resource array with 202 on Radarr 6 and 200 on Radarr 7.
+	func putBulkCollections<Body: Encodable & Sendable>(_ body: Body) async throws -> [MovieCollection] {
+		try await write(.put, "collection", [], body, expectedStatuses: [200, 202])
 	}
 
 	func delete(_ path: String, query: [URLQueryItem] = [], expectedStatus: Int? = nil) async throws {
 		_ = try await request(
-			endpoint(path, query: query), accept: "application/json", method: .delete, expectedStatus: expectedStatus)
+			endpoint(path, query: query), accept: "application/json", method: .delete,
+			expectedStatuses: expectedStatus.map { [$0] })
 	}
 
 	private enum Method: String { case get = "GET", post = "POST", put = "PUT", delete = "DELETE" }
 
 	private func write<Body: Encodable, Value: Decodable>(
-		_ method: Method, _ path: String, _ query: [URLQueryItem], _ body: Body, expectedStatus: Int? = nil
+		_ method: Method, _ path: String, _ query: [URLQueryItem], _ body: Body, expectedStatuses: Set<Int>?
 	) async throws -> Value {
 		guard let json = try? JSONEncoder().encode(body) else { throw RadarrError.validation }
 		let data = try await request(endpoint(path, query: query), accept: "application/json", method: method, body: json,
-			expectedStatus: expectedStatus)
+			expectedStatuses: expectedStatuses)
 		guard let value = try? JSONDecoder().decode(Value.self, from: data) else { throw RadarrWriteError.uncertain }
 		return value
 	}
 
 	private func request(
 		_ url: URL, accept: String, limit: Int? = nil, method: Method = .get, body: Data? = nil,
-		expectedStatus: Int? = nil
+		expectedStatuses: Set<Int>? = nil
 	) async throws -> Data {
 		try Task.checkCancellation()
 		let key: String
@@ -142,7 +148,7 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 			// Preserve an authoritative reply even if the caller cancelled after dispatch.
 			do {
 				let validated = try Self.validate(data, response: response, url: url, binary: false)
-				if let expectedStatus, (response as? HTTPURLResponse)?.statusCode != expectedStatus {
+				if let expectedStatuses, let http = response as? HTTPURLResponse, !expectedStatuses.contains(http.statusCode) {
 					throw RadarrWriteError.uncertain
 				}
 				return validated

@@ -137,6 +137,7 @@ private struct QueueStatusView: View {
 }
 
 private struct QueueInspection: View {
+	@Environment(\.radarrName) private var name
 	let item: QueueItem
 	let session: RadarrSession
 	let covers: MovieCovers?
@@ -157,7 +158,9 @@ private struct QueueInspection: View {
 				}
 			}
 			if let id = item.matchedID, let covers {
-				NavigationLink("View movie") { MovieDetail(id: id, session: session, covers: covers).id(id) }
+				NavigationLink("View movie") {
+					MovieDetail(id: id, session: session, covers: covers, name: name).id(id)
+				}
 			}
 			Section("Release") {
 				if let title = item.title, !title.isEmpty { Text(title) }

@@ -54,8 +54,14 @@ private func client(_ spy: Spy) throws -> RadarrClient {
 		#expect(body.count == 8)
 	}
 
-	@Test func bulkOmitsUnchangedFieldsAndRejectsTags() async throws {
-		let spy = Spy(Data(#"[{"id":9,"tmdbId":12},{"id":7,"tmdbId":42}]"#.utf8))
+	@Test(arguments: [200, 202])
+	func bulkOmitsUnchangedFieldsAndRejectsTags(_ status: Int) async throws {
+		let spy = Spy { request in
+			let url = try #require(request.url)
+			let code = request.httpMethod == "PUT" ? status : 200
+			let response = try #require(HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: nil))
+			return (Data(#"[{"id":9,"tmdbId":12},{"id":7,"tmdbId":42}]"#.utf8), response)
+		}
 		let api = try client(spy)
 		let items = try await api.collections()
 		await #expect(throws: RadarrError.validation) { try await api.updateCollections(items, changes: .init(tags: [])) }
@@ -69,6 +75,18 @@ private func client(_ spy: Spy) throws -> RadarrClient {
 		#expect(body["monitorMovies"] as? Bool == true)
 		#expect(body["monitored"] as? Bool == false)
 		#expect(body.count == 3)
+	}
+
+	@Test(arguments: [201, 202, 204, 404])
+	func unexpectedStatusOrPartialArrayIsUncertainWithoutReplay(_ status: Int) async throws {
+		let records = #"[{"id":9,"tmdbId":12},{"id":7,"tmdbId":42}]"#
+		let items = try JSONDecoder().decode([MovieCollection].self, from: Data(records.utf8))
+		let reply = status == 202 ? #"[{"id":9,"tmdbId":12}]"# : records
+		let spy = Spy(Data(reply.utf8), status: status)
+		await #expect(throws: RadarrWriteError.uncertain) {
+			try await client(spy).updateCollections(items, changes: .init(monitored: false))
+		}
+		#expect(await spy.requests.map(\.httpMethod) == ["PUT"])
 	}
 
 	@Test func refreshAllIsNotAMovieSearch() async throws {

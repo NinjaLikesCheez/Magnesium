@@ -31,11 +31,11 @@ class ContractShapes:
         params = op.get("parameters", [])
         self.assertEqual({p["name"]: p["schema"]["type"] for p in params if p["in"] == "query"}, query or {})
         if "{id}" in route:
-            # Both pins describe the filter PUT path as string, unlike DELETE and the resource ID.
+            # Both pins describe filter and collection PUT identifiers as strings.
             identifier = next(p for p in params if p["in"] == "path" and p["name"] == "id")
             self.assertTrue(identifier["required"])
-            filter_put = (method, route) == ("put", "customfilter/{id}")
-            self.assertEqual(identifier["schema"], {"type": "string"} if filter_put else INT32)
+            string_id = method == "put" and route in ("customfilter/{id}", "collection/{id}")
+            self.assertEqual(identifier["schema"], {"type": "string"} if string_id else INT32)
         if body is None:
             self.assertNotIn("requestBody", op)
         else:
@@ -142,17 +142,15 @@ class ContractShapes:
         self.assertIn("importBlocked", schemas["TrackedDownloadState"]["enum"])
 
     def test_collection_contract(self):
-        spec = json.loads(SPEC.read_bytes())
+        spec = json.loads(self.spec.read_bytes())
         paths = spec["paths"]
         schemas = spec["components"]["schemas"]
-        collection = {"$ref": "#/components/schemas/CollectionResource"}
-        for suffix, code, resource in (("", "200", "CollectionUpdateResource"), ("/{id}", "202", "CollectionResource")):
-            path = paths["/api/v3/collection" + suffix]
-            request = path["put"]["requestBody"]["content"]["application/json"]["schema"]
-            self.assertEqual(request["$ref"], "#/components/schemas/" + resource)
-            for verb, status in (("get", "200"), ("put", code)):
-                reply = path[verb]["responses"][status]["content"]["application/json"]["schema"]
-                self.assertEqual(reply if suffix else reply["items"], collection)
+        collection = ref("CollectionResource")
+        self.assert_operation(spec, "put", "collection", self.bulk_collection_responses, "CollectionUpdateResource")
+        self.assert_operation(spec, "put", "collection/{id}", self.collection_responses, "CollectionResource")
+        for suffix, expected in (("", rows("CollectionResource")), ("/{id}", collection)):
+            reply = paths["/api/v3/collection" + suffix]["get"]["responses"]["200"]
+            self.assertEqual(reply["content"]["application/json"]["schema"], expected)
         shared = {"monitored", "qualityProfileId", "searchOnAdd", "rootFolderPath", "minimumAvailability"}
         self.assertEqual(set(schemas["CollectionUpdateResource"]["properties"]), shared | {"monitorMovies", "collectionIds"})
         self.assertTrue(shared | {"tags", "movies", "tmdbId", "id"} <= schemas["CollectionResource"]["properties"].keys())
@@ -241,6 +239,8 @@ class Radarr6Tests(ContractShapes, unittest.TestCase):
     filter_update_status = "200"
     not_found = {}
     editor_responses = {"200": None}
+    bulk_collection_responses = {"200": None}
+    collection_responses = {"200": ref("CollectionResource")}
     filesystem_documented = False
     credit_body_documented = False
     spec = TOOLS / "Contract/openapi-v6.json"
@@ -251,6 +251,8 @@ class Radarr7Tests(ContractShapes, unittest.TestCase):
     filter_update_status = "202"
     not_found = {"404": None}
     editor_responses = {"200": rows("MovieResource"), "400": None}
+    bulk_collection_responses = {"200": rows("CollectionResource")}
+    collection_responses = {"202": ref("CollectionResource"), "404": None}
     filesystem_documented = True
     credit_body_documented = True
     spec = SPEC

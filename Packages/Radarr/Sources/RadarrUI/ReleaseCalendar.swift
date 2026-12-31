@@ -4,6 +4,7 @@ import RadarrAPI
 import SwiftUI
 
 struct ReleaseCalendar: View {
+	@Environment(\.radarrName) private var name
 	@Environment(\.calendar) private var calendar
 	@Environment(\.locale) private var locale
 	private var labels: CalendarDayLabels { CalendarDayLabels(calendar: calendar, locale: locale) }
@@ -67,7 +68,7 @@ struct ReleaseCalendar: View {
 		.task(id: phase == .active ? tagRetry : nil) { if phase == .active { await model.loadTags() } }
 		.navigationDestination(item: $model.selectedMovie) { id in
 			if let covers = model.session.covers {
-				MovieDetail(id: id, session: model.session, covers: covers).id(id)
+				MovieDetail(id: id, session: model.session, covers: covers, name: name).id(id)
 			}
 		}
 		#if os(iOS)

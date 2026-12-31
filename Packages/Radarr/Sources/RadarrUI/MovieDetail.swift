@@ -16,7 +16,7 @@ struct MovieDetail: View {
 		@Environment(\.radarrScreen) private var screen
 	#endif
 
-	init(id: Int, session: RadarrSession, covers: MovieCovers, name: String = "Radarr") {
+	init(id: Int, session: RadarrSession, covers: MovieCovers, name: String) {
 		self.name = name
 		self.id = id
 		self.session = session
@@ -112,6 +112,10 @@ struct MovieDetail: View {
 		}
 	}
 
+	func collectionMembers(tmdb: Int) -> CollectionMembers {
+		CollectionMembers(session: session, name: name, tmdb: tmdb)
+	}
+
 	@ViewBuilder private func information(_ movie: MovieDetails) -> some View {
 		let summary = movie.summary
 		Section("Library") {
@@ -124,7 +128,7 @@ struct MovieDetail: View {
 			if let collection = movie.metadata.collection {
 				if let tmdb = collection.tmdbId, tmdb > 0, Int32(exactly: tmdb) != nil {
 					NavigationLink {
-						CollectionMembers(session: session, name: name, tmdb: tmdb)
+						collectionMembers(tmdb: tmdb)
 					} label: {
 						LabeledContent("Collection", value: collection.title ?? "TMDB \(tmdb)")
 					}
