@@ -34,6 +34,102 @@ private func client(_ spy: Spy) throws -> RadarrClient {
 		apiKey: { "synthetic" }, transport: spy)
 }
 
+@Suite struct CommandClientTests {
+	@Test func submitsOnlyExplicitSelectionAndReadsByID() async throws {
+		let body = #"{"name":"MoviesSearch","id":42,"status":"queued","body":{"movieIds":[9,3]}}"#
+		let spy = Spy(Data(body.utf8), status: 201)
+		let api = try client(spy)
+		let command = try await api.submit(.moviesSearch([9, 3]))
+		#expect(command.status == .queued)
+		#expect(try await api.command(command.id, matching: .moviesSearch([3, 9])) == command)
+		let requests = await spy.requests
+		#expect(requests.map(\.httpMethod) == ["POST", "GET"])
+		let post = try #require(requests.first)
+		#expect(post.url?.path.hasSuffix("/radarr/api/v3/command") == true)
+		#expect(post.url?.query == nil)
+		#expect(post.value(forHTTPHeaderField: "X-Api-Key") == "synthetic")
+		#expect(post.value(forHTTPHeaderField: "Content-Type") == "application/json")
+		let payload = try JSONSerialization.jsonObject(with: #require(post.httpBody)) as? NSDictionary
+		#expect(payload == ["name": "MoviesSearch", "movieIds": [3, 9]] as NSDictionary)
+		#expect(requests.last?.url?.path.hasSuffix("/command/42") == true)
+		#expect(requests.last?.httpBody == nil)
+	}
+
+	@Test func noInvalidSelectionOrUntrustedRouteLeavesClient() async throws {
+		let spy = Spy(Data())
+		let api = try client(spy)
+		for ids: Set<Int> in [[], [0], [-1, 2], [Int.max]] {
+			await #expect(throws: RadarrError.validation) { try await api.submit(.moviesSearch(ids)) }
+		}
+		await #expect(throws: RadarrError.invalidURL) { try await api.delete("../command/7") }
+		await #expect(throws: RadarrError.invalidURL) {
+			try await api.delete("movie/1", query: [URLQueryItem(name: "ApiKey", value: "fake")])
+		}
+		#expect(await spy.requests.isEmpty)
+	}
+
+	@Test(arguments: [201, 302, 404, 408, 500, 503])
+	func ambiguousPostIsNeverRetried(_ status: Int) async throws {
+		let spy = Spy(Data(#"{"id":42,"name":"Other","status":"queued","message":"private"}"#.utf8), status: status)
+		let api = try client(spy)
+		await #expect(throws: RadarrWriteError.uncertain) { try await api.submit(.moviesSearch([3])) }
+		#expect(await spy.requests.count == 1)
+	}
+
+	@Test func globalScopesAreExplicitAndOmitIDs() async throws {
+		let scopes: [(CommandRequest, String)] = [
+			(.missingMoviesSearch, "MissingMoviesSearch"), (.cutoffUnmetMoviesSearch, "CutoffUnmetMoviesSearch"),
+		]
+		for (scope, name) in scopes {
+			let spy = Spy(Data(#"{"id":2,"name":"\#(name)","status":"started"}"#.utf8), status: 201)
+			let api = try client(spy)
+			let running = try await api.submit(scope)
+			await #expect(throws: RadarrError.validation) { try await api.cancel(running) }
+			let calls = await spy.requests
+			#expect(calls.count == 1)
+			let data = try #require(calls.first?.httpBody)
+			#expect(try JSONDecoder().decode([String: String].self, from: data) == ["name": name])
+		}
+	}
+
+	@Test func mismatchedIDOrSelectionCannotAuthorizeCancellation() async throws {
+		let body = #"{"name":"MoviesSearch","id":42,"status":"queued","body":{"movieIds":[9]}}"#
+		let spy = Spy(Data(body.utf8))
+		let api = try client(spy)
+		await #expect(throws: RadarrError.invalidResponse) { try await api.command(7, matching: .moviesSearch([9])) }
+		await #expect(throws: RadarrWriteError.uncertain) { try await api.submit(.moviesSearch([3])) }
+		#expect(await spy.requests.map(\.httpMethod) == ["GET", "POST"])
+	}
+
+	@Test(arguments: [201, 202, 204])
+	func unexpectedDeleteSuccessCannotConfirmCancellation(_ status: Int) async throws {
+		let body = #"{"name":"MissingMoviesSearch","id":7,"status":"queued"}"#
+		let spy = Spy { request in
+			let url = try #require(request.url)
+			let deleting = request.httpMethod == "DELETE"
+			let response = try #require(
+				HTTPURLResponse(url: url, statusCode: deleting ? status : 200, httpVersion: nil, headerFields: nil))
+			return (deleting ? Data() : Data(body.utf8), response)
+		}
+		let api = try client(spy)
+		let queued = try await api.command(7, matching: .missingMoviesSearch)
+		await #expect(throws: RadarrWriteError.uncertain) { try await api.cancel(queued) }
+		#expect(await spy.requests.map(\.httpMethod) == ["GET", "DELETE"])
+	}
+
+	@Test func typedUpdateAndEmptyDelete() async throws {
+		let spy = Spy(Data(#"{"id":2}"#.utf8))
+		let api = try client(spy)
+		let updated: [String: Int] = try await api.put("movie/2", body: ["id": 2])
+		#expect(updated == ["id": 2])
+		#expect(await spy.requests.first?.httpMethod == "PUT")
+		let empty = Spy(Data(), status: 204)
+		try await client(empty).delete("movie/2")
+		#expect(await empty.requests.first?.httpMethod == "DELETE")
+		#expect(await empty.requests.first?.httpBody == nil)
+	}
+}
+
 @Suite struct RadarrClientTests {
 	@Test func detailReadsOnlyTheRequestedMovie() async throws {
 		let spy = Spy { request in

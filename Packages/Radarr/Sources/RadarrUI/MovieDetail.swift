@@ -41,7 +41,7 @@ struct MovieDetail: View {
 					.onAppear { screen(.detail(model)) }
 				#endif
 				.refreshable { await model.refresh() }
-				.task(id: phase) {
+				.task(id: phase == .active ? session.commands.refreshID : nil) {
 					if phase == .active { await model.refresh() }
 				}
 				.task(id: phase == .active ? model.movie.retry : nil) {
