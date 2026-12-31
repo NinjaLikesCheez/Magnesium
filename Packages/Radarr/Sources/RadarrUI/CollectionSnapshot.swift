@@ -12,8 +12,35 @@ struct CollectionPlan: Sendable {
 	let items: [MovieCollection]
 	let changes: CollectionChanges
 
-	func matches(_ snapshot: CollectionSnapshot) -> Bool {
-		items.allSatisfy { old in
+	// RefreshCollections may add monitored movies immediately after the PUT. Only
+	// the original TMDB/Radarr pairs can confirm edits to existing movies.
+	struct Targets: Equatable, Sendable {
+		var movieIDs: [Int: Int] = [:]
+		var complete = true
+	}
+
+	func targets(in snapshot: CollectionSnapshot) -> Targets {
+		var targets = Targets()
+		guard changes.monitorMovies != nil else { return targets }
+		for item in items {
+			guard let members = item.movies else { targets.complete = false; continue }
+			for member in members {
+				if let key = member.tmdbId, let movie = snapshot.library[key] {
+					targets.movieIDs[key] = movie.id
+				} else if member.isExisting != false {
+					targets.complete = false
+				}
+			}
+		}
+		return targets
+	}
+
+	func matches(_ snapshot: CollectionSnapshot, targets: Targets) -> Bool {
+		guard targets.complete, targets.movieIDs.allSatisfy({ key, id in
+			guard let movie = snapshot.library[key] else { return false }
+			return movie.id == id && movie.monitored == changes.monitorMovies
+		}) else { return false }
+		return items.allSatisfy { old in
 			guard let item = snapshot.collection(old.tmdbId), item.id == old.id else { return false }
 			if let value = changes.monitored, item.monitored != value { return false }
 			if let value = changes.searchOnAdd, item.searchOnAdd != value { return false }
@@ -21,12 +48,6 @@ struct CollectionPlan: Sendable {
 			if let value = changes.minimumAvailability, item.minimumAvailability != value.rawValue { return false }
 			if let value = changes.rootFolderPath, item.rootFolderPath?.utf8.elementsEqual(value.utf8) != true { return false }
 			if let value = changes.tags, item.tags != value { return false }
-			if let value = changes.monitorMovies {
-				guard let movies = old.movies else { return false }
-				for movie in movies where movie.isExisting != false || snapshot.library[movie.tmdbId ?? 0] != nil {
-					guard let id = movie.tmdbId, snapshot.library[id]?.monitored == value else { return false }
-				}
-			}
 			return true
 		}
 	}
