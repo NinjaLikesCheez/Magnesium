@@ -1,6 +1,17 @@
 import CommonArrUI
 import Testing
 
+@Test func clearingThenKeepingSavedSecretDiscardsReplacement() {
+	var edit = ProviderSecret.replace("synthetic")
+	edit = .clear
+	#expect(edit.input.isEmpty)
+	#expect(edit == .clear)
+	edit = .unchanged
+	#expect(edit.input.isEmpty)
+	edit.input = "another"
+	#expect(edit == .replace("another"))
+}
+
 @Test func deletingReplacementDoesNotClearStoredSecret() {
 	var edit = ProviderSecret.unchanged
 	#expect(edit.input.isEmpty)

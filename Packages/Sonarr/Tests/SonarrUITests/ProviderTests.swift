@@ -43,6 +43,54 @@ private func fixtureProvider() throws -> Provider {
 	#expect(draft.value("key") == .text("********"))
 }
 
+private func roundTrip(_ draft: Provider) throws -> Provider {
+	let data = try JSONEncoder().encode(draft.resource)
+	return Provider(try JSONDecoder().decode(Wire.self, from: data))
+}
+
+@Test(arguments: [Wire.int(7), .text("7"), .flag(false)])
+func scalarChoiceRetainsWireType(_ choice: Wire) throws {
+	var draft = Provider(.map(["fields": .list([
+		.map(["name": .text("mode"), "type": .text("select"), "value": .int(1)])
+	])]))
+	draft.set("mode", choice)
+	let saved = try roundTrip(draft)
+	#expect(saved.value("mode") == choice)
+}
+
+@Test func multiselectRetainsTypedValuesAndEmptyList() throws {
+	var draft = Provider(.map(["fields": .list([
+		.map(["name": .text("tags"), "type": .text("tagSelect"), "value": .list([])])
+	])]))
+	draft.set("tags", .list([.int(7), .text("7")]))
+	draft = try roundTrip(draft)
+	#expect(draft.value("tags") == .list([.int(7), .text("7")]))
+	draft.set("tags", .list([.text("7")]))
+	draft = try roundTrip(draft)
+	#expect(draft.value("tags") == .list([.text("7")]))
+	draft.set("tags", .list([]))
+	draft = try roundTrip(draft)
+	#expect(draft.value("tags") == .list([]))
+}
+
+@Test func hiddenIfNotSetSecretCanBeRestoredAfterClear() throws {
+	let json = """
+		{"id":5,"fields":[{"name":"key","privacy":"apiKey","hidden":"hiddenIfNotSet","value":"********"}]}
+		"""
+	var draft = Provider(try JSONDecoder().decode(Wire.self, from: Data(json.utf8)))
+	let original = draft.resource
+	let saved = draft.value("key")
+	draft.editSecret("key", original: saved, edit: .clear)
+	let cleared = try roundTrip(draft)
+	let field = try #require(cleared.fields.first)
+	#expect(field["hidden"] == .text("hiddenIfNotSet"))
+	#expect(field["value"] == .text(""))
+	#expect(Provider.sensitive(field))
+	draft.editSecret("key", original: saved, edit: .unchanged)
+	let restored = try roundTrip(draft)
+	#expect(restored.resource == original)
+}
+
 @MainActor @Test func staleOptionsAndMixedTestResults() async throws {
 	let options = FieldOptions()
 	await options.load {
