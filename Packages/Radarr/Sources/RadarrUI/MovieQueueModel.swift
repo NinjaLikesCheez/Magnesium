@@ -29,6 +29,7 @@ extension MovieQueue {
 		private let generation: UUID
 		private let pageSize: Int
 		private var request: UUID?
+		private var successfulLoad: UUID?
 		private var loadedRevision: RadarrSession.ActivityRevision?
 		private var pendingActivity: UUID?
 		private(set) var items: [QueueItem]?
@@ -71,6 +72,14 @@ extension MovieQueue {
 			failedPage = 1
 		}
 
+		func invalidateAfterWrite(_ history: HistoryChanges) {
+			// The writer already owns a full read-back. Do not schedule another on failure.
+			let currentBeforeWrite = actionIsCurrent
+			history.invalidateActivity(excluding: self)
+			failedPage = 1
+			if currentBeforeWrite { loadedRevision = session.activityRevision }
+		}
+
 		func finishReview() async {
 			reviewing = false
 			if pendingActivity != nil || needsSearchRefresh { await load() }
@@ -82,6 +91,22 @@ extension MovieQueue {
 		}
 
 		func load(page: Int = 1) async {
+			await load(page: page, token: UUID())
+		}
+
+		// A different successful refresh cannot supply evidence for this recheck.
+		func refreshActivity() async -> UUID? {
+			let token = UUID()
+			await load(token: token)
+			return successfulLoad == token && !Task.isCancelled ? token : nil
+		}
+
+		func activityItems(for token: UUID?) -> [QueueItem]? {
+			guard let token, token == successfulLoad else { return nil }
+			return activityItems
+		}
+
+		private func load(page: Int = 1, token: UUID) async {
 			guard current, !reviewing,
 				page == 1 || (page == nextPage && !needsSearchRefresh && pendingActivity == nil)
 			else {
@@ -89,8 +114,8 @@ extension MovieQueue {
 				return
 			}
 			session.historyChanges.queue = self
-			let token = UUID()
 			let revision = session.activityRevision
+			successfulLoad = nil
 			request = token
 			defer { if request == token { request = nil } }
 			var rebuilding = false
@@ -143,6 +168,7 @@ extension MovieQueue {
 				failedPage = nil
 				pendingActivity = nil
 				problem = nil
+				successfulLoad = token
 			} catch {
 				guard request == token, generation == session.generation, !Task.isCancelled else { return }
 				recordFailure(error, page: rebuilding ? 1 : page, revision: page == 1 ? revision : nil)
@@ -168,6 +194,7 @@ extension MovieQueue {
 		func actionSnapshot() async throws -> [Int: QueueItem]? {
 			guard generation == session.generation, reviewing, !loading else { throw CancellationError() }
 			// A cancelled or failed reconciliation must leave a retry affordance after dismissal.
+			successfulLoad = nil
 			failedPage = 1
 			let size = max(items?.count ?? 0, pageSize)
 			let activity = pendingActivity
