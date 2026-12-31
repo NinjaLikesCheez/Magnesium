@@ -31,17 +31,26 @@ package struct TagCatalog: Equatable, Sendable {
 package enum TagChange: Sendable {
 	case tag(Int?, String), rule(TagRule), removeTag(Int), removeRule(Int)
 
+	package var isCreation: Bool {
+		switch self {
+		case .tag(nil, _): true
+		case .rule(let rule): rule.id == 0
+		default: false
+		}
+	}
+
 	package func matches(_ after: TagCatalog, before: TagCatalog, returnedID: Int?) -> Bool {
 		switch self {
 		case .removeTag(let id):
 			return !after.tags.contains { $0.id == id } && !after.details.contains { $0.id == id }
 		case .removeRule(let id): return !after.rules.contains { $0.id == id }
 		case .tag(let id, let label):
-			let matches = after.tags.filter { $0.label == label.lowercased() }
-			guard matches.count == 1, let tag = matches.first, returnedID == nil || returnedID == tag.id else { return false }
+			let matches = after.tags.filter { $0.label.lowercased() == label.lowercased() }
+			guard matches.count == 1, matches.first?.label == label.lowercased() else { return false }
+			guard let tag = matches.first, returnedID == nil || returnedID == tag.id else { return false }
 			return id.map { $0 == tag.id } ?? !before.tags.contains { $0.id == tag.id }
 		case .rule(var rule):
-			let matches = after.rules.filter { $0.name == rule.name }
+			let matches = after.rules.filter { $0.name.lowercased() == rule.name.lowercased() }
 			guard matches.count == 1, let saved = matches.first,
 				returnedID == nil || returnedID == saved.id else { return false }
 			if rule.id == 0 {
