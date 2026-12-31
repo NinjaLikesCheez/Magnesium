@@ -98,6 +98,7 @@ struct Movies: View {
 				Button("Refresh", systemImage: "arrow.clockwise") { retry = UUID() }
 				NavigationLink("Collections") { CollectionsScreen(session: model.session, name: name) }
 				NavigationLink("Root Folders") { RootFolders(model: model.session.rootFolders, name: name) }
+				NavigationLink("Recent RSS Releases") { ReleaseBrowser(session: model.session, scope: .rss) }
 				NavigationLink("Connection Settings") { ConnectionForm(session: model.session, name: name) }
 			}
 		}
