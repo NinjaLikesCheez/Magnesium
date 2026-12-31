@@ -33,6 +33,11 @@ package struct ImportEdit: Identifiable, Sendable {
 extension RadarrClient {
 	package func importOptions() async throws -> ImportOptions {
 		let movies = try await self.movies()
+		let options = try await fileOptions()
+		return ImportOptions(movies: movies, qualities: options.qualities, languages: options.languages)
+	}
+
+	package func fileOptions() async throws -> FileOptions {
 		let definitions: [ReleaseResult.QualityModel] = try await get("qualitydefinition")
 		let choices: [ReleaseResult.Language] = try await get("language")
 		let qualities = definitions.compactMap(\.quality).filter { ($0.id ?? 0) > 0 && $0.name?.isEmpty == false }
@@ -40,7 +45,7 @@ extension RadarrClient {
 		guard !qualities.isEmpty, !languages.isEmpty,
 			Set(qualities.map(\.id)).count == qualities.count, Set(languages.map(\.id)).count == languages.count
 		else { throw RadarrError.invalidResponse }
-		return ImportOptions(movies: movies, qualities: qualities, languages: languages)
+		return FileOptions(qualities: qualities, languages: languages)
 	}
 
 	/// ManualImportController returns the re-evaluated list, not a command or a receipt.

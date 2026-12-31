@@ -96,7 +96,6 @@ public struct MovieExtra: Decodable, Sendable {
 }
 
 public struct MovieFile: Decodable, Sendable {
-	package let id: Int?
 	public struct Named: Decodable, Sendable {
 		public let name: String?
 	}
@@ -121,8 +120,10 @@ public struct MovieFile: Decodable, Sendable {
 	package let id: Int?
 	public let relativePath, path, edition: String?
 	public let size: Int64?
-	public let quality: MovieSummary.QualityModel?
-	public let languages: [Named]?
+	package let dateAdded: String?
+	package let indexerFlags: Int?
+	public let quality: ReleaseResult.QualityModel?
+	public let languages: [ReleaseResult.Language]?
 	public fileprivate(set) var customFormats: [Named]?
 	public fileprivate(set) var customFormatScore: Int?
 	public let mediaInfo: MediaInfo?

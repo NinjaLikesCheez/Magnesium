@@ -145,6 +145,7 @@ struct Movies: View {
 		.refreshable { await model.refresh() }
 		.radarrUpdates(model.session, .movies, busy: { model.liveRefreshBlocked }, refresh: { await model.refreshVisible() })
 		.onChange(of: model.session.commands.refreshID) { retry = UUID() }
+		.onChange(of: model.edits.fileRevision) { retry = UUID() }
 		.task(id: phase == .active ? retry : nil) {
 			if phase == .active { await model.refresh() }
 		}

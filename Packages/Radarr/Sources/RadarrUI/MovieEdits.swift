@@ -28,6 +28,26 @@ import RadarrAPI
 	private let lists = NSHashTable<Movies.Model>.weakObjects()
 	private let details = NSHashTable<MovieDetail.Model>.weakObjects()
 	private(set) var saving: Set<Int> = []
+	private(set) var fileRevision = UUID()
+
+	func reserveFiles(_ id: Int) -> Bool {
+		guard session?.edits === self, removal?.selection.contains(id) != true,
+			pending[id] == nil, problems[id] == nil, !locationUnverified(id) else { return false }
+		return saving.insert(id).inserted
+	}
+
+	func releaseFiles(_ id: Int) { saving.remove(id) }
+
+	func reconcileFiles(_ id: Int, movie: MovieDetails?, files: [MovieFile]?, deletion: Bool) {
+		guard session?.edits === self else { return }
+		if let movie { apply(movie) }
+		for detail in details.allObjects where detail.id == id {
+			if let files { detail.files.apply(files) } else { detail.files.retry = UUID() }
+			if deletion { detail.extras.discardAndRetry() }
+			if movie == nil { detail.movie.retry = UUID() }
+		}
+		fileRevision = UUID()
+	}
 	private(set) var problems: [Int: Problem] = [:]
 	private(set) var pending: [Int: MovieSettings.Review] = [:]
 	// Only the pending review can finish its own result, never a later unrelated GET.

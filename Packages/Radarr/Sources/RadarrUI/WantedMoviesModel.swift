@@ -21,6 +21,7 @@ extension WantedMovies {
 		private let pageSize: Int
 		private var request: UUID?
 		private var searchRevision: UUID?
+		private var fileRevision: UUID?
 		private var targets: [Int: String]?
 		private(set) var movies: [MovieSummary]?
 		private(set) var nextPage: Int?
@@ -81,7 +82,7 @@ extension WantedMovies {
 			movie.qualityProfileId.flatMap { targets?[$0] }
 		}
 
-		var needsSearchRefresh: Bool { searchRevision != session.commands.refreshID }
+		var needsSearchRefresh: Bool { searchRevision != session.commands.refreshID || fileRevision != edits.fileRevision }
 
 		func refreshAfterSearch() async {
 			guard needsSearchRefresh else { return }
@@ -95,10 +96,11 @@ extension WantedMovies {
 
 		func load(page: Int = 1, window: Int = 1) async {
 			guard generation == session.generation, !Task.isCancelled,
-				page == 1 || (page == nextPage && !loading && searchRevision == session.commands.refreshID)
+				page == 1 || (page == nextPage && !loading && !needsSearchRefresh)
 			else { return }
 			let token = UUID()
 			let revision = session.commands.refreshID
+			let files = edits.fileRevision
 			let pageSize = self.pageSize * window
 			request = token
 			defer { if request == token { request = nil } }
@@ -138,7 +140,7 @@ extension WantedMovies {
 					number += 1
 				}
 				movies = rows
-				if page == 1 { searchRevision = revision }
+				if page == 1 { (searchRevision, fileRevision) = (revision, files) }
 				nextPage = more ? page + window : nil
 				if !more { selection.formIntersection(indices.keys) }
 				failedPage = nil
@@ -150,7 +152,7 @@ extension WantedMovies {
 			} catch {
 				guard current(token), !(error is CancellationError) else { return }
 				failedPage = rebuilding ? 1 : page
-				if page == 1 { searchRevision = revision }
+				if page == 1 { (searchRevision, fileRevision) = (revision, files) }
 				switch error as? RadarrError {
 				case .http(404), .http(405): problem = .unsupported
 				default: problem = ConnectionForm.Model.Problem(error)
