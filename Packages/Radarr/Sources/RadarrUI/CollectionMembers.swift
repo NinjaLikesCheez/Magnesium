@@ -1,10 +1,11 @@
 import CommonUI
 import RadarrAPI
 import SwiftUI
+import SwiftUINavigation
 
 struct CollectionMembers: View {
 	@MainActor @Observable final class Model {
-		enum Destination: Hashable { case detail(Int), add(LookupMovie) }
+		@CasePathable enum Destination: Hashable, Sendable { case detail(Int), add(LookupMovie) }
 		let session: RadarrSession
 		private let generation: UUID
 		var destination: Destination?
@@ -58,9 +59,9 @@ struct CollectionMembers: View {
 						CollectionEditor(session: session, name: name, items: [item])
 					}.disabled(!store.canChangeCollections)
 				}
-				if let problem = model.problem {
-					ErrorPanelCard(error: problem) { model.problem = nil }
-				}
+				#if !os(iOS)
+					if let problem = model.problem { ErrorPanelCard(error: problem) { model.problem = nil } }
+				#endif
 				Section("Movies") {
 					let rows = snapshot.rows(item)
 					if rows.isEmpty { Text("No movie metadata available. Try refreshing collections.") }
@@ -84,15 +85,16 @@ struct CollectionMembers: View {
 		.navigationTitle(item?.label ?? "Collection")
 		.modifier(CollectionLoading(session: session))
 		.task(id: model.selection) { if let key = model.selection { await model.open(key) } }
-		.navigationDestination(item: $model.destination) { destination in
-			switch destination {
-			case .detail(let id):
-				if let covers = session.covers {
-					AnyView(MovieDetail(id: id, session: session, covers: covers, name: name).id(id))
-				}
-			case .add(let movie):
-				MovieAdd(session: session, movie: movie, name: name) { model.destination = .detail($0) }
+		.navigationDestination(item: $model.destination.detail) { id in
+			if let covers = session.covers {
+				AnyView(MovieDetail(id: id, session: session, covers: covers, name: name).id(id))
 			}
 		}
+		.navigationDestination(item: $model.destination.add) { movie in
+			MovieAdd(session: session, movie: movie, name: name) { model.destination = .detail($0) }
+		}
+		#if os(iOS)
+			.panel(item: $model.problem) { problem in ErrorPanelCard(error: problem) { model.problem = nil } }
+		#endif
 	}
 }
