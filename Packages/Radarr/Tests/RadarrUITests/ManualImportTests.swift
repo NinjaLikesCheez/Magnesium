@@ -1,3 +1,4 @@
+import Common
 import Foundation
 import RadarrAPI
 import Testing
@@ -44,6 +45,25 @@ extension ImportInspectionTests {
 	private func tracked(_ rows: String) -> String {
 		rows.replacingOccurrences(of: #""path":"#, with: #""downloadId":"one","path":"#)
 	}
+
+	#if DEBUG
+		@Test func nightFerryCaptureOffersReplacementReview() async throws {
+			let session = RadarrSession(installationID: UUID(), store: InMemoryKeychain(), transport: ImportCaptureTransport())
+			let editor = ConnectionForm.Model(session: session)
+			editor.address = "https://capture.invalid"
+			editor.secret = UUID().uuidString
+			await editor.test()
+			try #require(editor.save())
+			let preview = ImportInspection.Model(session: session, source: .folder("/Inbox"))
+			await preview.load()
+			let model = try #require(ManualReview(preview))
+			await model.load()
+			model.edits[0].included = true
+			model.edits[0].movieId = 5
+			await model.reprocess()
+			#expect(model.approval?.previous == [5: 51])
+		}
+	#endif
 
 	@Test func removedQueueEntryCannotAuthorizeImport() async throws {
 		let download = #"{"id":8,"downloadId":"one","status":"completed","outputPath":"/Inbox"}"#
