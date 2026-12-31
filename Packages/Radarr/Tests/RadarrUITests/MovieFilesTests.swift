@@ -32,7 +32,7 @@ private actor FileServer: RadarrTransport {
 		case ("GET", "/api/v3/system/status"): body = #"{"appName":"Radarr","version":"7.1.2.11103"}"#
 		case ("GET", "/api/v3/movie/7"):
 			let monitored = !bulkConflict || ids.contains(31)
-			body = #"{"id":7,"title":"Harbor","tmdbId":70,"monitored":\#(monitored),"hasFile":true}"#
+			body = #"{"id":7,"title":"Harbor","path":"/films/Harbor","tmdbId":70,"monitored":\#(monitored),"hasFile":true}"#
 		case ("GET", "/api/v3/moviefile"):
 			if !writes.isEmpty, let hook = readHook {
 				readHook = nil

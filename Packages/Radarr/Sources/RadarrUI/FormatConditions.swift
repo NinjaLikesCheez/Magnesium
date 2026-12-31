@@ -17,11 +17,12 @@ struct FormatConditions: View {
 	var body: some View {
 		ForEach(draft.specifications, id: \.editorID) { condition in
 			let binding = self.binding(for: condition)
-			Section(condition.title) {
+			let template = catalog.schema.first { $0.implementation == condition.implementation }
+			Section(template?.title ?? "Unsupported condition") {
 				TextField("Condition name", text: binding.name)
 				Toggle("Required", isOn: binding.required)
 				Toggle("Negate", isOn: binding.negate)
-				if let template = catalog.schema.first(where: { $0.implementation == condition.implementation }) {
+				if let template {
 					ForEach(template.fields, id: \.key) { schema in
 						if let field = condition.fields.first(where: { $0.key == schema.key }) {
 							FormatField(schema: schema, field: Binding(get: {
