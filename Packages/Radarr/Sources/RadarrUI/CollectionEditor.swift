@@ -10,6 +10,7 @@ struct CollectionEditor: View {
 	@State private var changes: CollectionChanges
 	@State private var options: CollectionOptions?
 	@State private var problem: CollectionsScreen.Model.Problem?
+	@State private var optionsFailed = false
 	@State private var retry = UUID()
 	@State private var reviewing = false
 	@State private var operation: Task<Void, Never>?
@@ -31,8 +32,11 @@ struct CollectionEditor: View {
 			Section("Editing on \(name)") {
 				ForEach(items) { Text($0.label) }
 			}
-			if let problem {
-				ErrorPanelCard(error: problem, primaryButtonTitle: "Retry") { retry = UUID() }
+			if optionsFailed {
+				#if !os(iOS)
+					if let problem { ErrorPanelCard(error: problem) { self.problem = nil } }
+				#endif
+				Button("Retry Loading Options") { retry = UUID() }
 			} else if let options, let snapshot = store.snapshot {
 				Group {
 					settings(options).disabled(reviewing)
@@ -47,7 +51,7 @@ struct CollectionEditor: View {
 							Text("Choose a reachable folder, profile, availability and monitoring settings.")
 						}
 						Button("Review Changes") { reviewing = true }
-							.disabled(!options.permits(plan) || plan.matches(snapshot))
+							.disabled(!options.permits(plan) || plan.matches(snapshot, targets: plan.targets(in: snapshot)))
 					}
 				}.disabled(!store.canChangeCollections)
 			} else {
@@ -55,26 +59,37 @@ struct CollectionEditor: View {
 			}
 		}
 		.navigationTitle("Collection Policy")
+		.modifier(CollectionErrors(store: store))
+		#if os(iOS)
+			.panel(item: $problem) { error in ErrorPanelCard(error: error) { problem = nil } }
+		#endif
 		.task(id: retry) {
 			problem = nil
+			optionsFailed = false
 			do {
 				let loaded = try await session.withClient { try await CollectionOptions.read($0) }
 				if !Task.isCancelled { options = loaded }
 			} catch {
-				if !Task.isCancelled { problem = .init(error) }
+				if !Task.isCancelled {
+					optionsFailed = true
+					problem = .init(error)
+				}
 			}
 		}
 		.onDisappear { operation?.cancel() }
 	}
 
 	private func save(_ store: CollectionsScreen.Model) {
-		guard operation == nil else { return }
+		guard operation == nil, let snapshot = store.snapshot else { return }
 		let proposal = plan
+		let targets = proposal.targets(in: snapshot)
 		operation = Task {
 			await store.save(proposal)
 			operation = nil
 			guard !Task.isCancelled else { return }
-			if store.pending != nil || store.snapshot.map(proposal.matches) == true {
+			if store.problem == nil && (store.pending != nil || store.snapshot.map({
+				proposal.matches($0, targets: targets)
+			}) == true) {
 				dismiss()
 			} else {
 				reviewing = false

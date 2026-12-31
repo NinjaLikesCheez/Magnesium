@@ -121,6 +121,7 @@ struct CollectionLoading: ViewModifier {
 	func body(content: Content) -> some View {
 		let store = session.collections
 		content
+			.modifier(CollectionErrors(store: store))
 			.refreshable { await store.reload() }
 			.task(id: phase == .active ? session.commands.refreshID : nil) {
 				if phase == .active { await store.reload() }
@@ -128,13 +129,29 @@ struct CollectionLoading: ViewModifier {
 	}
 }
 
+struct CollectionErrors: ViewModifier {
+	@Bindable var store: CollectionsScreen.Model
+
+	func body(content: Content) -> some View {
+		content
+			#if os(iOS)
+				.panel(item: $store.problem) { problem in
+					ErrorPanelCard(error: problem) { store.problem = nil }
+				}
+			#endif
+	}
+}
+
 struct CollectionStatus: View {
 	let store: CollectionsScreen.Model
 
 	var body: some View {
-		if let problem = store.problem {
-			if store.stale && store.snapshot != nil { Text("Showing cached collections") }
-			ErrorPanelCard(error: problem, primaryButtonTitle: "Reload") { Task { await store.reload() } }
+		#if !os(iOS)
+			if let problem = store.problem { ErrorPanelCard(error: problem) { store.problem = nil } }
+		#endif
+		if store.stale {
+			if store.snapshot != nil { Text("Showing cached collections") }
+			Button("Reload Collections") { Task { await store.reload() } }
 		} else if store.snapshot == nil {
 			ProgressView("Loading collections…")
 		}
