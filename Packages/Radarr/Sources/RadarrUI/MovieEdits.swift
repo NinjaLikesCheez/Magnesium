@@ -175,9 +175,17 @@ import RadarrAPI
 		}
 	}
 
+	func overlapsPhysicalMove(_ tree: ImportSourceReservation) -> Bool {
+		pending.values.contains { entry in
+			guard entry.draft.move, let trees = reservedTrees(entry) else { return false }
+			return tree.conflicts(with: trees)
+		}
+	}
+
 	private func allowsMove(_ entry: MovieSettings.Review) -> Bool {
 		guard let trees = reservedTrees(entry) else { return true }
 		guard let session else { return false }
+		if entry.draft.move, creatingRoots.values.contains(where: { trees.conflicts(with: $0) }) { return false }
 		// The ID guard owns this entry; other IDs (including bulk siblings) still reserve their paths.
 		guard !overlapsMove(trees, excluding: entry.id) else { return false }
 		if removal?.overlapsDeletion(trees) == true { return false }
