@@ -165,6 +165,30 @@ struct ManualTick: Sendable {
 		#expect(stale.canDismiss && !stale.canCancel)
 	}
 
+	@Test func dismissingUnsubmittedQueueReviewDrainsCommandRefresh() async throws {
+		let tick = ManualTick()
+		let spy = CommandSpy([.pendingPage, .status("completed"), .emptyPage], pauseAt: 2, pause: tick.wait)
+		let session = try await configured(spy)
+		let queue = MovieQueue.Model(session: session)
+		await queue.load()
+		let presentation = MovieQueue.Presentation()
+		let command = Task {
+			defer { tick.ticks.continuation.finish() }
+			await session.commands.submit(request)
+		}
+		let response = try await tick.next()
+		presentation.review = QueueReview(queue: queue, rows: queue.items ?? [])
+		response.resume()
+		await command.value
+		#expect(presentation.refreshID(for: queue) == nil)
+		#expect(queue.needsSearchRefresh)
+		presentation.review = nil
+		#expect(presentation.refreshID(for: queue) == session.commands.refreshID)
+		await queue.refreshAfterSearch()
+		#expect(queue.activityItems?.isEmpty == true)
+		#expect(await spy.calls == ["GET queue", "POST command", "GET queue"])
+	}
+
 	@Test func completionWithNoResultsRefreshesCachedListsOnce() async throws {
 		let spy = CommandSpy([.emptyPage, .emptyPage, .status("completed"), .emptyPage, .emptyPage])
 		let session = try await configured(spy)
@@ -211,6 +235,31 @@ struct ManualTick: Sendable {
 		#expect(await spy.calls == ["GET queue", "GET queue", "POST command", "GET queue"])
 	}
 
+	@Test(arguments: [RadarrEvent.queue, .movie], [false, true])
+	func eventDuringQueueSnapshotCannotAuthorizeOrReconcile(event: RadarrEvent, afterWrite: Bool) async throws {
+		let tick = ManualTick()
+		let spy = CommandSpy(
+			afterWrite ? [.pendingPage, .pendingPage, .http(200), .emptyPage] : [.pendingPage, .pendingPage],
+			pauseAt: afterWrite ? 4 : 2, pause: tick.wait)
+		let session = try await configured(spy)
+		let queue = MovieQueue.Model(session: session)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let submission = Task {
+			defer { tick.ticks.continuation.finish() }
+			await review.confirm(.remove(.init()), selection: [1])
+		}
+		let response = try await tick.next()
+		session.recordActivity(event)
+		response.resume()
+		await submission.value
+		#expect(review.results == [1: afterWrite ? .unknown : .notSent])
+		#expect(review.reply == (afterWrite ? .accepted : .none))
+		#expect(queue.items?.map(\.id) == [1])
+		#expect(queue.activityItems == nil)
+		#expect(await spy.calls.filter { $0 == "DELETE 1" }.count == (afterWrite ? 1 : 0))
+	}
+
 	@Test func searchCompletingDuringQueueReconciliationLeavesOutcomeUnknown() async throws {
 		let tick = ManualTick()
 		let spy = CommandSpy(
@@ -252,6 +301,23 @@ struct ManualTick: Sendable {
 		await start.value
 		#expect(jobs.jobs[request]?.state == .queued)
 		#expect(await spy.calls == ["POST command"])
+	}
+
+	@Test func commandEventsOnlyWakeTrackedReads() async throws {
+		let spy = CommandSpy([.status("queued"), .status("completed")])
+		let session = try await configured(spy)
+		let jobs = session.commands
+		jobs.eventsChanged()
+		#expect(jobs.observationID == nil)
+		await jobs.submit(request)
+		let original = try #require(jobs.observationID)
+		jobs.eventsChanged()
+		#expect(jobs.observationID != original)
+		await jobs.observe { throw CancellationError() }
+		jobs.eventsChanged()
+		#expect(jobs.observationID == nil)
+		#expect(jobs.jobs[request]?.state == .completed)
+		#expect(await spy.calls == ["POST command", "GET 7"])
 	}
 
 	@Test func observationStopsLocallyAndResumeReconcilesByID() async throws {

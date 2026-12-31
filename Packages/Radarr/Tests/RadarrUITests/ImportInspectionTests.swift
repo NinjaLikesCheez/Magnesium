@@ -34,6 +34,22 @@ actor ImportSpy: RadarrTransport {
 	}
 }
 
+@MainActor func revokeDuringCredential(
+	_ session: RadarrSession, event: RadarrEvent, submit: @escaping @MainActor () async -> Void
+) async throws {
+	let tick = ManualTick()
+	session.mutationCredentialWait = { await tick.wait() }
+	defer { session.mutationCredentialWait = nil }
+	let task = Task {
+		defer { tick.ticks.continuation.finish() }
+		await submit()
+	}
+	let credential = try await tick.next()
+	session.recordActivity(event)
+	credential.resume()
+	await task.value
+}
+
 @Suite @MainActor struct ImportInspectionTests {
 	private let rejected = #"""
 	[{"id":9,"path":"/A+B & C/Film.mkv","relativePath":"Film.mkv","movie":{"id":4,"title":"Harbor"},
@@ -128,6 +144,18 @@ actor ImportSpy: RadarrTransport {
 		#expect(await spy.calls == ["GET manualimport"])
 	}
 
+	@Test func activityDuringCredentialPreventsScan() async throws {
+		let spy = ImportSpy([(200, "[]")])
+		let session = try await configured(spy)
+		let model = ImportInspection.Model(session: session, source: .folder("/Inbox"))
+		await model.load()
+		let approval = try #require(model.scan)
+		try await revokeDuringCredential(session, event: .queue) { await model.confirm(approval) }
+		#expect(model.stale)
+		#expect(model.job == nil)
+		#expect(await spy.calls == ["GET manualimport"])
+	}
+
 	@Test(arguments: ["[]", #"[{"path":"/Inbox/Film/A.mkv","downloadId":"abc"}]"#])
 	func queueOutputIsNotProofOfInspectedScope(_ rows: String) async throws {
 		let item = try JSONDecoder().decode(QueueItem.self, from: Data(download.utf8))
@@ -206,5 +234,37 @@ actor ImportSpy: RadarrTransport {
 		#expect(queries.map { $0.map(\.name) } == Array(repeating: ["folder", "filterExistingFiles"], count: 3))
 		#expect(queries.map { $0.first?.value } == Array(repeating: "/A+B & C", count: 3))
 		#expect(queries.map { $0.last?.value } == ["true", "false", "false"])
+	}
+}
+
+extension ImportInspectionTests {
+	@Test(arguments: [RadarrEvent.queue, .movie], [true, false])
+	func activityInvalidatesInspection(_ event: RadarrEvent, duringLoad: Bool) async throws {
+		let spy = ImportSpy([(200, rejected), (200, rejected)])
+		let session = try await configured(spy)
+		let model = ImportInspection.Model(session: session, source: .folder("/Inbox"))
+		if duringLoad {
+			let tick = ManualTick()
+			await spy.suspendNext("GET manualimport", tick: tick)
+			let task = Task {
+				defer { tick.ticks.continuation.finish() }
+				await model.load()
+			}
+			let response = try await tick.next()
+			session.recordActivity(event)
+			response.resume()
+			await task.value
+		} else {
+			await model.load()
+			let approval = try #require(model.scan)
+			session.recordActivity(event)
+			await model.confirm(approval)
+		}
+		#expect(model.stale)
+		#expect(model.scan == nil)
+		#expect(ManualReview(model) == nil)
+		await model.load()
+		#expect(model.scan != nil)
+		#expect(await spy.calls == ["GET manualimport", "GET manualimport"])
 	}
 }

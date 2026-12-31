@@ -7,6 +7,13 @@ import Testing
 private actor EditTransport: RadarrTransport {
 	enum Mode { case success, conflict, rejected, lost, suspended, wrongMovie, downloaded }
 	let mode: Mode
+	private var event: (@MainActor @Sendable () -> Void)?
+	private var eventAt = 0
+
+	func inject(at operation: Int, _ action: @escaping @MainActor @Sendable () -> Void) {
+		eventAt = operation
+		event = action
+	}
 	let started = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
 	private(set) var operations: [String] = []
 	private var movie = #"{"id":9,"monitored":true,"status":"announced","minimumAvailability":"released","#
@@ -25,6 +32,11 @@ private actor EditTransport: RadarrTransport {
 		let url = try #require(request.url)
 		if url.lastPathComponent == "status" { return try await Probe().send(request) }
 		operations.append(url.lastPathComponent)
+		if eventAt == 6, operations.count == 5 { throw URLError(.timedOut) }
+		if operations.count == eventAt, let event {
+			self.event = nil
+			await event()
+		}
 		var status = 200
 		let body: String
 		switch url.lastPathComponent {
@@ -86,6 +98,67 @@ private actor EditTransport: RadarrTransport {
 		let detail = MovieDetail.Model(id: 9, session: session)
 		await detail.loadMovie()
 		return (list, detail)
+	}
+
+	@Test(arguments: [false, true])
+	func monitoringAuthorizationAtCredentials(_ invalidate: Bool) async throws {
+		let transport = EditTransport(.success)
+		let (list, _) = try await screens(transport)
+		let session = list.session
+		session.mutationCredentialWait = { [weak session] in
+			if invalidate { await session?.recordActivity(.movie) }
+		}
+		defer { session.mutationCredentialWait = nil }
+		await list.edits.save(9, change: change)
+		let writes = await transport.operations.filter { $0 == "editor" }
+		#expect(writes.count == (invalidate ? 0 : 1))
+		#expect(list.edits.saving.isEmpty)
+	}
+
+	@Test(arguments: [3, 4, 5, 6])
+	func monitoringNeedsStableReadAfterDispatch(_ scenario: Int) async throws {
+		// Exercise both a lost PUT and a successful PUT, then automatic and explicit GETs.
+		let eventAt = max(4, scenario)
+		let server = EditTransport(scenario == 4 ? .success : .lost)
+		let (list, detail) = try await screens(server)
+		let revision = list.revision
+		await server.inject(at: eventAt) { list.session.recordActivity(.movie) }
+		await list.edits.save(9, change: change)
+		if eventAt == 6 { await list.edits.check(9) }
+		#expect(list.edits.problems[9] == .uncertain)
+		#expect(list.edits.saving.isEmpty)
+		#expect(list.revision == revision)
+		#expect(detail.movie.value?.summary.minimumAvailability == "released")
+		let before = await server.operations
+		await list.edits.save(9, change: change)
+		#expect(await server.operations == before)
+		await list.edits.check(9)
+		#expect(list.edits.problems[9] == nil)
+		#expect(detail.movie.value?.summary.minimumAvailability == "announced")
+		#expect(await server.operations.filter { $0 == "editor" }.count == 1)
+	}
+
+	@Test func liveRefreshDuringSaveDoesNotOverwriteTheEdit() async throws {
+		let transport = EditTransport(.suspended)
+		let (list, detail) = try await screens(transport)
+		let save = Task {
+			await list.edits.save(9, change: change)
+			transport.started.continuation.finish()
+		}
+		var iterator = transport.started.stream.makeAsyncIterator()
+		let held = try #require(await iterator.next())
+		#expect(list.liveRefreshBlocked)
+		#expect(detail.liveRefreshBlocked)
+		await list.refreshVisible()
+		await detail.refreshVisible()
+		#expect(await transport.operations == ["movie", "9", "9", "editor"])
+		held.resume()
+		await save.value
+		#expect(!list.liveRefreshBlocked)
+		#expect(!detail.liveRefreshBlocked)
+		#expect(list.selected == 9)
+		#expect(list.movies?.first?.monitored == false)
+		#expect(detail.movie.value?.summary.monitored == false)
 	}
 
 	@Test func unmonitorKeepsSameFileRenameAndCalculatedFormatsWhenRefreshFails() async throws {

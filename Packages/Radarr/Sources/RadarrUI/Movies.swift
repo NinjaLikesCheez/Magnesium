@@ -104,6 +104,7 @@ struct Movies: View {
 		}
 		.sheet(isPresented: $showingFilters) { SavedMovieFilters(library: model, name: name) }
 		.refreshable { await model.refresh() }
+		.radarrUpdates(model.session, .movies, busy: { model.liveRefreshBlocked }, refresh: { await model.refreshVisible() })
 		.onChange(of: model.session.commands.refreshID) { retry = UUID() }
 		.task(id: phase == .active ? retry : nil) {
 			if phase == .active { await model.refresh() }

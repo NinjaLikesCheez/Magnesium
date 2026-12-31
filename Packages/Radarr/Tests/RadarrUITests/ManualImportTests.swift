@@ -66,6 +66,39 @@ extension ImportInspectionTests {
 		}
 	#endif
 
+	@Test(arguments: [RadarrEvent.queue, .movie, .command])
+	func activityDuringFinalReprocessRevokesImport(_ change: RadarrEvent) async throws {
+		let download = #"{"id":8,"downloadId":"one","status":"completed","outputPath":"/Inbox"}"#
+		let item = try JSONDecoder().decode(QueueItem.self, from: Data(download.utf8))
+		let queue = #"{"page":1,"pageSize":50,"totalRecords":1,"records":[\#(download)]}"#
+		let completed = #"{"name":"MoviesSearch","id":7,"status":"completed","body":{"movieIds":[5]}}"#
+		let (model, spy) = try await manual([
+			(200, tracked(checked)), (200, existing), (200, "[]"), (200, tracked(candidates)),
+			(200, queue), (200, existing), (200, "[]"), (200, tracked(checked)), (201, completed),
+		], source: .download(item))
+		model.edits[1].movieId = 5
+		await model.reprocess()
+		let approval = try #require(model.approval)
+		let tick = ManualTick()
+		await spy.suspendNext("POST manualimport", tick: tick)
+		let submission = Task {
+			defer { tick.ticks.continuation.finish() }
+			await model.confirm(approval)
+		}
+		let response = try await tick.next()
+		if change == .command {
+			await model.preview.commands.submit(.moviesSearch([5]))
+		} else {
+			model.preview.session.recordActivity(change)
+		}
+		response.resume()
+		await submission.value
+		#expect(model.problem != nil)
+		#expect(model.approval == nil)
+		#expect(model.preview.job == nil)
+		#expect(await spy.calls.filter { $0 == "POST command" }.count == (change == .command ? 1 : 0))
+	}
+
 	private func reviewedDownload(_ replies: [(Int, String)]) async throws -> (ManualReview, ReviewedImport, ImportSpy) {
 		let source = #"{"id":8,"downloadId":"one","status":"completed","outputPath":"/Inbox"}"#
 		let item = try JSONDecoder().decode(QueueItem.self, from: Data(source.utf8))
@@ -162,7 +195,7 @@ extension ImportInspectionTests {
 			await model.confirm(approval)
 		}
 		let response = try await tick.next()
-		if overlap == "priorEvent" { model.preview.session.historyChanges.invalidateActivity() }
+		if overlap == "priorEvent" { model.preview.session.recordActivity(.queue) }
 		await removal.confirm(.remove(.init(client: .delete)), selection: [9])
 		#expect(removal.reply == .accepted)
 		#expect(removal.results[9] == .absent)
@@ -242,6 +275,20 @@ extension ImportInspectionTests {
 		#expect(model.preview.job?.state == .submissionUncertain)
 		await QueueReview(queue: queue, rows: rows).confirm(action, selection: [9])
 		#expect(await spy.calls.filter { $0 == "POST command" || $0 == "DELETE 9" } == ["POST command"])
+	}
+
+	@Test func activityDuringCredentialPreventsManualImport() async throws {
+		let (model, spy) = try await manual([
+			(200, checked), (200, existing), (200, "[]"), (200, candidates),
+			(200, existing), (200, "[]"), (200, checked),
+		])
+		model.edits[1].movieId = 5
+		await model.reprocess()
+		let approval = try #require(model.approval)
+		try await revokeDuringCredential(model.preview.session, event: .movie) { await model.confirm(approval) }
+		#expect(model.preview.stale)
+		#expect(model.preview.job == nil)
+		#expect(await !spy.calls.contains("POST command"))
 	}
 
 	@Test func removedQueueEntryCannotAuthorizeImport() async throws {
@@ -423,6 +470,33 @@ extension ImportInspectionTests {
 		#expect(await spy.calls.filter { $0 == "POST command" }.count == 1)
 	}
 
+	@Test(arguments: [RadarrEvent.movie, .queue])
+	func supersededImportReadbackCannotReportMatchingFilesOrQueue(_ event: RadarrEvent) async throws {
+		let (model, spy) = try await manual([
+			(200, checked), (200, "[]"), (200, "[]"), (200, candidates), (200, "[]"), (200, "[]"),
+			(200, checked), (201, receipt), (200, #"[{"id":6,"movieId":4,"size":8}]"#), (200, "[]"),
+			(200, #"{"page":1,"pageSize":50,"totalRecords":0,"records":[]}"#),
+		])
+		model.edits[1].movieId = 5
+		model.mode = .move
+		await model.reprocess()
+		let approval = try #require(model.approval)
+		await model.confirm(approval)
+		let job = try #require(model.preview.job)
+		let tick = ManualTick()
+		await spy.suspendNext("GET queue", tick: tick)
+		let check = Task {
+			defer { tick.ticks.continuation.finish() }
+			await model.preview.commands.checkImport(job)
+		}
+		let response = try await tick.next()
+		model.preview.session.recordActivity(event)
+		response.resume()
+		await check.value
+		#expect(model.preview.commands.outcomes[job.id] == nil)
+		#expect(await spy.calls.filter { $0 == "POST command" }.count == 1)
+	}
+
 	@Test(arguments: [201, 0]) func partialManualImportNeverReplays(status: Int) async throws {
 		let (model, spy) = try await manual([
 			(200, checked), (200, "[]"), (200, "[]"), (200, candidates), (200, "[]"), (200, "[]"),
@@ -513,6 +587,31 @@ extension ImportInspectionTests {
 		#expect(model.approval == nil)
 		#expect(model.problem != nil)
 		#expect(await spy.calls.suffix(2) == ["GET manualimport", "GET moviefile"])
+		#expect(await !spy.calls.contains("POST command"))
+	}
+
+	@Test func activityBeforeReviewBlocksReprocessing() async throws {
+		let (model, spy) = try await manual([])
+		model.edits[1].movieId = 5
+		try #require(model.canCheck)
+		model.preview.session.recordActivity(.movie)
+		#expect(!model.canCheck)
+		await model.reprocess()
+		#expect(model.approval == nil)
+		#expect(await spy.calls.allSatisfy { $0.hasPrefix("GET ") })
+	}
+
+	@Test(arguments: [RadarrEvent.movie, .queue])
+	func activityBeforeConfirmRevokesManualApproval(_ event: RadarrEvent) async throws {
+		let (model, approval, spy) = try await reviewedDownload([])
+		let before = await spy.calls
+		model.preview.session.recordActivity(event)
+		#expect(!model.current)
+		#expect(model.approval == nil)
+		#expect(ManualReview(model.preview) == nil)
+		await model.confirm(approval)
+		await model.reprocess()
+		#expect(await spy.calls == before)
 		#expect(await !spy.calls.contains("POST command"))
 	}
 }

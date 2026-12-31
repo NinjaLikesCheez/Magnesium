@@ -9,6 +9,7 @@ extension MovieDetail {
 		private let generation: UUID
 		private let fetch: @Sendable (RadarrClient) async throws -> Value
 		private var token: UUID?
+		var loading: Bool { token != nil }
 		private var latestStart: ContinuousClock.Instant?
 		private var invalidated = false
 		private(set) var value: Value?
@@ -130,6 +131,15 @@ extension MovieDetail {
 				extras.invalidate()
 				credits.invalidate()
 			}
+		}
+
+		var liveRefreshBlocked: Bool {
+			edits.saving.contains(id) || movie.loading || files.loading || credits.loading || extras.loading
+		}
+
+		func refreshVisible() async {
+			guard !edits.saving.contains(id), !removed else { return }
+			await refresh()
 		}
 
 		func refresh() async {

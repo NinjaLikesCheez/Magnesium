@@ -81,17 +81,25 @@ extension WantedMovies {
 			movie.qualityProfileId.flatMap { targets?[$0] }
 		}
 
+		var needsSearchRefresh: Bool { searchRevision != session.commands.refreshID }
+
 		func refreshAfterSearch() async {
-			guard searchRevision != session.commands.refreshID else { return }
+			guard needsSearchRefresh else { return }
 			await load()
 		}
 
-		func load(page: Int = 1) async {
+		func refreshVisible() async {
+			guard !loading else { return }
+			await load(window: visiblePages(count: movies?.count, pageSize: pageSize))
+		}
+
+		func load(page: Int = 1, window: Int = 1) async {
 			guard generation == session.generation, !Task.isCancelled,
 				page == 1 || (page == nextPage && !loading && searchRevision == session.commands.refreshID)
 			else { return }
 			let token = UUID()
 			let revision = session.commands.refreshID
+			let pageSize = self.pageSize * window
 			request = token
 			defer { if request == token { request = nil } }
 			var rebuilding = false
@@ -119,9 +127,7 @@ extension WantedMovies {
 						// An exact multiple can repeat the last full page. Never restart a rebuild.
 						guard result.page == page - 1, result.records.map(\.id) == lastRebuiltIDs,
 							total == result.page * pageSize, rows.count == total
-						else {
-							throw RadarrError.invalidResponse
-						}
+						else { throw RadarrError.invalidResponse }
 						more = false
 						break
 					}
@@ -138,7 +144,7 @@ extension WantedMovies {
 				totalRecords = total
 				movies = rows
 				if page == 1 { searchRevision = revision }
-				nextPage = more ? page + 1 : nil
+				nextPage = more ? page + window : nil
 				failedPage = nil
 				problem = nil
 				if page == 1 || rebuilding { targets = nil }

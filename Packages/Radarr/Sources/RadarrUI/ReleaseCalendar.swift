@@ -61,6 +61,9 @@ struct ReleaseCalendar: View {
 		.onChange(of: phase, initial: true) { _, value in if value == .active { rollForward() } }
 		.onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in rollForward() }
 		.refreshable { await model.load(query) }
+		.radarrUpdates(model.session, .calendar, busy: { model.busy }, refresh: {
+			await model.load(model.query(calendar))
+		})
 		.task(id: phase == .active ? request : nil) {
 			guard phase == .active else { return }
 			await model.load(query, more: request.page != nil && request.page == model.end)

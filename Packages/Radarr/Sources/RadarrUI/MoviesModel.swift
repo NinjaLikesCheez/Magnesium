@@ -48,6 +48,13 @@ extension Movies {
 			revision = UUID()
 		}
 
+		var liveRefreshBlocked: Bool { request != nil || !edits.saving.isEmpty }
+
+		func refreshVisible() async {
+			guard edits.saving.isEmpty else { return }
+			await refresh()
+		}
+
 		func refresh() async {
 			guard generation == session.generation, !Task.isCancelled else { return }
 			let token = UUID()

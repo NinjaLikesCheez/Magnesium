@@ -34,6 +34,8 @@ private actor FranchiseTransport: RadarrTransport {
 	func onPreflight(_ action: @escaping @Sendable () async -> Void) { duringPreflight = action }
 	func loseReply() { lost = true }
 	func publishPolicy() { monitored = true }
+	private var collectionRead: (@Sendable () async -> Void)?
+	func onCollectionRead(_ action: @escaping @Sendable () async -> Void) { collectionRead = action }
 	private var refreshFixture: String?
 	private var rootID = 1
 	private var profile = #"[{"id":2,"name":"HD","items":[{"allowed":true}]}]"#
@@ -123,6 +125,9 @@ private actor FranchiseTransport: RadarrTransport {
 		switch url.lastPathComponent {
 		case "status": return try await Probe(basePath: "").send(request)
 		case "collection":
+			let action = collectionRead
+			collectionRead = nil
+			await action?()
 			if offline { throw URLError(.notConnectedToInternet) }
 			if let emptyMembersKnown {
 				body = try bulkResponse(request, known: emptyMembersKnown)
@@ -137,8 +142,7 @@ private actor FranchiseTransport: RadarrTransport {
 			#expect(request.httpMethod == "GET")
 			added = monitored
 			body = #"{"id":33,"status":"completed","name":"RefreshCollections"}"#
-		case "81", "82":
-			body = #"{"id":\#(url.lastPathComponent),"monitored":false}"#
+		case "81", "82": body = #"{"id":\#(url.lastPathComponent),"monitored":false}"#
 		case "editor": body = try await edit(request)
 		case "movie":
 			let extra = added ? #",{"id":83,"tmdbId":3,"hasFile":false,"monitored":true}"# : ""
@@ -347,6 +351,75 @@ private extension CollectionsScreen.Model {
 }
 
 extension CollectionTests {
+	@Test(arguments: [RadarrEvent.movie, .collection])
+	func activityDuringOptionsReadInvalidatesRefreshReview(_ event: RadarrEvent) async throws {
+		await transport.useRefreshFixture()
+		let session = try await connected()
+		let store = session.collections
+		await transport.onPreflight { await session.recordActivity(event) }
+		#expect(await store.reviewRefresh() == nil)
+		#expect(store.problem == .refreshChanged)
+		await session.commands.submit(.refreshCollections)
+		#expect(await transport.commands == 0)
+		let fresh = try #require(await store.reviewRefresh())
+		await store.refresh(fresh)
+		#expect(await transport.commands == 1)
+	}
+
+	enum ActivityTiming: CaseIterable, Sendable { case afterReview, preflight, credentials }
+
+	@Test(arguments: ActivityTiming.allCases, [RadarrEvent.movie, .collection])
+	func activityInvalidatesRefreshBeforeDispatch(_ timing: ActivityTiming, _ event: RadarrEvent) async throws {
+		await transport.useRefreshFixture()
+		let session = try await connected()
+		let store = session.collections
+		let approval = try #require(await store.reviewRefresh())
+		defer { session.mutationCredentialWait = nil }
+		switch timing {
+		case .afterReview: session.recordActivity(event)
+		case .preflight: await transport.onCollectionRead { await session.recordActivity(event) }
+		case .credentials: session.mutationCredentialWait = { await session.recordActivity(event) }
+		}
+		await store.refresh(approval)
+		#expect(store.problem == .refreshChanged)
+		#expect(session.commands.jobs[.refreshCollections] == nil)
+		session.mutationCredentialWait = nil
+		await store.refresh(approval)
+		await session.commands.submit(.refreshCollections)
+		#expect(await transport.commands == 0)
+		let fresh = try #require(await store.reviewRefresh())
+		await store.refresh(fresh)
+		#expect(await transport.commands == 1)
+	}
+
+	@Test(arguments: ActivityTiming.allCases, [RadarrEvent.movie, .collection])
+	func activityInvalidatesApprovalBeforeDispatch(_ timing: ActivityTiming, _ event: RadarrEvent) async throws {
+		await transport.useBulkFixture(known: true)
+		let session = try await connected()
+		let store = session.collections
+		let snapshot = try #require(store.snapshot)
+		let plan = CollectionPlan(items: snapshot.items, changes: .init(monitorMovies: true))
+		let review = store.review(plan, in: snapshot, options: try await store.loadOptions())
+		defer { session.mutationCredentialWait = nil }
+		switch timing {
+		case .afterReview: session.recordActivity(event)
+		case .preflight: await transport.onPreflight { await session.recordActivity(event) }
+		case .credentials: session.mutationCredentialWait = { await session.recordActivity(event) }
+		}
+		await store.save(review)
+		#expect(session.collectionActivity != review.activity)
+		if event == .collection { #expect(session.activityRevision == review.activity?.shared) }
+		#expect(await transport.writes == 0)
+		#expect(await transport.movieWrites.isEmpty)
+		#expect(store.problem == .changed)
+		#expect(store.pending == nil)
+		#expect(session.edits.saving.isEmpty)
+		session.mutationCredentialWait = nil
+		let refreshed = try #require(store.snapshot)
+		await store.save(store.review(plan, in: refreshed, options: try await store.loadOptions()))
+		#expect(await transport.writes == 1)
+	}
+
 	@Test(arguments: ["items", "category", "rootID"])
 	func refreshRechecksInheritedMetadata(_ field: String) async throws {
 		await transport.useRefreshFixture()

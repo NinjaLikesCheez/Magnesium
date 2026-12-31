@@ -90,8 +90,14 @@ extension MovieQueue {
 			await load()
 		}
 
-		func load(page: Int = 1) async {
-			await load(page: page, token: UUID())
+		func refreshVisible() async {
+			guard !loading, !reviewing else { return }
+			// Refresh the loaded prefix atomically, including a selection beyond the first page.
+			await load(window: visiblePages(count: items?.count, pageSize: pageSize))
+		}
+
+		func load(page: Int = 1, window: Int = 1) async {
+			await load(page: page, window: window, token: UUID())
 		}
 
 		// A different successful refresh cannot supply evidence for this recheck.
@@ -106,7 +112,7 @@ extension MovieQueue {
 			return activityItems
 		}
 
-		private func load(page: Int = 1, token: UUID) async {
+		private func load(page: Int = 1, window: Int = 1, token: UUID) async {
 			guard current, !reviewing,
 				page == 1 || (page == nextPage && !needsSearchRefresh && pendingActivity == nil)
 			else {
@@ -114,6 +120,7 @@ extension MovieQueue {
 				return
 			}
 			session.historyChanges.queue = self
+			let pageSize = self.pageSize * window
 			let revision = session.activityRevision
 			successfulLoad = nil
 			request = token
@@ -160,7 +167,7 @@ extension MovieQueue {
 					lastRebuiltIDs = result.records.map(\.id)
 					number += 1
 				}
-				nextPage = more ? page + 1 : nil
+				nextPage = more ? page + window : nil
 				items = rows
 				if page == 1 { loadedRevision = revision }
 				// A partial refresh cannot establish that the inspected download disappeared.

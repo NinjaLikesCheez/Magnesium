@@ -16,6 +16,8 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	let installationID: UUID
 	private let store: any Keychain
 	private let transport: (any RadarrTransport)?
+	private let updateSleep: RadarrUpdates.Sleep
+	@ObservationIgnored private(set) lazy var updates = RadarrUpdates(session: self, sleep: updateSleep)
 	private var connection: Connection?
 	private(set) var generation = UUID()
 	private(set) var covers: MovieCovers?
@@ -27,6 +29,38 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	private(set) var grabs = ReleaseGrabs()
 	private(set) var blocklistChanges = BlocklistChanges()
 	@ObservationIgnored private(set) lazy var commands = CommandJobs(session: self)
+	struct ActivityRevision: Equatable {
+		let queue: UUID
+		let movie: UUID
+		let commands: UUID
+		let localActivity: UUID
+	}
+	private var queueRevision = UUID()
+	private var movieRevision = UUID()
+	private var collectionRevision = UUID()
+
+	// Collection policy events must not revoke unrelated movie or queue writes.
+	struct CollectionActivity: Equatable, Sendable {
+		let shared: ActivityRevision
+		let collection: UUID
+	}
+	var collectionActivity: CollectionActivity {
+		CollectionActivity(shared: activityRevision, collection: collectionRevision)
+	}
+
+	var activityRevision: ActivityRevision {
+		ActivityRevision(
+			queue: queueRevision, movie: movieRevision, commands: commands.refreshID,
+			localActivity: historyChanges.activityRevision
+		)
+	}
+
+	func recordActivity(_ event: RadarrEvent) {
+		if event == .queue || event == .connected { queueRevision = UUID() }
+		if event == .movie || event == .connected { movieRevision = UUID() }
+		if event == .collection { collectionRevision = UUID() }
+	}
+
 	@ObservationIgnored private(set) lazy var collections = CollectionsScreen.Model(session: self)
 	@ObservationIgnored private(set) lazy var rootFolders = RootFolders.Model(session: self)
 	@ObservationIgnored private(set) lazy var edits = MovieEdits(session: self)
@@ -40,7 +74,11 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	var isConfigured: Bool { connection != nil }
 	var address: String { connection?.address ?? "" }
 
-	init(installationID: UUID, store: any Keychain = SystemKeychain(), transport: (any RadarrTransport)? = nil) {
+	init(
+		installationID: UUID, store: any Keychain = SystemKeychain(), transport: (any RadarrTransport)? = nil,
+		updateSleep: @escaping RadarrUpdates.Sleep = { try await Task.sleep(for: $0) }
+	) {
+		self.updateSleep = updateSleep
 		self.installationID = installationID
 		self.store = store
 		self.transport = transport
@@ -91,6 +129,8 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	}
 
 	private func apply(_ record: Connection?, storage: Storage = .ready) {
+		updates.invalidate()
+		updates = RadarrUpdates(session: self, sleep: updateSleep)
 		additions.removeAll()
 		collections.invalidate()
 		collections = CollectionsScreen.Model(session: self)
@@ -126,15 +166,6 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	) async throws -> Value {
 		guard let connection else { throw RadarrError.invalidKey }
 		return try await perform(connection, operation)
-	}
-
-	struct ActivityRevision: Equatable {
-		let commands: UUID
-		let localActivity: UUID
-	}
-
-	var activityRevision: ActivityRevision {
-		ActivityRevision(commands: commands.refreshID, localActivity: historyChanges.activityRevision)
 	}
 
 	@ObservationIgnored var mutationCredentialWait: (@Sendable () async -> Void)?

@@ -54,15 +54,24 @@ import RadarrAPI
 		guard let session, session.edits === self, !Task.isCancelled,
 			!session.commands.importPending(for: id), saving.insert(id).inserted else { return }
 		defer { saving.remove(id) }
+		guard problems[id] != .uncertain else { return }
 		problems[id] = nil
+		let activity = session.activityRevision
 		do {
-			let result = try await session.withMutation { try await $0.updateMovie(id, change: change) }
+			let result = try await session.withMutation(activity: activity) {
+				try await $0.updateMovie(id, change: change)
+			}
 			guard session.edits === self else { return }
+			guard activity == session.activityRevision, !Task.isCancelled else {
+				problems[id] = .uncertain
+				return
+			}
 			apply(result)
 		} catch let conflict as MovieEditConflict {
 			guard session.edits === self else { return }
-			apply(conflict.current)
 			problems[id] = .conflict
+			guard activity == session.activityRevision, !Task.isCancelled else { return }
+			apply(conflict.current)
 		} catch {
 			guard session.edits === self else { return }
 			let uncertain = error is RadarrWriteError
@@ -72,7 +81,9 @@ import RadarrAPI
 			default: problems[id] = uncertain ? .uncertain : .unavailable
 			}
 			// A failed or lost response permits only a read, never another PUT.
-			if let fresh = try? await session.withClient({ try await $0.movie(id) }), session.edits === self {
+			guard activity == session.activityRevision, !Task.isCancelled else { return }
+			if let fresh = try? await session.withClient({ try await $0.movie(id) }),
+				session.edits === self, activity == session.activityRevision, !Task.isCancelled {
 				apply(fresh)
 				if uncertain && change.matches(fresh.summary) { problems[id] = nil }
 			}
@@ -84,8 +95,9 @@ import RadarrAPI
 			!session.commands.importPending(for: id), saving.insert(id).inserted else { return }
 		defer { saving.remove(id) }
 		do {
+			let activity = session.activityRevision
 			let result = try await session.withClient { try await $0.movie(id) }
-			guard session.edits === self else { return }
+			guard session.edits === self, activity == session.activityRevision, !Task.isCancelled else { return }
 			apply(result)
 			problems[id] = nil
 		} catch {

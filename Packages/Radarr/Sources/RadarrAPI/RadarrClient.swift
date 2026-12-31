@@ -10,6 +10,7 @@ public enum RadarrError: Error, Equatable {
 public enum RadarrWriteError: Error, Equatable { case uncertain }
 
 public struct RadarrClient: Sendable, CustomStringConvertible {
+	private let root: URL
 	private let base: URL
 	private let apiKey: @Sendable () async throws -> String
 	private let transport: any RadarrTransport
@@ -27,6 +28,7 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 			baseURL.query == nil, baseURL.fragment == nil, (1...65535).contains(baseURL.port ?? 80),
 			!baseURL.path(percentEncoded: false).split(separator: "/").contains(where: { $0 == "." || $0 == ".." })
 		else { throw RadarrError.invalidURL }
+		root = baseURL
 		base = baseURL.appending(path: "api/v3", directoryHint: .isDirectory)
 		self.apiKey = apiKey
 		self.transport = transport ?? SessionTransport()
@@ -150,6 +152,16 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 			expectedStatuses: expectedStatuses)
 		guard let value = try? JSONDecoder().decode(Value.self, from: data) else { throw RadarrWriteError.uncertain }
 		return value
+	}
+
+	public func observeEvents(_ receive: @Sendable (RadarrEvent) async -> Void) async throws {
+		guard let events = transport as? any RadarrEventTransport else { throw RadarrError.transport }
+		var parts = URLComponents(url: root.appending(path: "signalr/messages"), resolvingAgainstBaseURL: false)
+		parts?.scheme = root.scheme?.lowercased() == "https" ? "wss" : "ws"
+		guard let url = parts?.url else { throw RadarrError.invalidURL }
+		var request = URLRequest(url: url, timeoutInterval: 12)
+		request.setValue(try await credential(), forHTTPHeaderField: "X-Api-Key")
+		try await events.listen(request, receive: receive)
 	}
 
 	private func credential() async throws -> String {

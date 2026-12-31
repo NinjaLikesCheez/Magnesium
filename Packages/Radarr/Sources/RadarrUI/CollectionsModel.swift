@@ -85,6 +85,7 @@ extension CollectionsScreen {
 		var bulkRefreshNotice = false
 		private(set) var stale = false
 		private var read: UUID?
+		var liveRefreshBlocked: Bool { saving || checkingRefresh || read != nil }
 		var problem: Problem?
 
 		init(session: RadarrSession) { self.session = session }
@@ -100,6 +101,7 @@ extension CollectionsScreen {
 			guard let session, !saving, !checkingRefresh, !Task.isCancelled else { return }
 			let token = UUID()
 			read = token
+			defer { if read == token { read = nil } }
 			do {
 				let value = try await session.withClient { try await CollectionSnapshot.read($0) }
 				guard read == token, !Task.isCancelled else { return }
@@ -150,6 +152,7 @@ extension CollectionsScreen {
 				}
 			}
 			let generation: UUID?
+			let activity: RadarrSession.CollectionActivity?
 		}
 
 		func loadOptions() async throws -> CollectionOptions {
@@ -160,7 +163,7 @@ extension CollectionsScreen {
 		func review(_ plan: CollectionPlan, in snapshot: CollectionSnapshot, options: CollectionOptions) -> Review {
 			let inherited = snapshot.refreshScope(after: plan).flatMap { options.inherited($0) }
 			return Review(plan: plan, options: options, inherited: inherited, snapshot: snapshot,
-				targets: plan.targets(in: snapshot), generation: session?.generation)
+				targets: plan.targets(in: snapshot), generation: session?.generation, activity: session?.collectionActivity)
 		}
 
 		func save(_ review: Review) async {
@@ -176,7 +179,8 @@ extension CollectionsScreen {
 			guard reviewed.complete else { problem = .incomplete; return }
 			guard review.snapshot.refreshScope(after: plan) != nil, snapshot.refreshScope(after: plan) != nil
 			else { problem = .refreshChanged; return }
-			guard review.generation == session.generation, plan.targets(in: snapshot) == reviewed,
+			guard review.generation == session.generation, let activity = review.activity,
+				activity == session.collectionActivity, plan.targets(in: snapshot) == reviewed,
 				plan.items.allSatisfy({ snapshot.collection($0.tmdbId) == $0 })
 			else { problem = .changed; return }
 			guard !plan.matches(snapshot, targets: reviewed) else { return }
@@ -200,6 +204,7 @@ extension CollectionsScreen {
 					return try await (current, options)
 				}
 				guard self.session != nil, !Task.isCancelled else { return }
+				guard activity == session.collectionActivity else { problem = .changed; return }
 				self.snapshot = current
 				guard let scope = current.refreshScope(after: plan),
 					plan.items.count == 1 || current.items == review.snapshot.items
@@ -210,12 +215,17 @@ extension CollectionsScreen {
 					plan.targets(in: current) == reviewed, current.candidates(plan) == review.snapshot.candidates(plan)
 				else { problem = .changed; return }
 				pending = plan
-				try await session.withMutation { try await $0.updateCollections(plan.items, changes: plan.changes) }
+				try await session.withMutation(
+					isCurrent: { session.collectionActivity == activity },
+					{ try await $0.updateCollections(plan.items, changes: plan.changes) }
+				)
 			} catch {
 				guard self.session != nil else { return }
 				if !(error is RadarrWriteError) {
 					pending = nil
-					if !Task.isCancelled { problem = Problem(error) }
+					if !Task.isCancelled {
+						problem = activity == session.collectionActivity ? Problem(error) : .changed
+					}
 					return
 				}
 			}
@@ -226,12 +236,14 @@ extension CollectionsScreen {
 extension CollectionsScreen.Model {
 	struct RefreshReview {
 		fileprivate let id = UUID()
+		let activity: RadarrSession.CollectionActivity
 		let snapshot: CollectionSnapshot
 		let inherited: CollectionOptions.Inherited
 	}
 
 	func reviewRefresh() async -> RefreshReview? {
-		guard canChangeCollections, let snapshot, !Task.isCancelled else { return nil }
+		guard canChangeCollections, let snapshot, let activity = session?.collectionActivity,
+			!Task.isCancelled else { return nil }
 		refreshReviewID = nil
 		guard let scope = snapshot.refreshScope() else { problem = .refreshChanged; return nil }
 		checkingRefresh = true
@@ -240,8 +252,9 @@ extension CollectionsScreen.Model {
 		do {
 			let options = try await loadOptions()
 			guard session != nil, !Task.isCancelled else { return nil }
-			guard let inherited = options.inherited(scope) else { problem = .refreshChanged; return nil }
-			let review = RefreshReview(snapshot: snapshot, inherited: inherited)
+			guard activity == session?.collectionActivity, let inherited = options.inherited(scope)
+			else { problem = .refreshChanged; return nil }
+			let review = RefreshReview(activity: activity, snapshot: snapshot, inherited: inherited)
 			refreshReviewID = review.id
 			problem = nil
 			return review
@@ -255,6 +268,7 @@ extension CollectionsScreen.Model {
 		guard let session, canChangeCollections, !Task.isCancelled else { return }
 		guard review.id == refreshReviewID else { problem = .refreshChanged; return }
 		refreshReviewID = nil
+		guard review.activity == session.collectionActivity else { problem = .refreshChanged; return }
 		checkingRefresh = true
 		read = nil
 		defer {
@@ -268,12 +282,15 @@ extension CollectionsScreen.Model {
 				return try await (current, options)
 			}
 			guard self.session != nil, !Task.isCancelled else { return }
+			guard review.activity == session.collectionActivity else { problem = .refreshChanged; return }
 			snapshot = current
 			guard let scope = current.refreshScope(), options.inherited(scope) == review.inherited,
 				current.items == review.snapshot.items,
 				current.candidates() == review.snapshot.candidates() else { problem = .refreshChanged; return }
 			refreshAuthorized = true
 			await session.commands.submit(.refreshCollections)
+			if self.session != nil, review.activity != session.collectionActivity,
+				session.commands.jobs[.refreshCollections] == nil { problem = .refreshChanged }
 		} catch {
 			guard self.session != nil, !Task.isCancelled else { return }
 			stale = true

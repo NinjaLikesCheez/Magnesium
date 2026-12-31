@@ -186,6 +186,7 @@ struct CommandJob: Identifiable, Equatable {
 	func submit(_ request: CommandRequest, movies: [String] = [], activity: RadarrSession.ActivityRevision? = nil) async {
 		guard let session, session.isConfigured, !Task.isCancelled, jobs[request] == nil else { return }
 		if request == .refreshCollections && !session.collections.consumeRefreshAuthorization() { return }
+		let refreshActivity = request == .refreshCollections ? session.collectionActivity : nil
 		if case .downloadedMoviesScan(let scan) = request, scan.downloadClientId != nil { return }
 		if let scan = request.scan, scanJob(for: scan) != nil { return }
 		let source = ImportSourceReservation(request)
@@ -196,6 +197,7 @@ struct CommandJob: Identifiable, Equatable {
 		jobs[request] = job
 		do {
 			let command = try await session.withMutation(activity: activity, isCurrent: {
+				if let refreshActivity, refreshActivity != session.collectionActivity { return false }
 				if let source, self.sourceBusy(source, excluding: job.id) { return false }
 				if case .manualImport(let review) = request {
 					return review.files.allSatisfy { session.edits.canManageFiles($0.movieId, importing: job.id) }
@@ -280,6 +282,11 @@ struct CommandJob: Identifiable, Equatable {
 			if let current = jobs[job.request] { await reconcile(current) }
 			wake = UUID()
 		}
+	}
+
+	func eventsChanged() {
+		// Restart only a sleeping observer; a storm must not starve in-flight GETs.
+		if needsObservation, reads.isEmpty { wake = UUID() }
 	}
 
 	/// The active root owns this task. Cancelling it stops only GETs, never the server job.
