@@ -109,8 +109,8 @@ extension WantedMovies {
 					}
 					let previous = rows.count
 					merge(result.records, into: &rows, indices: &indices)
-					let advanced = result.records.count == pageSize && rows.count > previous
-					more = advanced && page * pageSize < total
+					guard rows.count > previous || rows.count >= total else { throw RadarrError.invalidResponse }
+					more = result.records.count == pageSize && page * pageSize < total
 					guard more, page < limit else { break }
 					lastRebuiltIDs = result.records.map(\.id)
 					page += 1
