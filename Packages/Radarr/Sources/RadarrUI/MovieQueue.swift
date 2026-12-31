@@ -25,6 +25,15 @@ struct MovieQueue: View {
 			ForEach(model.session.commands.scans) { job in
 				ScanStatus(job: job, commands: model.session.commands)
 			}
+			ForEach(model.session.commands.uncertainRemovals) { removal in
+				Section("Queue action unconfirmed") {
+					ForEach(removal.rows) { row in Text(verbatim: row.heading).privacySensitive() }
+					Text("Check Radarr and the download client before allowing more changes. Dismissal won’t cancel the action.")
+					Button("Dismiss and Allow Changes", role: .destructive) {
+						model.session.commands.acknowledge(removal)
+					}
+				}
+			}
 			#if !os(iOS)
 				if let problem = model.problem { errorCard(problem) }
 			#endif
