@@ -21,8 +21,8 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	private(set) var covers: MovieCovers?
 	// Retain unresolved additions across navigation, never across connection replacements.
 	enum Addition { case submitting, uncertain }
-	var additions: [Int: Addition] = [:]
-	var exclusions: [Int: Addition] = [:]
+	var additions = MovieReservations()
+	var exclusions = MovieReservations()
 	private(set) var historyChanges = HistoryChanges()
 	@ObservationIgnored private(set) lazy var commands = CommandJobs(session: self)
 	@ObservationIgnored private(set) lazy var collections = CollectionsScreen.Model(session: self)
