@@ -13,6 +13,7 @@ package struct MovieSettings: Sendable {
 		package var availability: MovieAvailability
 		package var root: Int?
 		package var move = false
+		package var monitored: Bool?
 	}
 
 	package struct Review: Sendable {
@@ -56,7 +57,8 @@ package struct MovieSettings: Sendable {
 		else { return nil }
 		let separator = root.path.contains("\\") ? "\\" : "/"
 		let target = root.path + (root.path.hasSuffix(separator) ? "" : separator) + folder
-		return target.serverKey == path.serverKey ? path : target
+		guard target.serverKey != path.serverKey || target.utf8.elementsEqual(path.utf8) else { return nil }
+		return target
 	}
 
 	package func review(_ proposed: Draft) -> Review? {

@@ -35,6 +35,11 @@ extension RadarrClient {
 		])
 	}
 
+	struct Location: Decodable {
+		let id: Int
+		let path: String
+	}
+
 	// Missing, unreadable and empty folders all return empty arrays, even with a parent.
 	// Only a nonempty listing of direct siblings can establish absence before an overwrite.
 	private func absent(_ path: String) async throws -> Bool {
@@ -47,11 +52,10 @@ extension RadarrClient {
 	}
 
 	func validateDestination(_ review: MovieSettings.Review, fresh: MovieSettings) async throws {
-		struct Location: Decodable {
-			let id: Int
-			let path: String
-		}
-		let library: [Location] = try await get("movie")
+		try await validateDestination(review, fresh: fresh, library: get("movie"))
+	}
+
+	func validateDestination(_ review: MovieSettings.Review, fresh: MovieSettings, library: [Location]) async throws {
 		let conflict = MovieEditConflict(current: fresh.movie)
 		guard fresh.roots.contains(where: { $0.id == review.draft.root && $0.accessible }),
 			!fresh.path.serverKey.isEmpty, Set(library.map(\.id)).count == library.count,
@@ -92,6 +96,7 @@ extension RadarrClient {
 		_ review: MovieSettings.Review, movie: MovieDetails, files: [MovieFile]
 	) async throws -> Bool {
 		guard movie.summary.tmdbId == review.original.movie.summary.tmdbId,
+			review.draft.monitored == nil || movie.summary.monitored == review.draft.monitored,
 			movie.metadata.path?.utf8.elementsEqual(review.path.utf8) == true,
 			movie.summary.qualityProfileId == review.draft.profile,
 			movie.summary.minimumAvailability == review.draft.availability.rawValue,

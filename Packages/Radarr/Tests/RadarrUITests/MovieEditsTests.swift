@@ -318,7 +318,21 @@ private actor MoveRaceServer: RadarrTransport {
 		return try #require(settings.review(draft))
 	}
 
-	@Test func vacantDestinationIsReserved() async throws {
+	private func bulk(_ ids: [Int], session: RadarrSession) async throws -> BulkMovieEdit.Review {
+		let generation = session.generation
+		let context = try await session.withClient { client in
+			var scope: [Int: MovieSummary] = [:]
+			for id in ids { scope[id] = try await client.movie(id).summary }
+			return try await client.bulkMovies(scope, generation: generation, moving: true)
+		}
+		var draft = BulkMovieEdit.Draft()
+		draft.root = 2
+		draft.move = true
+		return try context.review(draft)
+	}
+
+	@Test(arguments: [false, true], [false, true])
+	func vacantDestinationIsReserved(firstBulk: Bool, secondBulk: Bool) async throws {
 		let server = MoveRaceServer()
 		let session = RadarrSession(installationID: UUID(), store: VaultDouble(), transport: server)
 		let form = ConnectionForm.Model(session: session)
@@ -332,18 +346,35 @@ private actor MoveRaceServer: RadarrTransport {
 		let other = try await review(3, session: session)
 		let targetsSource = try await review(5, session: session)
 		try #require(first.path == second.path)
+		let group = try await bulk([1, 4], session: session)
+		let contender = try await bulk([2, 3], session: session)
+		let control = try await bulk([3], session: session)
 		await server.onFirstWrite {
 			let reads = await server.reads
 			await edits.submit(first)
 			await edits.submit(targetsSource)
-			await edits.submit(second)
+			if secondBulk {
+				let blocked = await edits.submitBulk(contender)
+				#expect(!blocked.submitted)
+			} else {
+				await edits.submit(second)
+			}
 			#expect(await server.reads == reads)
 			#expect(await server.writes.count == 1)
 			#expect(edits.pending[2] == nil)
-			await edits.submit(other)
+			if secondBulk {
+				let result = await edits.submitBulk(control)
+				#expect(result.submitted)
+			} else {
+				await edits.submit(other)
+			}
 			#expect(await server.writes.count == 2)
 		}
-		await edits.submit(first)
+		if firstBulk {
+			await edits.submitBulk(group)
+		} else {
+			await edits.submit(first)
+		}
 		#expect(edits.pending[1] != nil)
 		#expect(edits.pending[3] != nil)
 		#expect(edits.saving.isEmpty)

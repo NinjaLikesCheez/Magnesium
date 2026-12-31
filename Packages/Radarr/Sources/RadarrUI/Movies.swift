@@ -14,6 +14,8 @@ struct Movies: View {
 	@State private var results: [MovieSummary]?
 	@State private var retry = UUID()
 	@State private var showingFilters = false
+	@State private var selecting = false
+	@State private var editingSelection = false
 	private let name: String
 	private let detail: Detail?
 
@@ -92,6 +94,8 @@ struct Movies: View {
 				Button("Showing cached movies. Retry", systemImage: "exclamationmark.triangle") { retry = UUID() }
 			}
 			Menu("Movie options", systemImage: "arrow.up.arrow.down") {
+				Button("Select Movies", systemImage: "checkmark.circle") { selecting = true }
+					.disabled(selecting || model.movies?.isEmpty != false)
 				filterButton
 				Picker("Sort by", selection: $model.choices.order) {
 					Text("Title").tag(MovieChoices.Order.title)
@@ -106,6 +110,25 @@ struct Movies: View {
 			}
 		}
 		.sheet(isPresented: $showingFilters) { SavedMovieFilters(library: model, name: name) }
+		.safeAreaInset(edge: .bottom) {
+			if selecting {
+				HStack {
+					Button("Cancel") {
+						model.bulkSelection.removeAll()
+						selecting = false
+					}
+					Spacer()
+					Button("Edit Selected (\(model.bulkSelection.count))") { editingSelection = true }
+						.buttonStyle(.borderedProminent).disabled(model.bulkSelection.isEmpty)
+				}.padding().background(.regularMaterial)
+			}
+		}
+		.sheet(isPresented: $editingSelection) {
+			NavigationStack { BulkMovieEditor(library: model, name: name) }
+		}
+		.onChange(of: editingSelection) {
+			if !editingSelection && model.bulkSelection.isEmpty { selecting = false }
+		}
 		.refreshable { await model.refresh() }
 		.radarrUpdates(model.session, .movies, busy: { model.liveRefreshBlocked }, refresh: { await model.refreshVisible() })
 		.onChange(of: model.session.commands.refreshID) { retry = UUID() }
@@ -200,7 +223,18 @@ struct Movies: View {
 		return layout {
 			let row = MovieRow(
 				movie: movie, covers: covers, grid: grid, locationUnverified: model.edits.locationUnverified(movie.id))
-			if detail != nil {
+			if selecting {
+				let checked = model.bulkSelection[movie.id] != nil
+				Button {
+					model.bulkSelection[movie.id] = checked ? nil : movie
+				} label: {
+					VStack(alignment: .leading) {
+						row
+						Label(checked ? "Selected" : "Select", systemImage: checked ? "checkmark.circle.fill" : "circle")
+							.foregroundStyle(Color.accentColor).frame(minHeight: 44)
+					}
+				}.buttonStyle(.plain).accessibilityAddTraits(checked ? .isSelected : [])
+			} else if detail != nil {
 				Button {
 					if model.movies?.contains(where: { $0.id == movie.id }) == true { model.selected = movie.id }
 				} label: {
@@ -209,7 +243,7 @@ struct Movies: View {
 			} else {
 				row
 			}
-			MonitoringButton(movie: movie, edits: model.edits, compact: !grid && !size.isAccessibilitySize)
+			if !selecting { MonitoringButton(movie: movie, edits: model.edits, compact: !grid && !size.isAccessibilitySize) }
 		}
 	}
 

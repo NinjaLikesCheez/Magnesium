@@ -42,6 +42,14 @@ import RadarrAPI
 
 	private(set) var problems: [Int: Problem] = [:]
 	private(set) var pending: [Int: MovieSettings.Review] = [:]
+	// Only the pending review can finish its own result, never a later unrelated GET.
+	@ObservationIgnored private var tracking: [Int: BulkResult] = [:]
+
+	@Observable @MainActor final class BulkResult {
+		enum Outcome { case pending, confirmed, locationUnverified, stopped }
+		fileprivate(set) var outcomes: [Int: Outcome] = [:]
+		var submitted: Bool { !outcomes.isEmpty }
+	}
 	// Movie and moviefile both synthesize paths from the library record. A refresh
 	// after a path-only edit cannot establish where the file actually resides.
 	private var unverifiedLocations: Set<Int> = []
@@ -200,6 +208,53 @@ import RadarrAPI
 		return await reconcile(review, session: session)
 	}
 
+	@discardableResult func submitBulk(_ review: BulkMovieEdit.Review) async -> BulkResult {
+		let result = BulkResult()
+		let ids = Set(review.entries.map(\.id))
+		guard let session, session.edits === self, session.generation == review.context.generation,
+			!Task.isCancelled, !ids.isEmpty, ids.count == review.entries.count,
+			review.entries.allSatisfy({ allowsMove($0) }),
+			ids.allSatisfy({ canEdit($0) && pending[$0] == nil && problems[$0] == nil })
+		else { return result }
+		saving.formUnion(ids)
+		defer { saving.subtract(ids) }
+		// Reject colliding siblings before preflight, not just at write authorization.
+		for entry in review.entries {
+			guard allowsMove(entry) else {
+				for id in ids { pending[id] = nil }
+				return result
+			}
+			pending[entry.id] = entry
+		}
+		do {
+			try await session.withMutation(activity: session.activityRevision, isCurrent: {
+				review.entries.allSatisfy { self.allowsMove($0) }
+			}, { try await $0.saveBulk(review) })
+		} catch is RadarrWriteError {
+			// An incomplete response may still represent a partial change.
+		} catch {
+			guard session.edits === self else { return result }
+			for id in ids {
+				pending[id] = nil
+				problems[id] = error is MovieEditConflict || error as? RadarrError == .validation ? .conflict : .unavailable
+			}
+			return result
+		}
+		guard session.edits === self else { return result }
+		for entry in review.entries {
+			if entry.changesPath { invalidateDisk(entry.id) }
+			result.outcomes[entry.id] = .pending
+			tracking[entry.id] = result
+			problems[entry.id] = entry.draft.move ? .moving : .uncertain
+		}
+		let activity = session.activityRevision
+		for entry in review.entries {
+			guard session.edits === self, !Task.isCancelled, activity == session.activityRevision else { break }
+			await reconcile(entry, session: session)
+		}
+		return result
+	}
+
 	@discardableResult private func reconcile(_ review: MovieSettings.Review, session: RadarrSession) async -> Bool {
 		let id = review.id
 		problems[id] = review.draft.move ? .moving : .uncertain
@@ -226,6 +281,7 @@ import RadarrAPI
 				for detail in details.allObjects where detail.id == id { detail.files.apply(files) }
 			}
 			pending[id] = nil
+			tracking.removeValue(forKey: id)?.outcomes[id] = locationUnverified(id) ? .locationUnverified : .confirmed
 			problems[id] = nil
 			return true
 		} catch {
@@ -237,6 +293,7 @@ import RadarrAPI
 	func stopChecking(_ id: Int) {
 		guard !saving.contains(id), let review = pending[id] else { return }
 		if review.changesPath { unverifiedLocations.insert(id) }
+		tracking.removeValue(forKey: id)?.outcomes[id] = .stopped
 		pending[id] = nil
 		problems[id] = .uncertain
 	}
