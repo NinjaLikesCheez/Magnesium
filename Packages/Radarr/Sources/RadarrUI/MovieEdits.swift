@@ -131,23 +131,28 @@ import RadarrAPI
 		}
 	}
 
-	// Reserve both trees before the first suspension and through uncertain readback.
+	// Reserve every changed destination, plus the source tree only when moving files.
 	func overlapsMove(_ source: ImportSourceReservation) -> Bool {
 		overlapsMove(source, excluding: nil)
 	}
 
+	private func reservedTrees(_ entry: MovieSettings.Review) -> ImportSourceReservation? {
+		guard entry.changesPath else { return nil }
+		let paths = entry.draft.move ? [entry.original.path, entry.path] : [entry.path]
+		return ImportSourceReservation(downloadID: nil, paths: paths)
+	}
+
 	private func overlapsMove(_ source: ImportSourceReservation, excluding owner: Int?) -> Bool {
 		pending.values.contains { entry in
-			entry.id != owner && entry.draft.move
-				&& source.conflicts(with: .init(downloadID: nil, paths: [entry.original.path, entry.path]))
+			guard entry.id != owner, let trees = reservedTrees(entry) else { return false }
+			return source.conflicts(with: trees)
 		}
 	}
 
 	private func allowsMove(_ entry: MovieSettings.Review) -> Bool {
-		guard entry.draft.move else { return true }
+		guard let trees = reservedTrees(entry) else { return true }
 		guard let session else { return false }
-		let trees = ImportSourceReservation(downloadID: nil, paths: [entry.original.path, entry.path])
-		// The ID guard owns this entry; other IDs (including bulk siblings) still reserve both trees.
+		// The ID guard owns this entry; other IDs (including bulk siblings) still reserve their paths.
 		guard !overlapsMove(trees, excluding: entry.id) else { return false }
 		return !session.commands.importSourceBusy(trees)
 	}
