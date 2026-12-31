@@ -268,6 +268,48 @@ private actor HistoryTransport: RadarrTransport {
 		#expect(await transport.writes.isEmpty)
 	}
 
+	@Test(arguments: [true, false])
+	func shiftedSiblingPageRevokesBeforeRebase(fromMovie: Bool) async throws {
+		let initial = page([grab], total: 1)
+		let first = page([#"{"id":13,"movieId":7}"#, #"{"id":12,"movieId":7}"#], total: 3)
+		let shifted = page([failed, #"{"id":6,"movieId":7}"#], number: 2, total: 5)
+		let latest = page([failed, grab], total: 2)
+		let transport = HistoryTransport([first, shifted, initial, initial, latest, latest, latest])
+		let global = try await model(transport)
+		let movie = MovieHistory.Model(session: global.session, movieID: 7, pageSize: 2)
+		let writer = fromMovie ? movie : global
+		let sibling = fromMovie ? global : movie
+		await sibling.load()
+		try #require(sibling.nextPage == 2)
+		await transport.holdNextPage()
+		let pending = Task { await sibling.load(page: 2) }
+		defer { pending.cancel(); writer.session.mutationCredentialWait = nil }
+		try await transport.waitForPage()
+		await writer.load()
+		let event = try #require(writer.items?.first)
+		try #require(writer.canMark(9))
+		writer.session.mutationCredentialWait = { @MainActor in
+			writer.session.mutationCredentialWait = nil
+			#expect(await transport.validations == 1)
+			#expect(sibling.outcome(9) == .sending)
+			await transport.holdNextPage()
+			await transport.releasePage()
+			do { try await transport.waitForPage() } catch { Issue.record(error) }
+			#expect(sibling.loading)
+			#expect(sibling.items?.map(\.id) == [13, 12])
+		}
+		await writer.markFailed(event)
+		#expect(writer.session.mutationCredentialWait == nil)
+		#expect(await transport.writes.isEmpty)
+		#expect(writer.outcome(9) == nil)
+		await transport.releasePage()
+		await pending.value
+		await writer.load()
+		#expect(writer.related(to: 9).map(\.id) == [10])
+		#expect(!writer.canMark(9))
+		#expect(await transport.writes.isEmpty)
+	}
+
 	@Test func newerFailureDuringMarkFailedCredentialsPreventsPost() async throws {
 		let initial = page([grab], total: 1)
 		let latest = page([failed, grab], total: 2)
