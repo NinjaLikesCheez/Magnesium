@@ -182,9 +182,9 @@ private struct DiscoverReview: View {
 	}
 
 	private func submit() {
-		guard operation == nil else { return }
+		guard operation == nil, let confirmed = model.confirm(action, settings: settings) else { return }
 		operation = Task {
-			await model.submit(action, settings: settings)
+			await confirmed()
 			if !Task.isCancelled { operation = nil }
 		}
 	}

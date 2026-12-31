@@ -10,36 +10,51 @@ import RadarrAPI
 	private(set) var options: ImportOptions?
 	private(set) var results: [ImportCandidate] = []
 	private var previous: [Int: Int] = [:]
+	private var reviewedDisk: [UUID?] = []
+	private var currentDisk: [UUID?] { selected.map { preview.session.edits.diskRevisions[$0.movieId] } }
+	private var targetsAvailable: Bool { selected.allSatisfy { preview.session.edits.canManageFiles($0.movieId) } }
 	var problem: ConnectionForm.Model.Problem?
 	var mode = ReviewedImport.Mode.copy
 	var edits: [ImportEdit] { didSet { invalidate() } }
-	var current: Bool { preview.scan == snapshot }
+	var current: Bool { preview.reviewSnapshot == snapshot }
 	var selected: [ImportEdit] { edits.filter(\.included) }
 	var duplicateMovie: Bool {
 		let ids = selected.map(\.movieId).filter { $0 > 0 }
 		return Set(ids).count != ids.count
 	}
+	private var reservation: ImportSourceReservation {
+		let target = snapshot.target
+		return ImportSourceReservation(
+			downloadID: target.downloadClientId, paths: [target.path] + selected.map { $0.item.path })
+	}
 	var canCheck: Bool {
-		guard let options, current, !busy, !selected.isEmpty, !duplicateMovie else { return false }
+		guard let options, current, !busy, !selected.isEmpty, !duplicateMovie, targetsAvailable else { return false }
+		guard !preview.commands.sourceBusy(reservation) else { return false }
 		return selected.allSatisfy { $0.valid(for: options) && $0.item.downloadId == snapshot.target.downloadClientId }
 	}
 	var approval: ReviewedImport? {
-		guard canCheck else { return nil }
+		guard canCheck, reviewedDisk == currentDisk else { return nil }
 		return ReviewedImport(
 			revision: revision, target: snapshot.target, mode: mode, edits: selected, rows: results, previous: previous)
 	}
 
 	init?(_ preview: ImportInspection.Model) {
-		guard let snapshot = preview.scan, let items = preview.items, !items.isEmpty else { return nil }
+		guard let snapshot = preview.reviewSnapshot, let items = preview.items, !items.isEmpty else { return nil }
 		self.preview = preview
 		self.snapshot = snapshot
 		edits = items.map(ImportEdit.init)
+		preview.commands.track(self)
+	}
+
+	func invalidateIfOverlapping(_ sources: [ImportSourceReservation]) {
+		if sources.contains(where: reservation.conflicts) { invalidate() }
 	}
 
 	private func invalidate() {
 		revision = UUID()
 		results = []
 		previous = [:]
+		reviewedDisk = []
 	}
 
 	func load() async {
@@ -58,6 +73,7 @@ import RadarrAPI
 		guard canCheck, let options, !Task.isCancelled else { return }
 		invalidate()
 		let token = revision
+		let disk = currentDisk
 		busy = true
 		problem = nil
 		defer { busy = false }
@@ -70,6 +86,8 @@ import RadarrAPI
 			guard rows.allSatisfy({ $0.rejections?.isEmpty == true && ($0.movieFileId ?? 0) == 0 }) else { return }
 			let files = try await targets()
 			guard current, revision == token, !Task.isCancelled else { return }
+			guard targetsAvailable, disk == currentDisk else { throw RadarrError.invalidResponse }
+			reviewedDisk = disk
 			previous = files
 		} catch { if revision == token { report(error) } }
 	}
@@ -126,7 +144,8 @@ import RadarrAPI
 				try await $0.reprocess(selected, options: options)
 			}
 			guard current, token == revision, mode == review.mode, !Task.isCancelled else { return }
-			guard activity == preview.session.activityRevision, rows == results else { throw RadarrError.invalidResponse }
+			guard activity == preview.session.activityRevision, rows == results,
+				targetsAvailable, reviewedDisk == currentDisk else { throw RadarrError.invalidResponse }
 			invalidate()
 			await preview.submit(review, matching: snapshot, activity: activity)
 		} catch {
