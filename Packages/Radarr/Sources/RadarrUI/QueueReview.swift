@@ -175,7 +175,7 @@ extension QueueItem {
 			reply = submitted.count > 1 ? .uncertain : .rejected
 		}
 		if reply == .accepted || reply == .uncertain {
-			history.revision = UUID()
+			queue.invalidateAfterWrite(history)
 			if case .remove(let removal) = action, removal.block != .none { blocklist.revision = UUID() }
 		}
 		await reconcile()
