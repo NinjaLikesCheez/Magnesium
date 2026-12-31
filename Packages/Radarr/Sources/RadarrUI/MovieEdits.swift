@@ -25,6 +25,8 @@ import RadarrAPI
 
 	@ObservationIgnored private(set) weak var session: RadarrSession?
 	var removal: MovieRemoval.Model?
+	// Root editors share this generation, including while a lost reply awaits reconciliation.
+	var creatingRoots: [UUID: ImportSourceReservation] = [:]
 	private let lists = NSHashTable<Movies.Model>.weakObjects()
 	private let details = NSHashTable<MovieDetail.Model>.weakObjects()
 	private(set) var saving: Set<Int> = []
@@ -175,23 +177,28 @@ import RadarrAPI
 		}
 	}
 
-	// Reserve both trees before the first suspension and through uncertain readback.
+	// Reserve every changed destination, plus the source tree only when moving files.
 	func overlapsMove(_ source: ImportSourceReservation) -> Bool {
 		overlapsMove(source, excluding: nil)
 	}
 
+	private func reservedTrees(_ entry: MovieSettings.Review) -> ImportSourceReservation? {
+		guard entry.changesPath else { return nil }
+		let paths = entry.draft.move ? [entry.original.path, entry.path] : [entry.path]
+		return ImportSourceReservation(downloadID: nil, paths: paths)
+	}
+
 	private func overlapsMove(_ source: ImportSourceReservation, excluding owner: Int?) -> Bool {
 		pending.values.contains { entry in
-			entry.id != owner && entry.draft.move
-				&& source.conflicts(with: .init(downloadID: nil, paths: [entry.original.path, entry.path]))
+			guard entry.id != owner, let trees = reservedTrees(entry) else { return false }
+			return source.conflicts(with: trees)
 		}
 	}
 
 	private func allowsMove(_ entry: MovieSettings.Review) -> Bool {
-		guard entry.draft.move else { return true }
+		guard let trees = reservedTrees(entry) else { return true }
 		guard let session else { return false }
-		let trees = ImportSourceReservation(downloadID: nil, paths: [entry.original.path, entry.path])
-		// The ID guard owns this entry; other IDs (including bulk siblings) still reserve both trees.
+		// The ID guard owns this entry; other IDs (including bulk siblings) still reserve their paths.
 		guard !overlapsMove(trees, excluding: entry.id) else { return false }
 		let imports = session.libraryImports.keys.map { String(data: $0, encoding: .utf8) }
 		if trees.conflicts(with: .init(downloadID: nil, paths: imports)) { return false }
@@ -242,7 +249,14 @@ import RadarrAPI
 		else { return result }
 		saving.formUnion(ids)
 		defer { saving.subtract(ids) }
-		for entry in review.entries { pending[entry.id] = entry }
+		// Reject colliding siblings before preflight, not just at write authorization.
+		for entry in review.entries {
+			guard allowsMove(entry) else {
+				for id in ids { pending[id] = nil }
+				return result
+			}
+			pending[entry.id] = entry
+		}
 		do {
 			try await session.withMutation(activity: session.activityRevision, isCurrent: {
 				review.entries.allSatisfy { self.allowsMove($0) }

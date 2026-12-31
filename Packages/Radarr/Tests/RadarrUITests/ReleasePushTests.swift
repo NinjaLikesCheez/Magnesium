@@ -7,7 +7,8 @@ import Testing
 private actor PushTransport: RadarrTransport {
 	enum Reply: Sendable { case approved, delayed, rejected, rejectedOtherMovie, conflict, lost, malformed }
 	let reply: Reply
-	let match: Int?
+	private var match: Int?
+	func remap(to id: Int?) { match = id }
 	private(set) var writes = 0
 	nonisolated let cancellation = ActivityRecheckCancellation()
 	private(set) var reads: [String] = []
@@ -283,6 +284,31 @@ private actor PushTransport: RadarrTransport {
 		#expect(model.problem == (reply == .conflict ? .conflict : .rejected))
 		#expect(model.confirmation == nil)
 		await model.submit(choice)
+		#expect(await spy.writes == 1)
+	}
+}
+
+extension ReleasePushTests {
+	@Test(arguments: [nil, 8] as [Int?])
+	func changedMappingRevokesConfirmation(_ replacement: Int?) async throws {
+		let spy = PushTransport()
+		let model = try form(await session(spy))
+		await model.parse()
+		let selection = try #require(model.confirmation)
+		await spy.remap(to: replacement)
+		await model.submit(selection)
+		#expect(model.preview == nil)
+		#expect(model.attempt == nil)
+		#expect(model.confirmation == nil)
+		#expect(model.problem != nil)
+		await spy.remap(to: 7)
+		await model.submit(selection)
+		#expect(await spy.reads == ["parse", "parse"])
+		#expect(await spy.writes == 0)
+		await model.parse()
+		let renewed = try #require(model.confirmation)
+		#expect(renewed.id != selection.id)
+		await model.submit(renewed)
 		#expect(await spy.writes == 1)
 	}
 }
