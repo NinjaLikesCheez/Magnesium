@@ -7,6 +7,10 @@ import Testing
 private actor DiscoverTransport: RadarrTransport {
 	private(set) var writes: [Int] = []
 	private(set) var exclusionReads = 0
+	private var firstSnapshot: (@MainActor @Sendable () async -> Void)?
+	func onFirstSnapshot(_ action: @escaping @MainActor @Sendable () async -> Void) {
+		firstSnapshot = action
+	}
 	private var finalCheck: (@MainActor @Sendable () async throws -> Void)?
 	private var rootPath = "/Movies"
 	func replaceRoot() { rootPath = "/Other" }
@@ -50,6 +54,10 @@ private actor DiscoverTransport: RadarrTransport {
 			}
 			let records = excluded.map { #"{"id":\#($0),"tmdbId":\#($0)}"# }.joined(separator: ",")
 			body = #"{"page":1,"pageSize":250,"totalRecords":\#(excluded.count),"records":[\#(records)]}"#
+			if let action = firstSnapshot {
+				firstSnapshot = nil
+				await action()
+			}
 		case "movie" where url.path.hasSuffix("/importlist/movie"):
 			if unavailable { throw URLError(.cancelled) }
 			body = replacementFeed ?? """
@@ -62,6 +70,7 @@ private actor DiscoverTransport: RadarrTransport {
 			let id = try #require(Int(url.query?.dropFirst("tmdbId=".count) ?? ""))
 			body = owned.contains(id) ? #"[{"id":91,"tmdbId":\#(id)}]"# : "[]"
 		case "movie", "exclusions":
+			#expect(request.httpMethod == "POST")
 			let data = try #require(request.httpBody)
 			let fields = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
 			let id = try #require(fields["tmdbId"] as? Int)
@@ -243,6 +252,27 @@ private actor DiscoverTransport: RadarrTransport {
 		await model.submit(.add, settings: form)
 		#expect(model.selected.isEmpty)
 		#expect(await transport.writes == [1, 2, 2])
+	}
+
+	@Test func overlappingExclusionReviewsPostOnceAcrossModels() async throws {
+		await transport.replaceFeed(with: #"[{"tmdbId":1,"title":"Harbor"}]"#)
+		let first = try await loaded()
+		let second = Discover.Model(session: first.session)
+		await second.refresh()
+		second.toggle(try #require(second.visible.first))
+		first.beginReview(.exclude)
+		second.beginReview(.exclude)
+		try #require(second.review != nil)
+
+		// Hold the empty snapshot until the other model has finished and released any reservation.
+		await transport.excludeAfterFirstWrite(1)
+		await transport.onFirstSnapshot { await second.submit(.exclude) }
+		await first.submit(.exclude)
+
+		#expect(second.review == nil)
+		#expect(await transport.writes == [1])
+		#expect(first.results[1] == .excluded)
+		#expect(first.session.exclusions[1] == nil)
 	}
 
 	@Test func exclusionRechecksOwnershipAndLostReplyWithoutReplay() async throws {
