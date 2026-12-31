@@ -54,6 +54,24 @@ class ContractTests(unittest.TestCase):
         movies = response("movie")
         self.assertEqual(movies["type"], "array")
         self.assertEqual(movies["items"]["$ref"], "#/components/schemas/MovieResource")
+        self.assertEqual(response("movie/{id}")["$ref"], movies["items"]["$ref"])
+        for route, resource in (
+            ("moviefile", "MovieFileResource"),
+            ("credit", "CreditResource"),
+            ("extrafile", "ExtraFileResource"),
+        ):
+            with self.subTest(route=route):
+                rows = response(route)
+                self.assertEqual(rows["type"], "array")
+                self.assertEqual(rows["items"]["$ref"], f"#/components/schemas/{resource}")
+                params = spec["paths"]["/api/v3/" + route]["get"]["parameters"]
+                movie = next(param for param in params if param["name"] == "movieId")
+                self.assertEqual(movie["in"], "query")
+                schema = movie["schema"]
+                if route == "moviefile":
+                    self.assertEqual(schema["type"], "array")
+                    schema = schema["items"]
+                self.assertEqual(schema["format"], "int32")
 
 
 if __name__ == "__main__":

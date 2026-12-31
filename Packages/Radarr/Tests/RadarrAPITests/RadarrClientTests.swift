@@ -35,6 +35,94 @@ private func client(_ spy: Spy) throws -> RadarrClient {
 }
 
 @Suite struct RadarrClientTests {
+	@Test func detailReadsOnlyTheRequestedMovie() async throws {
+		let spy = Spy { request in
+			let url = try #require(request.url)
+			#expect(request.httpMethod == "GET")
+			#expect(request.httpBody == nil)
+			#expect(request.value(forHTTPHeaderField: "X-Api-Key") == "synthetic")
+			let body: String
+			switch url.lastPathComponent {
+			case "9":
+				#expect(url.path.hasSuffix("/radarr/api/v3/movie/9"))
+				#expect(url.query == nil)
+				body = """
+					{"id":9,"runtime":113,"ratings":{"imdb":{"value":7.4}},"collection":{"tmdbId":42},
+					 "images":[{"coverType":"fanart","url":"/art.jpg?h=12345678901234567890"}]}
+					"""
+			case "moviefile":
+				body = """
+					[{"id":7,"movieId":9,"size":5500000000,"edition":"Extended","path":"/demo/movie.mkv",
+					  "quality":{"quality":{"name":"HD"}},"languages":[{"name":"French"}],
+					  "mediaInfo":{"videoCodec":"HEVC"},"customFormats":[{"name":"HDR"}]}]
+					"""
+			case "credit": body = #"[{"type":"cast","personName":"Sky"},{"type":"crew","job":"Director"}]"#
+			case "extrafile": body = #"[{"movieId":9,"type":"subtitle","languageTags":["en"]}]"#
+			default: throw RadarrError.invalidURL
+			}
+			if url.lastPathComponent != "9" { #expect(url.query == "movieId=9") }
+			let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+			return (Data(body.utf8), response)
+		}
+		let api = try client(spy)
+		let movie = try await api.movie(9)
+		#expect(movie.metadata.collection?.tmdbId == 42)
+		#expect(movie.metadata.ratings?.imdb?.value == 7.4)
+		#expect(movie.summary.fanartRevision == "12345678901234567890")
+		let files = try await api.movieFiles(9)
+		let file = try #require(files.first)
+		#expect(file.size == 5_500_000_000)
+		#expect(file.path == "/demo/movie.mkv")
+		#expect(file.edition == "Extended")
+		#expect(file.quality?.quality?.name == "HD")
+		#expect(file.languages?.first?.name == "French")
+		#expect(file.customFormats?.first?.name == "HDR")
+		#expect(file.mediaInfo?.videoCodec == "HEVC")
+		#expect(try await api.credits(9).last?.job == "Director")
+		#expect(try await api.extraFiles(9).first?.languageTags == ["en"])
+		#expect(await spy.requests.count == 4)
+	}
+
+	@Test func rejectsInvalidOrMismatchedMovieIDs() async throws {
+		let spy = Spy(Data(#"[{"id":8,"movieId":8}]"#.utf8))
+		let api = try client(spy)
+		await #expect(throws: RadarrError.invalidURL) { try await api.credits(0) }
+		await #expect(throws: RadarrError.invalidURL) { try await api.movie(Int.max) }
+		#expect(await spy.requests.isEmpty)
+		await #expect(throws: RadarrError.invalidResponse) { try await api.movieFiles(9) }
+		await #expect(throws: RadarrError.invalidResponse) { try await api.extraFiles(9) }
+		let other = try client(Spy(Data(#"{"id":8}"#.utf8)))
+		await #expect(throws: RadarrError.invalidResponse) { try await other.movie(9) }
+	}
+
+	@Test func moviesIncludeAliasesFileAndLocalPosterRevisionInOneRequest() async throws {
+		let body = """
+			[{"id":9,"title":"Harbor","alternateTitles":[{"title":"Port"}],"hasFile":true,
+			 "movieFile":{"size":5200000000,"quality":{"quality":{"name":"HD"}}},
+			 "images":[{"coverType":"poster","url":"/MediaCover/9/poster.jpg?h=0123456789abcdef0123"}]},
+			 {"id":3,"title":null,"alternateTitles":null,"hasFile":null,"movieFileId":0}]
+			"""
+		let spy = Spy(Data(body.utf8))
+		let movies = try await client(spy).movies()
+		#expect(movies.map(\.id) == [9, 3])
+		#expect(movies.first?.alternateTitles?.first?.title == "Port")
+		#expect(movies.first?.movieFile?.quality?.quality?.name == "HD")
+		#expect(movies.first?.movieFile?.size == 5_200_000_000)
+		#expect(movies.first?.posterRevision == "0123456789abcdef0123")
+		#expect(movies.last?.hasFile == nil)
+		let requests = await spy.requests
+		#expect(requests.count == 1)
+		#expect(requests.first?.url?.absoluteString == "https://local.invalid:8443/media%20box/radarr/api/v3/movie")
+		#expect(requests.first?.httpMethod == "GET")
+		#expect(requests.first?.value(forHTTPHeaderField: "X-Api-Key") == "synthetic")
+	}
+
+	@Test(arguments: [#"[{"id":0}]"#, #"[{"id":1},{"id":1}]"#])
+	func invalidMovieIdentityRejectsTheSnapshot(_ body: String) async throws {
+		let api = try client(Spy(Data(body.utf8)))
+		await #expect(throws: RadarrError.invalidResponse) { try await api.movies() }
+	}
+
 	@Test func movieCoverRejectsInvalidIDsAndOversizedData() async throws {
 		let spy = Spy(Data(repeating: 1, count: 8 * 1024 * 1024 + 1), type: "image/jpeg")
 		let api = try client(spy)
