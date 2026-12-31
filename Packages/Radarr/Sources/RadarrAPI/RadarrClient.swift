@@ -101,6 +101,16 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 			expectedStatuses: expectedStatus.map { [$0] })
 	}
 
+	/// HistoryController returns exactly HTTP 200 and an empty JSON object.
+	public func markFailed(historyID: Int) async throws {
+		guard historyID > 0, Int32(exactly: historyID) != nil else { throw RadarrError.validation }
+		let url = try endpoint("history/failed/\(historyID)", query: [])
+		let data = try await request(url, accept: "application/json", method: .post, expectedStatuses: [200])
+		guard (try? JSONDecoder().decode([String: String].self, from: data))?.isEmpty == true else {
+			throw RadarrWriteError.uncertain
+		}
+	}
+
 	private enum Method: String { case get = "GET", post = "POST", put = "PUT", delete = "DELETE" }
 
 	private func write<Body: Encodable, Value: Decodable>(

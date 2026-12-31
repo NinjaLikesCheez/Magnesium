@@ -60,6 +60,7 @@ extension MovieQueue {
 		func load(page: Int = 1) async {
 			guard !Task.isCancelled, generation == session.generation,
 				page == 1 || (page == nextPage && !needsSearchRefresh) else { return }
+			session.historyChanges.queue = self
 			let token = UUID()
 			let revision = session.commands.refreshID
 			request = token

@@ -129,6 +129,11 @@ struct MovieDetail: View {
 			LabeledContent("Radarr availability", value: availability ?? "Unknown")
 			let present = model.fileSnapshot.present
 			LabeledContent("Movie file", value: present.map { $0 ? "On disk" : "Missing file" } ?? "Unknown")
+			NavigationLink {
+				MovieHistory(session: session, movieID: id)
+			} label: {
+				Label("Movie history", systemImage: "clock.arrow.circlepath")
+			}
 			if let collection = movie.metadata.collection {
 				if let tmdb = collection.tmdbId, tmdb > 0, Int32(exactly: tmdb) != nil {
 					NavigationLink {

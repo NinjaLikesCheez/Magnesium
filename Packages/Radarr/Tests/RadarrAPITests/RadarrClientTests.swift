@@ -217,6 +217,46 @@ func client(_ spy: Spy) throws -> RadarrClient {
 	}
 }
 
+@Suite struct HistoryClientTests {
+	@Test func pagesBothScopesWithMovieContext() async throws {
+		let body = """
+			{"page":2,"pageSize":3,"totalRecords":4,"records":[
+			{"id":91,"movieId":7,"eventType":"movieFileDeleted","data":{"reason":"Upgrade","other":null}}]}
+			"""
+		let spy = Spy(Data(body.utf8))
+		let api = try client(spy)
+		for scope: Int? in [nil, 7] {
+			let result = try await api.history(page: 2, pageSize: 3, movieID: scope)
+			#expect(result.records.first?.data?.reason == "Upgrade")
+			let request = try #require(await spy.requests.last)
+			#expect(request.httpMethod == "GET")
+			#expect(request.url?.path.hasSuffix("/api/v3/history") == true)
+			let query = "includeMovie=true&sortKey=date&sortDirection=descending"
+			#expect(request.url?.query == query + (scope == nil ? "" : "&movieIds=7") + "&page=2&pageSize=3")
+		}
+		await #expect(throws: RadarrError.invalidResponse) { try await api.history(page: 2, pageSize: 3, movieID: 8) }
+	}
+
+	@Test func failurePostsHistoryIDOnlyAndRequiresAcknowledgement() async throws {
+		let spy = Spy(Data("{}".utf8))
+		let api = try client(spy)
+		try await api.markFailed(historyID: 91)
+		let request = try #require(await spy.requests.first)
+		#expect(request.httpMethod == "POST")
+		#expect(request.url?.path.hasSuffix("/api/v3/history/failed/91") == true)
+		#expect(request.url?.query == nil)
+		#expect(request.httpBody == nil)
+		for invalid in [0, -1, Int.max] {
+			await #expect(throws: RadarrError.validation) { try await api.markFailed(historyID: invalid) }
+		}
+		#expect(await spy.requests.count == 1)
+		for invalid in [Spy(Data("{}".utf8), status: 202), Spy(Data("[]".utf8)), Spy(Data("{\"error\":1}".utf8))] {
+			await #expect(throws: RadarrWriteError.uncertain) { try await client(invalid).markFailed(historyID: 91) }
+			#expect(await invalid.requests.count == 1)
+		}
+	}
+}
+
 @Suite struct CommandClientTests {
 	@Test func submitsOnlyExplicitSelectionAndReadsByID() async throws {
 		let body = #"{"name":"MoviesSearch","id":42,"status":"queued","body":{"movieIds":[9,3]}}"#

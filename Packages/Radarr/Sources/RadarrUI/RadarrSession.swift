@@ -23,6 +23,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	enum Addition { case submitting, uncertain }
 	var additions: [Int: Addition] = [:]
 	var exclusions: [Int: Addition] = [:]
+	private(set) var historyChanges = HistoryChanges()
 	@ObservationIgnored private(set) lazy var commands = CommandJobs(session: self)
 	@ObservationIgnored private(set) lazy var collections = CollectionsScreen.Model(session: self)
 	@ObservationIgnored private(set) lazy var rootFolders = RootFolders.Model(session: self)
@@ -95,6 +96,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 		rootFolders.invalidate()
 		rootFolders = RootFolders.Model(session: self)
 		commands.invalidate()
+		historyChanges = HistoryChanges()
 		commands = CommandJobs(session: self)
 		edits = MovieEdits(session: self)
 		self.storage = storage

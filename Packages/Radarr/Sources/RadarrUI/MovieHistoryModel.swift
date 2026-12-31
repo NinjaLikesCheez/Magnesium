@@ -1,0 +1,156 @@
+import Foundation
+import Observation
+import RadarrAPI
+
+/// Shared between the tab and movie timelines, never across connection generations.
+@MainActor @Observable final class HistoryChanges {
+	enum Outcome { case sending, accepted, uncertain }
+	var outcomes: [Int: Outcome] = [:]
+	var revision = UUID()
+	@ObservationIgnored weak var queue: MovieQueue.Model?
+}
+
+extension MovieHistory {
+	@MainActor @Observable final class Model {
+		let session: RadarrSession
+		let movieID: Int?
+		private let generation: UUID
+		private let pageSize: Int
+		private var token: UUID?
+		private var loadingRevision: UUID?
+		private var total: Int?
+		private var revision: UUID?
+		private(set) var items: [HistoryEvent]?
+		private(set) var nextPage: Int?
+		private(set) var failedPage: Int?
+		var problem: ConnectionForm.Model.Problem?
+		var selected: Int? {
+			didSet { snapshot = items?.first { $0.id == selected } }
+		}
+		private(set) var snapshot: HistoryEvent?
+		var snapshotIsListed: Bool { items?.contains { $0.id == selected } == true }
+		var loading: Bool { token != nil }
+		var loadingCurrentRevision: Bool { loading && loadingRevision == session.historyChanges.revision }
+		var stale: Bool { revision != session.historyChanges.revision || failedPage != nil }
+
+		init(session: RadarrSession, movieID: Int? = nil, pageSize: Int = 50) {
+			self.session = session
+			self.movieID = movieID
+			generation = session.generation
+			self.pageSize = pageSize
+		}
+
+		func load(page: Int = 1) async {
+			guard !Task.isCancelled, generation == session.generation, page == 1 || page == nextPage else { return }
+			let request = UUID()
+			let version = session.historyChanges.revision
+			token = request
+			loadingRevision = version
+			defer { if token == request { token = nil } }
+			do {
+				let result = try await session.withClient { [pageSize, movieID] client in
+					try await client.history(page: page, pageSize: pageSize, movieID: movieID)
+				}
+				guard token == request, generation == session.generation, version == session.historyChanges.revision,
+					!Task.isCancelled else { return }
+				var rows: [HistoryEvent] = page == 1 ? [] : items ?? []
+				var ids = Set(rows.map(\.id))
+				// Offset pagination can skip events as well as duplicate them. Rebase once, not in a retry loop.
+				if page > 1 && (revision != version || result.page != page || total != result.totalRecords
+					|| result.records.contains(where: { ids.contains($0.id) })) {
+					await load()
+					return
+				}
+				rows.append(contentsOf: result.records.filter { ids.insert($0.id).inserted })
+				items = rows
+				if let selected, let current = rows.first(where: { $0.id == selected }) {
+					snapshot = current
+				}
+				total = result.totalRecords
+				nextPage = result.records.count == pageSize && rows.count < result.totalRecords ? page + 1 : nil
+				revision = version
+				failedPage = nil
+				problem = nil
+			} catch {
+				guard token == request, generation == session.generation, version == session.historyChanges.revision,
+					!Task.isCancelled else { return }
+				failedPage = page
+				problem = Self.problem(for: error)
+			}
+		}
+
+		private static func problem(for error: any Error) -> ConnectionForm.Model.Problem {
+			switch error as? RadarrError {
+			case .http(404), .http(405): .unsupported
+			default: ConnectionForm.Model.Problem(error)
+			}
+		}
+
+		func related(to id: Int) -> [HistoryEvent] {
+			guard let items, let event = items.first(where: { $0.id == id }) ?? snapshot, event.id == id else { return [] }
+			return items.filter { $0.id != id && $0.sameDownload(as: event) }
+		}
+
+		func outcome(_ id: Int) -> HistoryChanges.Outcome? {
+			generation == session.generation ? session.historyChanges.outcomes[id] : nil
+		}
+
+		func canMark(_ id: Int) -> Bool {
+			outcome(id) == nil && eligibleGrab(id) != nil
+		}
+
+		private func eligibleGrab(_ id: Int) -> HistoryEvent? {
+			guard !loading, !stale, generation == session.generation,
+				let items, let index = items.firstIndex(where: { $0.id == id }) else { return nil }
+			let event = items[index]
+			// Only the latest attempt for this movie/download pair can still be actionable.
+			guard event.eventType == "grabbed", event.matchedMovie != nil,
+				let download = event.downloadId, !download.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+				!items[..<index].contains(where: { $0.sameDownload(as: event) }) else { return nil }
+			return event
+		}
+
+		func markFailed(_ event: HistoryEvent) async {
+			guard !Task.isCancelled, outcome(event.id) == nil,
+				eligibleGrab(event.id)?.matchesGrab(event) == true else { return }
+			let changes = session.historyChanges
+			changes.outcomes[event.id] = .sending
+			problem = nil
+			// Reserve the event across both timelines while checking for changes made outside this session.
+			defer { if changes.outcomes[event.id] == .sending { changes.outcomes[event.id] = nil } }
+			do {
+				let latest = try await session.withClient { [pageSize] client in
+					try await client.history(page: 1, pageSize: pageSize, movieID: event.movieId, downloadID: event.downloadId)
+				}
+				guard !Task.isCancelled, eligibleGrab(event.id)?.matchesGrab(event) == true else { return }
+				guard latest.records.first?.matchesGrab(event) == true else {
+					changes.revision = UUID()
+					await load()
+					return
+				}
+			} catch {
+				guard generation == session.generation, !Task.isCancelled else { return }
+				problem = Self.problem(for: error)
+				return
+			}
+			do {
+				try await session.withMutation { try await $0.markFailed(historyID: event.id) }
+				changes.outcomes[event.id] = .accepted
+			} catch is RadarrWriteError {
+				// A later failure with the same download ID isn't proof this POST succeeded.
+				changes.outcomes[event.id] = .uncertain
+			} catch {
+				guard generation == session.generation, !(error is CancellationError) else { return }
+				problem = Self.problem(for: error)
+				return
+			}
+			guard generation == session.generation else { return }
+			changes.revision = UUID()
+			// An unopened queue has no cache and loads on its first appearance.
+			let activeQueue = changes.queue
+			async let queue: Void? = activeQueue?.load()
+			await load()
+			_ = await queue
+		}
+	}
+}
