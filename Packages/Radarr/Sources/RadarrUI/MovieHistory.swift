@@ -17,6 +17,14 @@ struct MovieHistory: View {
 			#if !os(iOS)
 				if let problem = model.problem { errorCard(problem) }
 			#endif
+			ForEach(model.unresolvedFailures) { event in
+				Section("Failure not confirmed") {
+					Text(event.source ?? event.heading).privacySensitive()
+					Text(event.timestamp)
+					Text("Check history and queue before allowing another failure report for this download.")
+					Button("I’ve checked — allow new actions") { model.acknowledge(event) }
+				}
+			}
 			if let page = model.failedPage {
 				Button(model.items == nil ? "History unavailable. Retry" : "History may be outdated. Retry") {
 					requestedPage = page
