@@ -8,6 +8,7 @@ import Testing
 private actor CommandSpy: RadarrTransport {
 	enum Reply: Sendable {
 		case status(String, result: String = "unknown"), http(Int), timeout
+		case queuedMissingSearch
 	}
 
 	private var replies: [Reply]
@@ -25,13 +26,18 @@ private actor CommandSpy: RadarrTransport {
 		let url = try #require(request.url)
 		if url.lastPathComponent == "status" { return try await Probe().send(request) }
 		calls.append("\(request.httpMethod ?? "") \(url.lastPathComponent)")
-		try #require(!replies.isEmpty)
-		let reply = replies.removeFirst()
+		// The removed command's stale row can be probed in either dictionary order.
+		let stale = request.httpMethod == "GET" && url.lastPathComponent == "8"
+		try #require(stale || !replies.isEmpty)
+		let reply = stale ? .queuedMissingSearch : replies.removeFirst()
 		if calls.count == pauseAt { await pause?() }
 		let code: Int
 		let body: String
 		switch reply {
 		case .timeout: throw URLError(.timedOut)
+		case .queuedMissingSearch:
+			code = request.httpMethod == "POST" ? 201 : 200
+			body = #"{"name":"MissingMoviesSearch","id":8,"status":"queued"}"#
 		case .http(let value):
 			code = value
 			body = ""
@@ -151,6 +157,36 @@ private struct ManualTick: Sendable {
 		#expect(jobs.refreshID == original)
 		await jobs.submit(request)
 		#expect(await spy.calls == ["POST command", "GET 7", "GET 7"])
+	}
+
+	@Test func vanishedRetryTimeoutWakesObservationDespiteRemovedCommand() async throws {
+		let spy = CommandSpy([
+			.queuedMissingSearch, .http(200), .status("queued"), .http(404), .timeout, .status("completed"),
+		])
+		let session = try await configured(spy)
+		let jobs = session.commands
+		let original = jobs.refreshID
+		await jobs.submit(.missingMoviesSearch)
+		let queued = try #require(jobs.jobs[.missingMoviesSearch])
+		await jobs.cancel(queued)
+		await jobs.submit(request)
+		await jobs.observe { throw CancellationError() }
+		let vanished = try #require(jobs.jobs[request])
+		try #require(vanished.state == .vanished && !jobs.needsObservation)
+		let finishedID = try #require(jobs.observationID)
+
+		await jobs.reconcile(vanished)
+		#expect(jobs.jobs[request]?.state == .unavailable)
+		#expect(jobs.refreshID == original)
+		let restartedID = try #require(jobs.observationID)
+		try #require(restartedID != finishedID)
+		await jobs.observe { throw CancellationError() }
+		#expect(jobs.jobs[request]?.state == .completed)
+		#expect(jobs.refreshID != original)
+		#expect(jobs.jobs[.missingMoviesSearch]?.removedFromQueueOnly == true)
+		let calls = await spy.calls
+		#expect(calls.filter { !$0.hasPrefix("GET ") } == ["POST command", "DELETE 8", "POST command"])
+		#expect(calls.filter { $0 == "GET 7" }.count == 3)
 	}
 
 	@Test func resumedObservationTracksRestartedCommandAfterQueueRemoval() async throws {
