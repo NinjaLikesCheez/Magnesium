@@ -50,6 +50,16 @@ package struct TagCondition: Codable, Equatable, Sendable {
 	}
 
 	package var implementation: String { properties.text("implementation") ?? "" }
+	package var validFormatCondition: Bool {
+		guard case .list = properties["fields"], case .flag = properties["negate"],
+			case .flag = properties["required"], let name = properties.text("name") else { return false }
+		return !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !implementation.isEmpty
+	}
+	package var formatTemplate: Self {
+		var copy = template
+		copy.properties["presets"] = nil
+		return copy
+	}
 	package var title: String { properties.text("implementationName") ?? implementation }
 	package var name: String {
 		get { properties.text("name") ?? title }
@@ -75,6 +85,11 @@ package struct TagCondition: Codable, Equatable, Sendable {
 
 package struct TagField: Equatable, Sendable {
 	fileprivate var properties: [String: FilterValue]
+	package var key: String { properties.text("name") ?? "" }
+	package var value: FilterValue? {
+		get { properties["value"] }
+		set { properties["value"] = newValue }
+	}
 	package var title: String { properties.text("label") ?? properties.text("name") ?? "Value" }
 	package var kind: String { properties.text("type")?.lowercased() ?? "" }
 	package var integer: Int {

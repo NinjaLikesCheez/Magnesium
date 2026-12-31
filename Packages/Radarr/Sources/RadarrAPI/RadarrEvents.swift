@@ -3,6 +3,7 @@ import Synchronization
 
 /// Radarr v7.1.2.11103 MessageHub and RestControllerWithSignalR. Never persist or apply pushed resources.
 public enum RadarrEvent: Sendable, Hashable {
+	case formatPolicy
 	case connected, movie, collection, calendar, command, queue, history, tag, qualityDefinition
 }
 
@@ -57,6 +58,7 @@ struct HubDecoder {
 			case "queue", "queue/details", "queue/status": events.insert(.queue)
 			case "history": events.insert(.history)
 			case "qualitydefinition": events.insert(.qualityDefinition)
+			case "customformat", "qualityprofile": events.insert(.formatPolicy)
 			case "tag", "autotagging": events.insert(.tag)
 			default: continue
 			}

@@ -91,6 +91,7 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 
 	// Bulk editors return resource arrays with 202 on Radarr 6 and 200 on Radarr 7.
 	enum BulkEditor: String {
+		case formats = "customformat/bulk"
 		case movies = "movie/editor", collections = "collection", qualitySizes = "qualitydefinition/update"
 	}
 
@@ -98,6 +99,13 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 		_ editor: BulkEditor, body: Body
 	) async throws -> [Resource] {
 		try await write(.put, editor.rawValue, [], body, expectedStatuses: [200, 202])
+	}
+
+	func deleteFormats(_ ids: Set<Int>) async throws {
+		guard !ids.isEmpty, ids.allSatisfy(validID) else { throw RadarrError.validation }
+		let reply: [String: String] = try await write(
+			.delete, "customformat/bulk", [], ["ids": ids.sorted()], expectedStatuses: [200])
+		guard reply.isEmpty else { throw RadarrWriteError.uncertain }
 	}
 
 	func delete(_ path: String, query: [URLQueryItem] = [], expectedStatus: Int? = nil) async throws {

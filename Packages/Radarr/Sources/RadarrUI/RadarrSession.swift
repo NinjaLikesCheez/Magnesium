@@ -39,6 +39,8 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	private var movieRevision = UUID()
 	private(set) var tagRevision = UUID()
 	private(set) var qualityRevision = UUID()
+	private(set) var formatRevision = UUID()
+	@ObservationIgnored private(set) lazy var customFormats = CustomFormats.Model(session: self)
 	@ObservationIgnored private(set) lazy var qualitySizes = QualitySizes.Model(session: self)
 	@ObservationIgnored private(set) lazy var tagManager = TagManager.Model(session: self)
 	private var collectionRevision = UUID()
@@ -57,6 +59,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	}
 
 	func recordActivity(_ event: RadarrEvent) {
+		if event == .formatPolicy || event == .connected { formatRevision = UUID() }
 		if event == .qualityDefinition || event == .connected { qualityRevision = UUID() }
 		if event == .tag || event == .connected || event == .movie { tagRevision = UUID() }
 		if event == .queue || event == .connected { queueRevision = UUID() }
@@ -154,6 +157,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 		generation = record?.generation ?? UUID()
 		tagManager = TagManager.Model(session: self)
 		qualitySizes = QualitySizes.Model(session: self)
+		customFormats = CustomFormats.Model(session: self)
 		if let cache = covers?.cache { Task { await cache.removeAll() } }
 		covers = record == nil ? nil : MovieCovers(session: self)
 	}

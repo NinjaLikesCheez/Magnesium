@@ -26,6 +26,26 @@ def rows(name):
 
 
 class ContractShapes:
+    def test_custom_formats(self):
+        spec = json.loads(self.spec.read_bytes())
+        root = '/api/v3/customformat'
+        self.assert_operation(spec, 'get', 'customformat', {'200': rows('CustomFormatResource')})
+        for path, verb in [('', 'post'), ('/{id}', 'put'), ('/bulk', 'put'), ('/bulk', 'delete')]:
+            operation = spec['paths'][root + path][verb]
+            resource = 'CustomFormatBulkResource' if path == '/bulk' else 'CustomFormatResource'
+            self.assertEqual(operation['requestBody']['content']['application/json']['schema'], ref(resource))
+        schema = spec['paths'][root + '/schema']['get']['responses']['200']
+        if self.spec == SPEC:
+            self.assertEqual(schema['content']['application/json']['schema'], rows('CustomFormatSpecificationSchema'))
+        fixture = TOOLS.parent / 'Sources/RadarrUI/CustomFormatsCapture.swift'
+        self.assertTrue(fixture.exists(), 'Missing custom format preview')
+        formats = json.loads(fixture.read_text().split('let formats = #"""')[1].split('"""#')[0])
+        self.assertGreaterEqual(len({row['id'] for row in formats}), 2)
+        for row in formats:
+            self.assertEqual(row.keys(), spec['components']['schemas']['CustomFormatResource']['properties'].keys())
+            for condition in row['specifications']:
+                self.assertTrue({'required', 'negate', 'implementation', 'fields'} <= condition.keys())
+
     def test_quality_sizes(self):
         spec = json.loads(self.spec.read_bytes())
         shape = rows("QualityDefinitionResource")
