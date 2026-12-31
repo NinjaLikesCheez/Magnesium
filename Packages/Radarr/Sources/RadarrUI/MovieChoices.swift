@@ -45,11 +45,15 @@ struct MovieChoices: Codable, Equatable, Sendable {
 		RadarrSession.preferenceKey("movies", installationID: id)
 	}
 
-	@concurrent func visible(_ movies: [MovieSummary], search: String) async throws -> [MovieSummary] {
+	@concurrent func visible(
+		_ movies: [MovieSummary], search: String, rules: [MovieRule]? = nil
+	) async throws -> [MovieSummary] {
+		let predicates = rules?.compactMap(FilterDraft.Row.init(rule:))
+		guard predicates?.count == rules?.count, predicates?.isEmpty != true else { throw RadarrError.validation }
 		let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
 		let matches = try movies.filter { movie in
 			try Task.checkCancellation()
-			guard includes(movie) else { return false }
+			guard predicates?.allSatisfy({ $0.matches(movie) }) ?? includes(movie) else { return false }
 			return query.isEmpty || movie.title?.localizedStandardContains(query) == true
 				|| movie.originalTitle?.localizedStandardContains(query) == true
 				|| movie.alternateTitles?.contains { $0.title?.localizedStandardContains(query) == true } == true

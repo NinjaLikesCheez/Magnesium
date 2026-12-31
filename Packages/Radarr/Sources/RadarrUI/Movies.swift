@@ -13,6 +13,7 @@ struct Movies: View {
 	@State private var model: Model
 	@State private var results: [MovieSummary]?
 	@State private var retry = UUID()
+	@State private var showingFilters = false
 	private let name: String
 	private let detail: Detail?
 
@@ -27,6 +28,7 @@ struct Movies: View {
 		let revision: UUID
 		let search: String
 		let choices: MovieChoices
+		let saved: MovieFilter?
 		let active: Bool
 
 		@MainActor init(_ model: Model, active: Bool) {
@@ -34,12 +36,13 @@ struct Movies: View {
 			revision = model.revision
 			search = model.search
 			choices = model.choices
+			saved = model.saved.active
 			self.active = active
 		}
 
 		@MainActor func run(_ model: Model, display: ([MovieSummary]) -> Void) async {
 			guard let covers = model.covers, let movies = model.movies,
-				let rows = try? await choices.visible(movies, search: search),
+				let rows = try? await choices.visible(movies, search: search, rules: saved?.filters),
 				!Task.isCancelled, self == Query(model, active: active)
 			else { return }
 			display(rows)
@@ -54,6 +57,13 @@ struct Movies: View {
 			#if !os(iOS)
 				if let problem = model.problem { errorCard(problem) }
 			#endif
+			if model.saved.unavailable {
+				Button("Saved filter unavailable. Using local filter. Dismiss") { model.saved.apply(nil) }
+			} else if model.saved.active != nil && model.saved.unsupported {
+				Button("Saved filters unsupported. Use local filter") { model.saved.apply(nil) }
+			} else if model.saved.active != nil && model.saved.stale {
+				Button("Showing cached filter. Retry") { retry = UUID() }
+			}
 			content
 		}
 		.navigationTitle(name)
@@ -73,6 +83,7 @@ struct Movies: View {
 				Button("Showing cached movies. Retry", systemImage: "exclamationmark.triangle") { retry = UUID() }
 			}
 			Menu("Movie options", systemImage: "arrow.up.arrow.down") {
+				filterButton
 				Picker("Sort by", selection: $model.choices.order) {
 					Text("Title").tag(MovieChoices.Order.title)
 					Text("Newest Year").tag(MovieChoices.Order.year)
@@ -83,6 +94,7 @@ struct Movies: View {
 				NavigationLink("Connection Settings") { ConnectionForm(session: model.session, name: name) }
 			}
 		}
+		.sheet(isPresented: $showingFilters) { SavedMovieFilters(library: model, name: name) }
 		.refreshable { await model.refresh() }
 		.onChange(of: model.session.commands.refreshID) { retry = UUID() }
 		.task(id: phase == .active ? retry : nil) {
@@ -134,6 +146,7 @@ struct Movies: View {
 				} actions: {
 					Button("Clear Search and Filters") {
 						model.search = ""
+						model.saved.apply(nil)
 						model.choices.filter = .all
 					}
 				}
@@ -187,15 +200,29 @@ struct Movies: View {
 		}
 	}
 
+	private var filterButton: some View {
+		Button("Saved Filters", systemImage: "line.3.horizontal.decrease.circle") { showingFilters = true }
+	}
+
 	private func controls(count: Int) -> some View {
 		HStack {
 			Menu {
-				Picker("Filter", selection: $model.choices.filter) {
-					ForEach(MovieChoices.Filter.allCases, id: \.self) { Text($0.label).tag($0) }
+				Section("On This Device") {
+					ForEach(MovieChoices.Filter.allCases, id: \.self) { choice in
+						Button {
+							model.saved.apply(nil)
+							model.choices.filter = choice
+						} label: {
+							if model.saved.active == nil && model.choices.filter == choice {
+								Label(choice.label, systemImage: "checkmark")
+							} else { Text(choice.label) }
+						}
+					}
 				}
+				filterButton
 			} label: {
 				HStack(spacing: 6) {
-					Text(model.choices.filter.label).font(.headline)
+					Text(model.saved.active?.label ?? model.choices.filter.label).font(.headline)
 					Text(count, format: .number).foregroundStyle(.secondary).monospacedDigit()
 					Image(systemName: "chevron.down").font(.caption.bold()).accessibilityHidden(true)
 				}.frame(minHeight: 44)
