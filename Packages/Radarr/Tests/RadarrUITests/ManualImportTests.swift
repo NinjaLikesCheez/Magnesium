@@ -348,6 +348,14 @@ extension ImportInspectionTests {
 		"quality":{"quality":{"id":7,"name":"HD"}},"languages":[{"id":1,"name":"English"}]}]
 		"""#
 	}
+	private func reviewed(_ replies: [(Int, String)]) async throws -> (RadarrSession, ImportSpy, ReviewedImport) {
+		let (model, spy) = try await manual([(200, checked), (200, disk), (200, "[]")] + replies)
+		model.edits[1].movieId = 5
+		model.mode = .move
+		await model.reprocess()
+		return (model.preview.session, spy, try #require(model.approval))
+	}
+
 	@Test(arguments: [4, 6])
 	func finalReviewTracksOnlySelectedDiskRevisions(changed: Int) async throws {
 		let (model, spy) = try await manual([
@@ -369,6 +377,31 @@ extension ImportInspectionTests {
 		response.resume()
 		await task.value
 		#expect(await spy.calls.filter { $0 == "POST command" }.count == (changed == 4 ? 0 : 1))
+	}
+
+	@Test(arguments: [201, 0])
+	func importLocksEveryMovieUntilTerminalOrAcknowledged(status: Int) async throws {
+		let queued = receipt.replacingOccurrences(of: "completed", with: "queued")
+		let (session, spy, review) = try await reviewed([(status, queued), (200, receipt)])
+		let gate = ManualTick()
+		await spy.suspendNext("POST command", tick: gate)
+		let task = Task {
+			defer { gate.ticks.continuation.finish() }
+			await session.commands.submit(.manualImport(review))
+		}
+		let response = try await gate.next()
+		#expect(!session.edits.canManageFiles(5))
+		#expect(!session.edits.canEdit(4))
+		#expect(!session.edits.reserveCollectionMovies([4, 5]))
+		response.resume()
+		await task.value
+		let job = try #require(session.commands.jobs[.manualImport(review)])
+		#expect(job.state == (status == 201 ? .queued : .submissionUncertain))
+		#expect(!session.edits.canManageFiles(4) && !session.edits.canManageFiles(5))
+		#expect(session.edits.canManageFiles(6))
+		if status == 201 { await session.commands.reconcile(job) } else { session.commands.dismiss(job) }
+		#expect(session.edits.canManageFiles(4) && session.edits.canManageFiles(5))
+		#expect(Set(session.edits.diskRevisions.keys) == [4, 5])
 	}
 
 	@Test(arguments: [true, false], [ReviewedImport.Mode.copy, .move])
@@ -526,27 +559,6 @@ extension ImportInspectionTests {
 		let expectedBody = try #require(expected["body"] as? [String: Any])
 		let expectedFiles = try #require(expectedBody["files"] as? NSArray)
 		#expect(command["files"] as? NSArray == expectedFiles)
-		#expect(await spy.calls.filter { $0 == "POST command" }.count == 1)
-	}
-
-	@Test func importLocksEveryMovieUntilAcknowledged() async throws {
-		let (model, approval, spy) = try await reviewedDownload([(0, "")])
-		let session = model.preview.session
-		let edits = session.edits
-		try #require(edits.reserveCollectionMovies([5]))
-		await session.commands.submit(.manualImport(approval))
-		#expect(session.commands.jobs.isEmpty)
-		edits.releaseCollectionMovies([5])
-		await session.commands.submit(.manualImport(approval))
-		let job = try #require(session.commands.jobs[.manualImport(approval)])
-		#expect(job.state == .submissionUncertain)
-		#expect(!edits.canManageFiles(4) && !edits.canManageFiles(5))
-		#expect(edits.canManageFiles(6))
-		#expect(!edits.reserveCollectionMovies([4]))
-		session.commands.dismiss(job)
-		#expect(edits.canManageFiles(4) && edits.canManageFiles(5))
-		#expect(Set(edits.diskRevisions.keys) == [4, 5])
-		#expect(model.approval == nil)
 		#expect(await spy.calls.filter { $0 == "POST command" }.count == 1)
 	}
 }

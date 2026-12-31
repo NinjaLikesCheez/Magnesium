@@ -26,6 +26,7 @@ struct Movies: View {
 	struct Query: Equatable {
 		let generation: UUID
 		let revision: UUID
+		let unverifiedMovieIDs: Set<Int>
 		let search: String
 		let choices: MovieChoices
 		let saved: MovieFilter?
@@ -34,6 +35,7 @@ struct Movies: View {
 		@MainActor init(_ model: Model, active: Bool) {
 			generation = model.session.generation
 			revision = model.revision
+			unverifiedMovieIDs = model.edits.unverifiedMovieIDs
 			search = model.search
 			choices = model.choices
 			saved = model.saved.active
@@ -42,7 +44,8 @@ struct Movies: View {
 
 		@MainActor func run(_ model: Model, display: ([MovieSummary]) -> Void) async {
 			guard let covers = model.covers, let movies = model.movies,
-				let rows = try? await choices.visible(movies, search: search, rules: saved?.filters),
+				let rows = try? await choices.visible(
+					movies, search: search, rules: saved?.filters, unverifiedMovieIDs: unverifiedMovieIDs),
 				!Task.isCancelled, self == Query(model, active: active)
 			else { return }
 			display(rows)
@@ -195,7 +198,8 @@ struct Movies: View {
 			? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
 			: AnyLayout(HStackLayout())
 		return layout {
-			let row = MovieRow(movie: movie, covers: covers, grid: grid)
+			let row = MovieRow(
+				movie: movie, covers: covers, grid: grid, locationUnverified: model.edits.locationUnverified(movie.id))
 			if detail != nil {
 				Button {
 					if model.movies?.contains(where: { $0.id == movie.id }) == true { model.selected = movie.id }

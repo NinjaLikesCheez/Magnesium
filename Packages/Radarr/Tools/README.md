@@ -194,6 +194,26 @@ The pinned controller exposes `DELETE blocklist/{id}` and `DELETE blocklist/bulk
 with `ids`. Clear uses all reviewed IDs after a complete global recheck rather
 than scheduling `ClearBlocklist`, which would purge later additions too.
 
+## Edit movie (#251) · synthetic iPhone capture
+
+Use the DEBUG `MovieSettingsCapture` in RadarrUI. Copy only that fixture to a
+disposable base host for matching Solar Orchard → Library frames. Compare the
+same width, appearance, scroll position and text size. On head open Edit Movie,
+select Ultra HD, family, Announced and the Archive root. Review the path-only
+warning, go back, select Move folder and files, and compare the two summaries.
+Check Blue Cinema and both complete paths at accessibility size and with VoiceOver.
+Confirm the move in the fixture: the next read simulates rollback. Check Settings
+must keep the previous file visible and never retry the PUT. Repeat from a fresh
+fixture for Save Without Moving. Check regular width and Reduce Motion separately.
+
+Run `MovieSettingsTests`, `MovieEditsTests`, `MovieDetailTests` and the integrated
+iPhone plan. The tagged MovieController queues a move before updating the movie;
+MoveMovieService can skip it or roll back after an I/O failure. Neither HTTP 202
+nor the database-derived movie file path proves transfer. The editor supports a
+single server-generated folder component and verifies direct-child movie files
+by identity, destination listing and size, with the original folder absent.
+Checking an unresolved change only performs reads. Never use live roots or media.
+
 ## Reviewing a release update (manual, online)
 
 Resolve the chosen release tag to a commit and download the public files into

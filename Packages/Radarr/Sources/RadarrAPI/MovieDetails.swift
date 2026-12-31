@@ -52,6 +52,9 @@ public struct MovieDetails: Decodable, Sendable {
 	}
 
 	public struct Metadata: Decodable, Sendable {
+		package let path, rootFolderPath: String?
+		package let tags: [Int]?
+		let addOptions: OriginalAddOptions?
 		public let overview, certification: String?
 		public let runtime: Int?
 		public let inCinemas, digitalRelease, physicalRelease, releaseDate, physicalReleaseNote: String?

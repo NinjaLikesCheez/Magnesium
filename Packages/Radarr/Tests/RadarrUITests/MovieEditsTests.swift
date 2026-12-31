@@ -245,3 +245,114 @@ private actor EditTransport: RadarrTransport {
 		#expect(await transport.operations == ["movie", "9", "9", "editor"])
 	}
 }
+
+private actor MoveRaceServer: RadarrTransport {
+	private var duringWrite: (@MainActor @Sendable () async -> Void)?
+	private(set) var writes: [String] = []
+	private(set) var reads = 0
+
+	func onFirstWrite(_ action: @escaping @MainActor @Sendable () async -> Void) {
+		duringWrite = action
+	}
+
+	private func file(_ id: Int) -> String {
+		#"{"id":\#(id),"movieId":\#(id),"relativePath":"a.mkv","size":10,"path":"/Old/F\#(id)/a.mkv"}"#
+	}
+
+	private func movie(_ id: Int) -> String {
+		"""
+		{"id":\(id),"tmdbId":\(100 + id),"monitored":false,"path":"/Old/F\(id)","rootFolderPath":"/Old",
+		"qualityProfileId":1,"minimumAvailability":"released","tags":[],"movieFileId":\(id),"movieFile":\(file(id))}
+		"""
+	}
+
+	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+		let url = try #require(request.url)
+		let route = url.lastPathComponent
+		if route == "status" { return try await Probe().send(request) }
+		if request.httpMethod == "PUT" {
+			writes.append(route)
+			if let duringWrite {
+				self.duringWrite = nil
+				await duringWrite()
+			}
+			throw URLError(.timedOut)
+		}
+		reads += 1
+		let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+		let body: String
+		switch route {
+		case "movie": body = "[" + (1...5).map(movie).joined(separator: ",") + "]"
+		case "1", "2", "3", "4", "5": body = movie(try #require(Int(route)))
+		case "qualityprofile": body = #"[{"id":1,"name":"HD"}]"#
+		case "tag": body = "[]"
+		case "rootfolder":
+			body = #"[{"id":1,"path":"/Old","accessible":true},{"id":2,"path":"/New","accessible":true}]"#
+		case "folder":
+			let id = url.deletingLastPathComponent().lastPathComponent
+			let name = id == "1" || id == "2" ? "Shared" : "F" + id
+			body = #"{"folder":"\#(id == "5" ? "f1" : name)"}"#
+		case "moviefile":
+			let id = try #require(query?.first { $0.name == "movieId" }?.value.flatMap(Int.init))
+			body = "[\(file(id))]"
+		case "filesystem":
+			let path = try #require(query?.first { $0.name == "path" }?.value)
+			if path == "/New/" {
+				body = #"{"directories":[{"path":"/New/Neighbor/"}],"files":[]}"#
+			} else {
+				body = #"{"directories":[],"files":[{"path":"\#(path)a.mkv","size":10}]}"#
+			}
+		default: throw RadarrError.invalidURL
+		}
+		let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+		return (Data(body.utf8), response)
+	}
+}
+
+@MainActor @Suite struct MovieMoveRaceTests {
+	private func review(_ id: Int, session: RadarrSession) async throws -> MovieSettings.Review {
+		let settings = try await session.withClient { try await $0.movieSettings(id) }
+		var draft = settings.draft
+		draft.root = id == 5 ? 1 : 2
+		draft.move = true
+		return try #require(settings.review(draft))
+	}
+
+	@Test func vacantDestinationIsReserved() async throws {
+		let server = MoveRaceServer()
+		let session = RadarrSession(installationID: UUID(), store: VaultDouble(), transport: server)
+		let form = ConnectionForm.Model(session: session)
+		form.address = "https://server.invalid/movies"
+		form.secret = UUID().uuidString
+		await form.test()
+		try #require(form.save())
+		let edits = session.edits
+		let first = try await review(1, session: session)
+		let second = try await review(2, session: session)
+		let other = try await review(3, session: session)
+		let targetsSource = try await review(5, session: session)
+		try #require(first.path == second.path)
+		await server.onFirstWrite {
+			let reads = await server.reads
+			await edits.submit(first)
+			await edits.submit(targetsSource)
+			await edits.submit(second)
+			#expect(await server.reads == reads)
+			#expect(await server.writes.count == 1)
+			#expect(edits.pending[2] == nil)
+			await edits.submit(other)
+			#expect(await server.writes.count == 2)
+		}
+		await edits.submit(first)
+		#expect(edits.pending[1] != nil)
+		#expect(edits.pending[3] != nil)
+		#expect(edits.saving.isEmpty)
+		let reads = await server.reads
+		await edits.submit(first)
+		await edits.submit(targetsSource)
+		await edits.submit(second)
+		#expect(await server.reads == reads)
+		#expect(edits.pending[2] == nil)
+		#expect(await server.writes.count == 2)
+	}
+}

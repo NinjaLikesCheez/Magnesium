@@ -7,19 +7,25 @@ import RadarrAPI
 @Observable @MainActor final class MovieEdits {
 	enum Problem: VisualError {
 		case rejected, conflict, uncertain, unavailable
+		case moving, reverted, unsupported
 		var title: String { "Movie settings" }
 		var systemName: String { "exclamationmark.triangle" }
 		var subtitle: String {
 			switch self {
 			case .rejected: "Radarr rejected this change. Check the current settings before trying again."
-			case .conflict: "The settings changed elsewhere. Review the current values."
+			case .conflict: "Settings changed or the folder conflicts with existing files. Check the movie and destination."
+			case .moving: "Move not confirmed. Showing the previous file until Radarr verifies the new location."
+			case .reverted: "Radarr still reports the original path. The move may have failed. Check again before editing."
+			case .unsupported: "Radarr didn’t provide supported settings for this movie."
 			case .uncertain: "Radarr may have saved the change. Check its current settings before trying again."
 			case .unavailable: "Couldn’t load the current settings. The displayed values may be out of date."
 			}
 		}
 	}
 
-	@ObservationIgnored private weak var session: RadarrSession?
+	@ObservationIgnored private(set) weak var session: RadarrSession?
+	// Root editors share this generation, including while a lost reply awaits reconciliation.
+	var creatingRoots: [UUID: ImportSourceReservation] = [:]
 	private let lists = NSHashTable<Movies.Model>.weakObjects()
 	private let details = NSHashTable<MovieDetail.Model>.weakObjects()
 	private(set) var saving: Set<Int> = []
@@ -29,11 +35,24 @@ import RadarrAPI
 	func invalidateDisk(_ id: Int) { diskRevisions[id] = UUID() }
 
 	func canManageFiles(_ id: Int, importing owner: UUID? = nil) -> Bool {
-		session?.edits === self && !saving.contains(id) && problems[id] == nil
+		session?.edits === self && !saving.contains(id)
 			&& session?.commands.importPending(for: id, excluding: owner) != true
+			&& pending[id] == nil && problems[id] == nil && !locationUnverified(id)
 	}
 
 	private(set) var problems: [Int: Problem] = [:]
+	private(set) var pending: [Int: MovieSettings.Review] = [:]
+	// Movie and moviefile both synthesize paths from the library record. A refresh
+	// after a path-only edit cannot establish where the file actually resides.
+	private var unverifiedLocations: Set<Int> = []
+
+	func locationUnverified(_ id: Int) -> Bool {
+		unverifiedLocations.contains(id) || pending[id]?.changesPath == true
+	}
+
+	var unverifiedMovieIDs: Set<Int> {
+		unverifiedLocations.union(pending.keys.filter { locationUnverified($0) })
+	}
 
 	init(session: RadarrSession) { self.session = session }
 
@@ -42,17 +61,22 @@ import RadarrAPI
 
 	func reserveCollectionMovies(_ ids: Set<Int>) -> Bool {
 		guard session?.edits === self, saving.isDisjoint(with: ids),
-			ids.allSatisfy({ problems[$0] != .uncertain
-				&& session?.commands.importPending(for: $0) != true }) else { return false }
+			ids.allSatisfy({ canEdit($0) && pending[$0] == nil && problems[$0] == nil }) else { return false }
 		saving.formUnion(ids)
 		return true
 	}
 
 	func releaseCollectionMovies(_ ids: Set<Int>) { saving.subtract(ids) }
 
+	func canEdit(_ id: Int) -> Bool {
+		!saving.contains(id)
+			&& session?.commands.blocksMovieEdit(for: id) != true
+	}
+
 	func save(_ id: Int, change: MovieMonitoringChange) async {
-		guard let session, session.edits === self, !Task.isCancelled,
-			!session.commands.importPending(for: id), saving.insert(id).inserted else { return }
+		guard pending[id] == nil else { return }
+		guard let session, session.edits === self, !Task.isCancelled, canEdit(id) else { return }
+		saving.insert(id)
 		defer { saving.remove(id) }
 		guard problems[id] != .uncertain else { return }
 		problems[id] = nil
@@ -91,9 +115,13 @@ import RadarrAPI
 	}
 
 	func check(_ id: Int) async {
-		guard let session, session.edits === self, !Task.isCancelled,
-			!session.commands.importPending(for: id), saving.insert(id).inserted else { return }
+		guard let session, session.edits === self, !Task.isCancelled, canEdit(id) else { return }
+		saving.insert(id)
 		defer { saving.remove(id) }
+		if let review = pending[id] {
+			await reconcile(review, session: session)
+			return
+		}
 		do {
 			let activity = session.activityRevision
 			let result = try await session.withClient { try await $0.movie(id) }
@@ -103,6 +131,114 @@ import RadarrAPI
 		} catch {
 			if session.edits === self, problems[id] != .uncertain { problems[id] = .unavailable }
 		}
+	}
+
+	// Reserve every changed destination, plus the source tree only when moving files.
+	func overlapsMove(_ source: ImportSourceReservation) -> Bool {
+		overlapsMove(source, excluding: nil)
+	}
+
+	private func reservedTrees(_ entry: MovieSettings.Review) -> ImportSourceReservation? {
+		guard entry.changesPath else { return nil }
+		let paths = entry.draft.move ? [entry.original.path, entry.path] : [entry.path]
+		return ImportSourceReservation(downloadID: nil, paths: paths)
+	}
+
+	private func overlapsMove(_ source: ImportSourceReservation, excluding owner: Int?) -> Bool {
+		pending.values.contains { entry in
+			guard entry.id != owner, let trees = reservedTrees(entry) else { return false }
+			return source.conflicts(with: trees)
+		}
+	}
+
+	func overlapsPhysicalMove(_ tree: ImportSourceReservation) -> Bool {
+		pending.values.contains { entry in
+			guard entry.draft.move, let trees = reservedTrees(entry) else { return false }
+			return tree.conflicts(with: trees)
+		}
+	}
+
+	private func allowsMove(_ entry: MovieSettings.Review) -> Bool {
+		guard let trees = reservedTrees(entry) else { return true }
+		guard let session else { return false }
+		if entry.draft.move, creatingRoots.values.contains(where: { trees.conflicts(with: $0) }) { return false }
+		// The ID guard owns this entry; other IDs (including bulk siblings) still reserve their paths.
+		guard !overlapsMove(trees, excluding: entry.id) else { return false }
+		return !session.commands.importSourceBusy(trees)
+	}
+
+	@discardableResult func submit(_ review: MovieSettings.Review) async -> Bool {
+		let id = review.id
+		guard let session, session.edits === self, !Task.isCancelled, problems[id] == nil,
+			pending[id] == nil, canEdit(id), allowsMove(review) else { return false }
+		saving.insert(id)
+		defer { saving.remove(id) }
+		pending[id] = review
+		do {
+			try await session.withMutation(activity: session.activityRevision, isCurrent: {
+				self.allowsMove(review)
+			}, { try await $0.saveSettings(review) })
+		} catch is RadarrWriteError {
+			// A lost response is not permission to repeat a PUT.
+		} catch {
+			guard session.edits === self else { return false }
+			pending[id] = nil
+			if let conflict = error as? MovieEditConflict {
+				apply(conflict.current)
+				problems[id] = .conflict
+			} else {
+				switch error as? RadarrError {
+				case .http(409): problems[id] = .conflict
+				case .validation, .unauthorized, .http: problems[id] = .rejected
+				default: problems[id] = .unavailable
+				}
+			}
+			return false
+		}
+		guard session.edits === self else { return false }
+		if review.changesPath { invalidateDisk(id) }
+		return await reconcile(review, session: session)
+	}
+
+	@discardableResult private func reconcile(_ review: MovieSettings.Review, session: RadarrSession) async -> Bool {
+		let id = review.id
+		problems[id] = review.draft.move ? .moving : .uncertain
+		do {
+			let activity = session.activityRevision
+			let disk = diskRevisions[id]
+			let (movie, files, confirmed) = try await session.withClient { client in
+				let movie = try await client.movie(id)
+				let files = try await client.movieFiles(id)
+				let confirmed = try await client.confirmsSettings(review, movie: movie, files: files)
+				return (movie, files, confirmed)
+			}
+			guard !Task.isCancelled, activity == session.activityRevision, disk == diskRevisions[id] else { return false }
+			guard session.edits === self, movie.summary.tmdbId == review.original.movie.summary.tmdbId else { return false }
+			apply(movie)
+			guard confirmed else {
+				if review.draft.move, movie.metadata.path == review.original.path { problems[id] = .reverted }
+				return false
+			}
+			if review.draft.move { unverifiedLocations.remove(id) }
+			if review.changesPath && !review.draft.move {
+				unverifiedLocations.insert(id)
+			} else {
+				for detail in details.allObjects where detail.id == id { detail.files.apply(files) }
+			}
+			pending[id] = nil
+			problems[id] = nil
+			return true
+		} catch {
+			// Keep the original file and a read-only retry across navigation.
+			return false
+		}
+	}
+
+	func stopChecking(_ id: Int) {
+		guard !saving.contains(id), let review = pending[id] else { return }
+		if review.changesPath { unverifiedLocations.insert(id) }
+		pending[id] = nil
+		problems[id] = .uncertain
 	}
 
 	private func apply(_ result: MovieDetails) {

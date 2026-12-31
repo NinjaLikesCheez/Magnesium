@@ -78,7 +78,11 @@ struct CommandJob: Identifiable, Equatable {
 	}
 	private(set) var outcomes: [UUID: ImportOutcome] = [:]
 	private var checkingImports: Set<UUID> = []
-	var searchJobs: [CommandJob] { jobs.values.filter { $0.request != .refreshCollections && $0.request.scan == nil } }
+	var searchJobs: [CommandJob] {
+		jobs.values.filter { $0.request != .refreshCollections && $0.request.scan == nil }
+	}
+
+	func blocksMovieEdit(for id: Int) -> Bool { importPending(for: id) }
 
 	func importPending(for id: Int, excluding owner: UUID? = nil) -> Bool {
 		jobs.values.contains { job in
@@ -109,6 +113,11 @@ struct CommandJob: Identifiable, Equatable {
 	func track(_ review: ManualReview) { reviews.add(review) }
 
 	func sourceBusy(_ source: ImportSourceReservation, excluding owner: UUID? = nil) -> Bool {
+		guard let session else { return true }
+		return session.edits.overlapsMove(source) || importSourceBusy(source, excluding: owner)
+	}
+
+	func importSourceBusy(_ source: ImportSourceReservation, excluding owner: UUID? = nil) -> Bool {
 		if removals.values.contains(where: { $0.sources().contains(where: source.conflicts) }) { return true }
 		return scans.contains { job in
 			guard job.id != owner, job.reservesMovies, let other = ImportSourceReservation(job.request) else { return false }

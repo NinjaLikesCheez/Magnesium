@@ -125,11 +125,18 @@ struct MovieDetail: View {
 		let summary = movie.summary
 		Section("Library") {
 			MovieMonitoringControls(movie: summary, edits: model.edits)
+			NavigationLink {
+				MovieSettingsEditor(session: session, edits: model.edits, id: id, name: name)
+			} label: {
+				Label("Edit movie", systemImage: "slider.horizontal.3")
+			}.disabled(!model.edits.canEdit(id))
 			LabeledContent("Release status", value: summary.releaseStatus ?? "Unknown")
 			let availability = summary.isAvailable.map { $0 ? "Available" : "Not yet available" }
 			LabeledContent("Radarr availability", value: availability ?? "Unknown")
 			let present = model.fileSnapshot.present
-			LabeledContent("Movie file", value: present.map { $0 ? "On disk" : "Missing file" } ?? "Unknown")
+			let status = present.map { $0 ? "Listed by Radarr" : "Missing file" }
+			let fallback = model.edits.locationUnverified(id) ? "Location unverified" : "Unknown"
+			LabeledContent("Movie file", value: status ?? fallback)
 			NavigationLink {
 				MovieHistory(session: session, movieID: id)
 			} label: {

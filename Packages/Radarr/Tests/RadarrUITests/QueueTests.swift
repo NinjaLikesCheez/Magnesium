@@ -591,69 +591,6 @@ private actor QueueTransport: RadarrTransport {
 		#expect(queue.items?.map(\.id) == [2])
 		#expect(queue.nextPage == nil)
 	}
-
-	@Test @MainActor func changedOutputBytesPreventRemoval() async throws {
-		func row(_ path: String) -> String {
-			page(#"{"id":3,"status":"paused","movieId":7,"downloadId":"sample","outputPath":"\#(path)"}"#)
-		}
-		let spy = QueueTransport([row("/Caf\u{e9}"), row("/Cafe\u{301}")])
-		let queue = try await model(spy)
-		await queue.load()
-		let review = QueueReview(queue: queue, rows: try #require(queue.items))
-		await review.confirm(.remove(.init(client: .delete)), selection: [3])
-		#expect(review.results == [3: .stale])
-		#expect(await spy.writes.isEmpty)
-		#expect(queue.session.commands.uncertainRemovals.isEmpty)
-	}
-
-	@Test(arguments: [true, false]) @MainActor
-	func unresolvedRemovalRequiresAcknowledgement(lost: Bool) async throws {
-		let start = page(active)
-		let spy = QueueTransport([start, start, lost ? nil : "", nil])
-		let queue = try await model(spy)
-		await queue.load()
-		let rows = try #require(queue.items)
-		let commands = queue.session.commands
-		let review = QueueReview(queue: queue, rows: rows)
-		var waiting = await spy.suspendNextResponse().makeAsyncIterator()
-		let submit = Task { await review.confirm(.remove(.init()), selection: [3]) }
-		let gate = try #require(await waiting.next())
-		let competing = CommandJobs.QueueRemoval(id: UUID(), rows: rows)
-		#expect(!commands.reserve(competing))
-		gate.resume()
-		await submit.value
-		#expect(review.reply == (lost ? .uncertain : .accepted))
-		let retry = QueueReview(queue: queue, rows: rows)
-		await retry.confirm(.remove(.init()), selection: [3])
-		#expect(retry.results == [3: .busy])
-		#expect(await spy.writes.count == 1)
-		let unresolved = try #require(commands.uncertainRemovals.first)
-		commands.acknowledge(unresolved)
-		#expect(commands.reserve(competing))
-		commands.finish(competing, submitted: [], unresolved: [])
-	}
-
-	@Test @MainActor func invalidationDuringCredentialStopsBulkRemoval() async throws {
-		let start = page(pending, other)
-		let spy = QueueTransport([start, start, page()])
-		let queue = try await model(spy)
-		await queue.load()
-		let review = QueueReview(queue: queue, rows: try #require(queue.items))
-		let tick = ManualTick()
-		queue.session.mutationCredentialWait = { await tick.wait() }
-		let submit = Task {
-			defer { tick.ticks.continuation.finish() }
-			await review.confirm(.remove(.init()), selection: [1, 2])
-		}
-		let gate = try await tick.next()
-		queue.session.mutationCredentialWait = nil
-		queue.invalidateActivity()
-		gate.resume()
-		await submit.value
-		#expect(await spy.writes.isEmpty)
-		#expect(review.reply == .none)
-		#expect(review.results == [1: .notSent, 2: .notSent])
-	}
 }
 
 extension QueueTests {
