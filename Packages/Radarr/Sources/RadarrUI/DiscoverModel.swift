@@ -132,25 +132,10 @@ extension Discover {
 			do {
 				for movie in batch {
 					guard current, !Task.isCancelled else { return }
-					let excluded = try await session.withClient { try await $0.excludedMovieIDs().contains(movie.id) }
-					guard current, !Task.isCancelled else { return }
-					let outcome: Outcome
-					if unresolved(movie.id) {
-						outcome = .uncertain
-					} else if excluded {
-						outcome = .excluded
-					} else if action == .exclude {
-						outcome = await exclude(movie)
-					} else if let form = settings?.forSelection(movie) {
-						await form.submit(respectingDiscoverExclusions: true)
-						guard current else { return }
-						if form.problem == .excluded {
-							outcome = .excluded
-						} else {
-							outcome = form.savedID != nil ? .owned : (form.uncertain ? .uncertain : .failed)
-						}
-						if form.problem == .stale { problem = .settings }
-					} else { outcome = .failed }
+					let outcome = switch action {
+					case .exclude: try await exclude(movie)
+					case .add: try await add(movie, settings: settings)
+					}
 					guard current else { return }
 					record(outcome, for: movie.id)
 					if problem == .settings { break }
@@ -161,12 +146,31 @@ extension Discover {
 			}
 		}
 
-		private func exclude(_ movie: LookupMovie) async -> Outcome {
+		private func add(_ movie: LookupMovie, settings: MovieAdd.Model?) async throws -> Outcome {
+			let excluded = try await session.withClient { try await $0.excludedMovieIDs().contains(movie.id) }
+			try Task.checkCancellation()
+			guard current else { return .failed }
+			if unresolved(movie.id) { return .uncertain }
+			if excluded { return .excluded }
+			guard let form = settings?.forSelection(movie) else { return .failed }
+			await form.submit(respectingDiscoverExclusions: true)
+			guard current else { return .failed }
+			if form.problem == .stale { problem = .settings }
+			if form.problem == .excluded { return .excluded }
+			return form.savedID != nil ? .owned : (form.uncertain ? .uncertain : .failed)
+		}
+
+		private func exclude(_ movie: LookupMovie) async throws -> Outcome {
+			if unresolved(movie.id) { return .uncertain }
 			let id = movie.id
 			guard session.exclusions[id] == nil, session.additions[id] == nil,
 				!session.edits.isRemoving(tmdbID: id) else { return .failed }
 			session.exclusions[id] = .submitting
 			defer { if current, session.exclusions[id] == .submitting { session.exclusions[id] = nil } }
+			let excluded = try await session.withClient { try await $0.excludedMovieIDs().contains(id) }
+			try Task.checkCancellation()
+			guard current else { return .failed }
+			if excluded { return .excluded }
 			do {
 				if try await session.withClient({ try await $0.libraryMovie(tmdbId: id) }) != nil { return .owned }
 				guard current, !Task.isCancelled else { return .failed }

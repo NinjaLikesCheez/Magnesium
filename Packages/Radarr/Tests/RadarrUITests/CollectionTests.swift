@@ -280,8 +280,8 @@ private extension CollectionsScreen.Model {
 extension CollectionTests {
 	enum ActivityTiming: CaseIterable, Sendable { case afterReview, preflight, credentials }
 
-	@Test(arguments: ActivityTiming.allCases)
-	func activityInvalidatesApprovalBeforeDispatch(_ timing: ActivityTiming) async throws {
+	@Test(arguments: ActivityTiming.allCases, [RadarrEvent.movie, .collection])
+	func activityInvalidatesApprovalBeforeDispatch(_ timing: ActivityTiming, _ event: RadarrEvent) async throws {
 		await transport.useBulkFixture(known: true)
 		let session = try await connected()
 		let store = session.collections
@@ -290,13 +290,15 @@ extension CollectionTests {
 		let review = store.review(plan, in: snapshot)
 		defer { session.mutationCredentialWait = nil }
 		switch timing {
-		case .afterReview: session.recordActivity(.movie)
-		case .preflight: await transport.onPreflight { await session.recordActivity(.movie) }
-		case .credentials: session.mutationCredentialWait = { await session.recordActivity(.movie) }
+		case .afterReview: session.recordActivity(event)
+		case .preflight: await transport.onPreflight { await session.recordActivity(event) }
+		case .credentials: session.mutationCredentialWait = { await session.recordActivity(event) }
 		}
 		await store.save(review)
-		#expect(session.activityRevision != review.activity)
+		#expect(session.collectionActivity != review.activity)
+		if event == .collection { #expect(session.activityRevision == review.activity?.shared) }
 		#expect(await transport.writes == 0)
+		#expect(await transport.movieWrites.isEmpty)
 		#expect(store.problem == .changed)
 		#expect(store.pending == nil)
 		#expect(session.edits.saving.isEmpty)

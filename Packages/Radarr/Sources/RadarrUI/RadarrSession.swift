@@ -36,6 +36,17 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	}
 	private var queueRevision = UUID()
 	private var movieRevision = UUID()
+	private var collectionRevision = UUID()
+
+	// Collection policy events must not revoke unrelated movie or queue writes.
+	struct CollectionActivity: Equatable, Sendable {
+		let shared: ActivityRevision
+		let collection: UUID
+	}
+	var collectionActivity: CollectionActivity {
+		CollectionActivity(shared: activityRevision, collection: collectionRevision)
+	}
+
 	var activityRevision: ActivityRevision {
 		ActivityRevision(queue: queueRevision, movie: movieRevision, commands: commands.refreshID)
 	}
@@ -43,6 +54,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	func recordActivity(_ event: RadarrEvent) {
 		if event == .queue || event == .connected { queueRevision = UUID() }
 		if event == .movie || event == .connected { movieRevision = UUID() }
+		if event == .collection { collectionRevision = UUID() }
 	}
 
 	@ObservationIgnored private(set) lazy var collections = CollectionsScreen.Model(session: self)
