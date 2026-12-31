@@ -78,7 +78,9 @@ import RadarrAPI
 		defer { saving.remove(id) }
 		problems[id] = nil
 		do {
-			let result = try await session.withMutation { try await $0.updateMovie(id, change: change) }
+			let result = try await session.withMutation(activity: session.activityRevision) {
+				try await $0.updateMovie(id, change: change)
+			}
 			guard session.edits === self else { return }
 			apply(result)
 		} catch let conflict as MovieEditConflict {
@@ -119,15 +121,31 @@ import RadarrAPI
 		}
 	}
 
+	// Reserve both trees before the first suspension and through uncertain readback.
+	func overlapsMove(_ source: ImportSourceReservation) -> Bool {
+		pending.values.contains { entry in
+			entry.draft.move && source.conflicts(with: .init(downloadID: nil, paths: [entry.original.path, entry.path]))
+		}
+	}
+
+	private func allowsMove(_ entry: MovieSettings.Review) -> Bool {
+		guard entry.draft.move else { return true }
+		guard let session else { return false }
+		let trees = ImportSourceReservation(downloadID: nil, paths: [entry.original.path, entry.path])
+		return !session.commands.importSourceBusy(trees)
+	}
+
 	@discardableResult func submit(_ review: MovieSettings.Review) async -> Bool {
 		let id = review.id
 		guard let session, session.edits === self, !Task.isCancelled, problems[id] == nil,
-			pending[id] == nil, canEdit(id) else { return false }
+			pending[id] == nil, canEdit(id), allowsMove(review) else { return false }
 		saving.insert(id)
 		defer { saving.remove(id) }
 		pending[id] = review
 		do {
-			try await session.withMutation(activity: session.activityRevision) { try await $0.saveSettings(review) }
+			try await session.withMutation(activity: session.activityRevision, isCurrent: {
+				self.allowsMove(review)
+			}, { try await $0.saveSettings(review) })
 		} catch is RadarrWriteError {
 			// A lost response is not permission to repeat a PUT.
 		} catch {
@@ -154,12 +172,15 @@ import RadarrAPI
 		let id = review.id
 		problems[id] = review.draft.move ? .moving : .uncertain
 		do {
+			let activity = session.activityRevision
+			let disk = diskRevisions[id]
 			let (movie, files, confirmed) = try await session.withClient { client in
 				let movie = try await client.movie(id)
 				let files = try await client.movieFiles(id)
 				let confirmed = try await client.confirmsSettings(review, movie: movie, files: files)
 				return (movie, files, confirmed)
 			}
+			guard !Task.isCancelled, activity == session.activityRevision, disk == diskRevisions[id] else { return false }
 			guard session.edits === self, movie.summary.tmdbId == review.original.movie.summary.tmdbId else { return false }
 			apply(movie)
 			guard confirmed else {

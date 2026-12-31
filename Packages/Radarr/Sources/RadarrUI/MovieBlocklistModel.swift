@@ -151,10 +151,11 @@ extension MovieBlocklist {
 				return
 			}
 			selection.removeAll()
-			requested = ids
+			let version = changes.revision
 			var rejection: ConnectionForm.Model.Problem?
 			do {
-				try await session.withMutation { client in
+				let authorized: @MainActor @Sendable () -> Bool = { changes.revision == version }
+				try await session.withMutation(isCurrent: authorized) { client in
 					if case .one(let id) = review.scope {
 						try await client.removeBlocklistEntry(id)
 					} else {
@@ -164,11 +165,16 @@ extension MovieBlocklist {
 				}
 			} catch is RadarrWriteError {
 				uncertain = true
+			} catch is CancellationError {
+				// Authorization failed before dispatch; there is no removal to reconcile.
+				changed = changes.revision != version
+				return
 			} catch {
 				guard generation == session.generation else { return }
 				rejection = Self.problem(for: error)
 			}
 			guard generation == session.generation else { return }
+			requested = ids
 			changes.revision = UUID()
 			await refresh()
 			if let rejection { problem = rejection }

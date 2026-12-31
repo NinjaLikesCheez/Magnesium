@@ -64,6 +64,10 @@ private actor ActivityTransport: RadarrTransport {
 		} else {
 			#expect(writes == ["DELETE"])
 			#expect(review.reply == .accepted)
+			#expect(session.activityRevision != before)
+			#expect(sibling.activityItems == nil)
+			#expect(review.results == [1: .present])
+			#expect(first.activityItems?.count == 1)
 		}
 	}
 }
