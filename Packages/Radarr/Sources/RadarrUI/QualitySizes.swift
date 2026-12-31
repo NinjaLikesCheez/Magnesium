@@ -47,11 +47,22 @@ struct QualitySizes: View {
 			Button("Save") { Task { await model.save() } }.disabled(!model.canSave)
 		}
 		.task(id: model.job?.canDismiss) {
-			if !model.dirty { await model.refresh() }
+			await model.refreshVisible()
 		}
 		.radarrUpdates(
-			session, .qualitySizes, busy: { model.dirty || model.busy || confirmation != nil },
-			refresh: { await model.refresh() })
+			session, .qualitySizes, busy: { model.busy || confirmation != nil },
+			refresh: { await model.refreshVisible() })
+	}
+
+	static let unlimitedPreferred = "Unlimited (prefer larger)"
+
+	static func preferredExample(_ value: Double?, minutes: Int) -> String {
+		example(value, minutes: minutes, fallback: unlimitedPreferred)
+	}
+
+	fileprivate static func example(_ value: Double?, minutes: Int, fallback: String) -> String {
+		guard let value else { return fallback }
+		return (value * Double(minutes)).formatted(.number.precision(.fractionLength(0...3))) + " MB"
 	}
 
 	private func controls(_ limits: QualitySizesSnapshot.Limits) -> some View {
@@ -104,12 +115,13 @@ private struct SizeEditor: View {
 	var body: some View {
 		Section {
 			field("Minimum", $draft.minimum, empty: "No minimum")
-			field("Preferred", $draft.preferred, empty: "No preference")
+			field("Preferred", $draft.preferred, empty: QualitySizes.unlimitedPreferred)
 			field("Maximum", $draft.maximum, empty: "Unlimited")
 			if let updated = try? draft.applying(to: row), limits.allows(updated) {
-				let minimum = example(updated.minSize, "No minimum")
-				let preferred = example(updated.preferredSize, "No preference")
-				let maximum = example(updated.maxSize == 0 ? nil : updated.maxSize, "Unlimited")
+				let minimum = QualitySizes.example(updated.minSize, minutes: minutes, fallback: "No minimum")
+				let preferred = QualitySizes.preferredExample(updated.preferredSize, minutes: minutes)
+				let maximum = QualitySizes.example(
+					updated.maxSize == 0 ? nil : updated.maxSize, minutes: minutes, fallback: "Unlimited")
 				Text("\(minutes) min: \(minimum) · \(preferred) · \(maximum)")
 					.font(.footnote).foregroundStyle(.secondary)
 			} else {
@@ -127,10 +139,5 @@ private struct SizeEditor: View {
 					.keyboardType(.decimalPad)
 				#endif
 		}
-	}
-
-	private func example(_ value: Double?, _ fallback: String) -> String {
-		guard let value else { return fallback }
-		return (value * Double(minutes)).formatted(.number.precision(.fractionLength(0...3))) + " MB"
 	}
 }
