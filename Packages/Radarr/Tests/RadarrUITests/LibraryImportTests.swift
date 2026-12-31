@@ -12,6 +12,8 @@ actor LibraryServer: RadarrTransport {
 	private var removalGate: ManualTick?
 	private var scanGate: ManualTick?
 	func gateScan(_ gate: ManualTick) { scanGate = gate }
+	private var inventoryEvent: (@MainActor @Sendable () -> Void)?
+	func onInventory(_ event: @escaping @MainActor @Sendable () -> Void) { inventoryEvent = event }
 	private var inventoryGate: ManualTick?
 	func gateInventory(_ gate: ManualTick) { inventoryGate = gate }
 	private var deleting = false
@@ -53,6 +55,10 @@ actor LibraryServer: RadarrTransport {
 			let folder = removalGate == nil ? "/Other/C" : "/Films/a/Disc"
 			let existing = #"{"id":13,"tmdbId":3,"path":"\#(folder)"}"#
 			body = "[" + ([existing] + (added ? [first] : []) + (both ? [second] : [])).joined(separator: ",") + "]"
+			if let event = inventoryEvent {
+				inventoryEvent = nil
+				await event()
+			}
 			if let gate = inventoryGate {
 				inventoryGate = nil
 				await gate.wait()
@@ -250,6 +256,31 @@ actor LibraryServer: RadarrTransport {
 		#expect(model.canSubmit)
 	}
 
+	@Test func movieActivityInvalidatesInventoryForSameAttempts() async throws {
+		let writer = try await review()
+		let session = writer.session
+		await server.set(.lost)
+		await writer.submit()
+		let paths = session.libraryImports
+		let attempts = session.additions.attempts
+		try #require(paths.count == 2 && attempts.count == 2)
+		let rows = writer.rows
+		await server.set(.success)
+		await server.onInventory { session.recordActivity(.movie) }
+		await writer.scan()
+		#expect(writer.stale && !writer.busy)
+		#expect(writer.rows == rows && writer.confirmed == 0)
+		#expect(session.libraryImports == paths)
+		for (id, attempt) in attempts {
+			#expect(session.additions.pending(id) === attempt)
+			#expect(attempt.confirmation == nil)
+		}
+		await writer.scan()
+		#expect(writer.ready && writer.confirmed == 2)
+		#expect(writer.pendingCount == 0 && session.additions.attempts.isEmpty)
+		#expect(await server.writes == 1)
+	}
+
 	@Test func staleInventoryCannotReleaseReplacementAtSamePath() async throws {
 		let writer = try await review()
 		let session = writer.session
@@ -279,11 +310,12 @@ actor LibraryServer: RadarrTransport {
 			try #require(writer.pendingCount == 2)
 		}
 		await old.value
-		#expect(!reader.stale)
+		// The second submission invalidated the entire inventory, including the unchanged attempt.
+		#expect(reader.stale)
 		#expect(session.libraryImports[row.id] == movie.id)
 		#expect(session.additions[movie.id] == .uncertain)
-		#expect(session.additions[2] == nil)
-		#expect(writer.pendingCount == 1)
+		#expect(session.additions[2] == .uncertain)
+		#expect(writer.pendingCount == 2)
 		await server.set(.success)
 		await reader.scan()
 		#expect(writer.pendingCount == 0)

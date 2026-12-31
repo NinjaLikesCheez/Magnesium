@@ -20,18 +20,24 @@ extension ImportInspection {
 			guard case .folder = source else { return nil }
 			return reviewSnapshot
 		}
-		var reviewSnapshot: Confirmation? {
-			guard current, !loading, !stale, let inspectedActivity, items != nil, job == nil,
+		var reviewSnapshot: Confirmation? { confirmation(during: nil) }
+
+		func confirmation(during activity: RadarrSession.ActivityRevision?) -> Confirmation? {
+			guard current, !loading, !invalidated, let inspectedActivity, items != nil, job == nil,
+				(activity ?? inspectedActivity) == session.activityRevision,
 				let target = DownloadScan(source),
 				!commands.sourceBusy(.init(downloadID: target.downloadClientId, paths: [target.path])) else { return nil }
 			return Confirmation(revision: revision, target: target, activity: inspectedActivity)
 		}
 
-		func submit(_ review: ReviewedImport, matching snapshot: Confirmation) async {
-			guard !Task.isCancelled, reviewSnapshot == snapshot, review.target == snapshot.target else { return }
+		func submit(
+			_ review: ReviewedImport, matching snapshot: Confirmation, activity: RadarrSession.ActivityRevision
+		) async {
+			guard !Task.isCancelled, confirmation(during: activity) == snapshot,
+				review.target == snapshot.target else { return }
 			revision = UUID()
 			invalidated = true
-			await commands.submit(.manualImport(review), activity: snapshot.activity)
+			await commands.submit(.manualImport(review), activity: activity)
 		}
 
 		func confirm(_ approval: Confirmation) async {
