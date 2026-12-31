@@ -7,6 +7,14 @@ import Testing
 // Arm on the main actor before yielding to the recheck. Cancel the caller, not the transport.
 @MainActor final class ActivityRecheckCancellation {
 	nonisolated init() {}
+	var onQueue: (@MainActor () async -> Void)?
+
+	func fireQueue() async {
+		let action = onQueue
+		onQueue = nil
+		await action?()
+	}
+
 	var onHistory: (() -> Void)?
 
 	func fire() {
@@ -62,6 +70,7 @@ private actor GrabTransport: RadarrTransport {
 					"""
 			case "movie": body = #"[{"id":7,"title":"Orbit","year":2000},{"id":8,"title":"Orbit","year":2026}]"#
 			case "queue":
+				await cancellation.fireQueue()
 				let status = queueStatus
 				if let gate = queueGate {
 					queueGate = nil
@@ -133,6 +142,39 @@ private actor GrabTransport: RadarrTransport {
 		#expect(action.reply == .none)
 		#expect(queue.items?.first?.status == "downloading")
 		#expect(await spy.reads.filter { $0 == "queue" }.count == 3)
+		#expect(await spy.writes.count == 1)
+	}
+
+	@Test(.timeLimit(.minutes(1)), arguments: [false, true])
+	func supersededQueueReadIsNotEvidence(cancelReplacement: Bool) async throws {
+		let spy = GrabTransport(0)
+		let connection = try await session(spy)
+		let browser = ReleaseBrowser.Model(session: connection)
+		await browser.load(.rss)
+		let model = try await select(browser)
+		model.movieID = 8
+		model.overrideRejection = true
+		let queue = MovieQueue.Model(session: connection)
+		await queue.load()
+		let selection = try #require(model.confirmation)
+		await model.submit(selection)
+		let attempt = try #require(model.attempt)
+		try #require(attempt.queueMatch == false)
+		// Complete a newer load inside the recheck GET, before its response can commit.
+		spy.cancellation.onQueue = {
+			let replacement = Task { await queue.load() }
+			if cancelReplacement {
+				spy.cancellation.onQueue = { replacement.cancel() }
+			}
+			await replacement.value
+			#expect(replacement.isCancelled == cancelReplacement)
+		}
+		await model.checkActivity()
+		#expect(spy.cancellation.onQueue == nil)
+		#expect(queue.activityItems?.count == 1)
+		#expect(attempt.queueMatch == nil)
+		#expect(attempt.historyMatch == true)
+		#expect(attempt.state == .uncertain)
 		#expect(await spy.writes.count == 1)
 	}
 
