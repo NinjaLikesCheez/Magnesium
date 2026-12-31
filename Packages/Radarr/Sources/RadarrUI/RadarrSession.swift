@@ -37,11 +37,14 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	}
 	private var queueRevision = UUID()
 	private var movieRevision = UUID()
+	private(set) var tagRevision = UUID()
+	@ObservationIgnored private(set) lazy var tagManager = TagManager.Model(session: self)
 	var activityRevision: ActivityRevision {
 		ActivityRevision(queue: queueRevision, movie: movieRevision, commands: commands.refreshID)
 	}
 
 	func recordActivity(_ event: RadarrEvent) {
+		if event == .tag || event == .connected || event == .movie { tagRevision = UUID() }
 		if event == .queue || event == .connected { queueRevision = UUID() }
 		if event == .movie || event == .connected { movieRevision = UUID() }
 	}
@@ -134,6 +137,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 		cancellations.removeAll()
 		connection = record
 		generation = record?.generation ?? UUID()
+		tagManager = TagManager.Model(session: self)
 		if let cache = covers?.cache { Task { await cache.removeAll() } }
 		covers = record == nil ? nil : MovieCovers(session: self)
 	}
