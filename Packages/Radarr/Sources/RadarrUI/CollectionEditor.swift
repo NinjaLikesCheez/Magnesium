@@ -56,9 +56,11 @@ struct CollectionEditor: View {
 							Text("Choose a reachable folder, profile, availability and monitoring settings.")
 						}
 						let targets = plan.targets(in: snapshot)
+						let known = snapshot.refreshScope(after: plan) != nil
+						if !known { Text(CollectionsScreen.Model.Problem.refreshChanged.subtitle) }
 						if !targets.complete { Text(CollectionsScreen.Model.Problem.incomplete.subtitle) }
 						Button("Review Changes") { review = store.review(plan, in: snapshot, options: options) }
-							.disabled(!targets.complete || !options.permits(plan) || plan.matches(snapshot, targets: targets))
+							.disabled(!known || !targets.complete || !options.permits(plan) || plan.matches(snapshot, targets: targets))
 					}
 				}.disabled(!store.canChangeCollections)
 			} else {
