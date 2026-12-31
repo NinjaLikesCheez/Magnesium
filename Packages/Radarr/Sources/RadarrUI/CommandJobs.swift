@@ -67,7 +67,23 @@ struct CommandJob: Identifiable, Equatable {
 	}
 	private(set) var outcomes: [UUID: ImportOutcome] = [:]
 	private var checkingImports: Set<UUID> = []
-	var searchJobs: [CommandJob] { jobs.values.filter { $0.request != .refreshCollections && $0.request.scan == nil } }
+	var searchJobs: [CommandJob] {
+		jobs.values.filter { $0.request != .refreshCollections && $0.request.scan == nil && $0.request.maintenanceID == nil }
+	}
+
+	func maintenance(for id: Int) -> CommandJob? {
+		jobs.values.first { $0.request.maintenanceID == id }
+	}
+
+	func renamePending(for id: Int) -> Bool {
+		guard let job = maintenance(for: id), case .renameFile = job.request else { return false }
+		// A lost response can still mean the server is moving files. Keep the lock until acknowledgement.
+		switch job.state {
+		case .rejected, .completed, .failed, .cancelled: return false
+		default: return true
+		}
+	}
+
 	var scans: [CommandJob] { jobs.values.filter { $0.request.scan != nil } }
 
 	func scanJob(for target: DownloadScan) -> CommandJob? {
@@ -93,10 +109,15 @@ struct CommandJob: Identifiable, Equatable {
 		guard let session, session.isConfigured, !Task.isCancelled, jobs[request] == nil else { return }
 		if request == .refreshCollections && !session.collections.canChangeCollections { return }
 		if let scan = request.scan, scanJob(for: scan) != nil { return }
+		if let id = request.maintenanceID, maintenance(for: id) != nil { return }
 		let job = CommandJob(request: request, movies: movies)
 		jobs[request] = job
 		do {
-			let command = try await session.withMutation(activity: activity) { try await $0.submit(request) }
+			let command = try await session.withMutation(activity: activity, isCurrent: {
+				guard let id = request.maintenanceID else { return true }
+				return !session.edits.saving.contains(id) && !session.edits.locationUnverified(id)
+					&& session.edits.removal?.selection.contains(id) != true
+			}, { try await $0.submit(request) })
 			accept(command, for: job)
 		} catch {
 			guard jobs[request]?.id == job.id else { return }
@@ -107,6 +128,7 @@ struct CommandJob: Identifiable, Equatable {
 				jobs[request]?.state = .rejected(problem)
 			} else {
 				jobs[request]?.state = .submissionUncertain
+				if request.maintenanceID != nil { refreshID = UUID() }
 			}
 		}
 	}
@@ -202,6 +224,7 @@ struct CommandJob: Identifiable, Equatable {
 			guard !Task.isCancelled, reads[job.id] == token, jobs[job.request] == job else { return }
 			if error as? RadarrError == .http(404) {
 				jobs[job.request]?.state = .vanished
+				if job.request.maintenanceID != nil { refreshID = UUID() }
 			} else {
 				jobs[job.request]?.state = job.cancellationUnconfirmed ? .cancellationUncertain : .unavailable
 			}
@@ -221,7 +244,9 @@ struct CommandJob: Identifiable, Equatable {
 		case .completed:
 			updated.state = .completed
 			refreshID = UUID()
-		case .failed, .aborted, .orphaned: updated.state = .failed
+		case .failed, .aborted, .orphaned:
+			updated.state = .failed
+			if job.request.maintenanceID != nil { refreshID = UUID() }
 		case .cancelled: updated.state = .cancelled
 		}
 		jobs[job.request] = updated

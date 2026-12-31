@@ -66,6 +66,7 @@ extension MovieRemoval {
 		var ready: Bool {
 			guard current, sourceIsCurrent(), let edits, let session = edits.session,
 				edits.removal == nil || edits.removal === self, edits.saving.isDisjoint(with: selection),
+				!selection.contains(where: { session.commands.renamePending(for: $0) }),
 				selection.allSatisfy({ edits.pending[$0] == nil && (!deleteFiles || !edits.locationUnverified($0)) }),
 				!selection.isEmpty, selected.count == selection.count, tmdbIDs.count == selection.count, !missingDeletionPath
 			else { return false }

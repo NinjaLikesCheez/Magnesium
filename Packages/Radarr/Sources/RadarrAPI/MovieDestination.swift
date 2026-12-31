@@ -1,6 +1,6 @@
 import Foundation
 
-private struct Contents: Decodable {
+struct Contents: Decodable {
 	struct Entry: Decodable {
 		let path: String
 		let size: Int64?
@@ -27,7 +27,7 @@ private struct Contents: Decodable {
 
 extension RadarrClient {
 	// Use a trailing separator: otherwise lookup can fall back to listing the parent.
-	private func contents(_ folder: String) async throws -> Contents {
+	func contents(_ folder: String) async throws -> Contents {
 		let separator = folder.contains("\\") ? "\\" : "/"
 		let path = folder.hasSuffix(separator) ? folder : folder + separator
 		return try await get("filesystem", query: [

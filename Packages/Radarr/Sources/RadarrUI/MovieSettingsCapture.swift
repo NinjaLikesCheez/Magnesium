@@ -46,6 +46,11 @@
 				body = String(movie.dropLast()) + ",\"movieFile\":\(file)}"
 			case ("GET", "/api/v3/movie"): body = "[\(movie)]"
 			case ("GET", "/api/v3/movie/7/folder"): body = #"{"folder":"Solar"}"#
+			case ("GET", "/api/v3/rename"):
+				body = #"[{"movieId":7,"movieFileId":11,"existingPath":"Solar.mkv","newPath":"Solar Orchard (2026).mkv"}]"#
+			case ("POST", "/api/v3/command"):
+				status = 201
+				body = #"{"id":8,"name":"RenameFiles","body":{"movieId":7,"files":[11]},"status":"failed"}"#
 			case ("GET", "/api/v3/moviefile"): body = "[\(file)]"
 			case ("GET", "/api/v3/credit"), ("GET", "/api/v3/extrafile"): body = "[]"
 			case ("GET", "/api/v3/qualityprofile"): body = #"[{"id":1,"name":"HD"},{"id":2,"name":"Ultra HD"}]"#
@@ -77,4 +82,5 @@
 	}
 
 	#Preview("Movie settings · move rolls back") { MovieSettingsCapture() }
+	#Preview("Maintenance · open Refresh, rescan or rename") { MovieSettingsCapture() }
 #endif

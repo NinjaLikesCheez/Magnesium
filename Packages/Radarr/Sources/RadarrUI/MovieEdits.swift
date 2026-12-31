@@ -56,7 +56,7 @@ import RadarrAPI
 	func observe(_ detail: MovieDetail.Model) { details.add(detail) }
 
 	func canEdit(_ id: Int) -> Bool {
-		!saving.contains(id) && removal?.selection.contains(id) != true
+		!saving.contains(id) && removal?.selection.contains(id) != true && session?.commands.renamePending(for: id) != true
 	}
 
 	func isRemoving(tmdbID: Int) -> Bool {
@@ -73,8 +73,8 @@ import RadarrAPI
 
 	func save(_ id: Int, change: MovieMonitoringChange) async {
 		guard pending[id] == nil else { return }
-		guard let session, session.edits === self, !Task.isCancelled,
-			removal?.selection.contains(id) != true, saving.insert(id).inserted else { return }
+		guard let session, session.edits === self, !Task.isCancelled, canEdit(id) else { return }
+		saving.insert(id)
 		defer { saving.remove(id) }
 		problems[id] = nil
 		do {
@@ -102,8 +102,8 @@ import RadarrAPI
 	}
 
 	func check(_ id: Int) async {
-		guard let session, session.edits === self, !Task.isCancelled,
-			removal?.selection.contains(id) != true, saving.insert(id).inserted else { return }
+		guard let session, session.edits === self, !Task.isCancelled, canEdit(id) else { return }
+		saving.insert(id)
 		defer { saving.remove(id) }
 		if let review = pending[id] {
 			await reconcile(review, session: session)
@@ -153,8 +153,7 @@ import RadarrAPI
 		let result = BulkResult()
 		let ids = Set(review.entries.map(\.id))
 		guard let session, session.edits === self, session.generation == review.context.generation,
-			!Task.isCancelled, !ids.isEmpty, removal?.selection.isDisjoint(with: ids) != false,
-			saving.isDisjoint(with: ids), ids.allSatisfy({ pending[$0] == nil && problems[$0] == nil })
+			!Task.isCancelled, !ids.isEmpty, ids.allSatisfy({ canEdit($0) && pending[$0] == nil && problems[$0] == nil })
 		else { return result }
 		saving.formUnion(ids)
 		defer { saving.subtract(ids) }

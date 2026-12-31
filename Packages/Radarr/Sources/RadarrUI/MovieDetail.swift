@@ -97,6 +97,7 @@ struct MovieDetail: View {
 					} else {
 						Button("Remove Movie…", role: .destructive) { removal = MovieRemoval.Model(detail: model) }
 							.disabled(model.movie.problem != nil || model.edits.removal != nil)
+							.disabled(session.commands.renamePending(for: id))
 					}
 				}
 			}
@@ -146,6 +147,9 @@ struct MovieDetail: View {
 			} label: {
 				Label("Edit movie", systemImage: "slider.horizontal.3")
 			}.disabled(!model.edits.canEdit(id))
+			NavigationLink {
+				MovieMaintenance(session: session, id: id, name: name, title: summary.displayTitle)
+			} label: { Label("Refresh, rescan or rename", systemImage: "wrench.and.screwdriver") }
 			LabeledContent("Release status", value: summary.releaseStatus ?? "Unknown")
 			let availability = summary.isAvailable.map { $0 ? "Available" : "Not yet available" }
 			LabeledContent("Radarr availability", value: availability ?? "Unknown")
