@@ -75,6 +75,15 @@ import RadarrAPI
 	func observe(_ list: Movies.Model) { lists.add(list) }
 	func observe(_ detail: MovieDetail.Model) { details.add(detail) }
 
+	func reserveCollectionMovies(_ ids: Set<Int>) -> Bool {
+		guard session?.edits === self, saving.isDisjoint(with: ids),
+			ids.allSatisfy({ canEdit($0) && pending[$0] == nil && problems[$0] == nil }) else { return false }
+		saving.formUnion(ids)
+		return true
+	}
+
+	func releaseCollectionMovies(_ ids: Set<Int>) { saving.subtract(ids) }
+
 	func canEdit(_ id: Int) -> Bool {
 		!saving.contains(id) && removal?.selection.contains(id) != true && session?.commands.renamePending(for: id) != true
 	}
