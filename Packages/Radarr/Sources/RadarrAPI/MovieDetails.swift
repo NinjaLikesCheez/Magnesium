@@ -96,7 +96,6 @@ public struct MovieExtra: Decodable, Sendable {
 }
 
 public struct MovieFile: Decodable, Sendable {
-	package let id: Int?
 	public struct Named: Decodable, Sendable {
 		public let name: String?
 	}
