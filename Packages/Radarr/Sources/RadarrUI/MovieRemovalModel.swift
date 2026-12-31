@@ -84,6 +84,7 @@ extension MovieRemoval {
 			if deleteFiles {
 				let trees = ImportSourceReservation(downloadID: nil, paths: selected.map(\.path))
 				if session.commands.importSourceBusy(trees) || edits.overlapsMove(trees) { return false }
+				if edits.creatingRoots.values.contains(where: trees.conflicts) { return false }
 			}
 			return tmdbIDs.allSatisfy {
 				$0 > 0 && Int32(exactly: $0) != nil && !session.hasPendingAddition($0) && session.exclusions[$0] == nil

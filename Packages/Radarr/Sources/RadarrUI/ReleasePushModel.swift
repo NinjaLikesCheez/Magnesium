@@ -130,14 +130,25 @@ extension ReleasePush {
 		}
 
 		func submit(_ selection: Confirmation) async {
-			guard !Task.isCancelled, confirmation == selection, let release else { return }
+			guard !Task.isCancelled, confirmation == selection, let release,
+				let approved = preview?.movie else { return }
 			let grabs = session.grabs
 			let claim = Attempt(selection)
 			grabs.pushes[release.identity] = claim
 			submitted = release.identity
 			invalidatePreview()
+			let revision = token
+			let activity = session.activityRevision
 			do {
-				let decision = try await session.withMutation {
+				// The push body cannot pin a movie. Recheck the approved mapping without sending the link.
+				let fresh = try await session.withClient { try await $0.parseRelease(selection.title) }
+				guard current, token == revision, !Task.isCancelled else { throw CancellationError() }
+				guard fresh.parsed, let match = fresh.movie, match.id == selection.movieID,
+					match.tmdbId == approved.tmdbId, match.reviewTitle == selection.movie,
+					fresh.quality == selection.quality else { throw RadarrError.validation }
+				let decision = try await session.withMutation(activity: activity, isCurrent: {
+					self.current && self.token == revision && self.attempt === claim
+				}) {
 					try await $0.push(release, expectedMovieID: selection.movieID)
 				}
 				switch decision {
