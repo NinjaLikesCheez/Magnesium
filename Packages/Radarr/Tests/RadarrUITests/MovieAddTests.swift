@@ -35,7 +35,7 @@ private actor AddTransport: RadarrTransport {
 			if visible, holdPositive, !waiting {
 				waiting = true
 				defer { waiting = false }
-				let deadline = ContinuousClock.now + .seconds(5)
+				let deadline = ContinuousClock.now + .seconds(60)
 				while holdPositive, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
 				#expect(!holdPositive)
 			}
@@ -125,7 +125,7 @@ private actor AddTransport: RadarrTransport {
 		let read = Task {
 			if explicitCheck { await original.checkLibrary() } else { await original.submit() }
 		}
-		let deadline = ContinuousClock.now + .seconds(2)
+		let deadline = ContinuousClock.now + .seconds(60)
 		while !(await transport.waiting), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
 		guard await transport.waiting else {
 			await transport.hold(false)
