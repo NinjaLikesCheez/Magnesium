@@ -88,12 +88,15 @@ package struct ReviewedImport: Hashable, Sendable {
 	package let mode: Mode
 	package let files: [ImportFile]
 	package let previous: [Int: Int]
+	package let replacementPaths: [String]
 	package let sizes: [Int: Int64]
 
 	package init?(
-		revision: UUID, target: DownloadScan, mode: Mode, edits: [ImportEdit], rows: [ImportCandidate], previous: [Int: Int]
+		revision: UUID, target: DownloadScan, mode: Mode, edits: [ImportEdit], rows: [ImportCandidate],
+		previous: [Int: Int], replacementPaths: [String]
 	) {
 		guard !edits.isEmpty, edits.count == rows.count, Set(edits.map(\.movieId)).count == edits.count,
+			replacementPaths.count == previous.values.filter({ $0 > 0 }).count,
 			Set(edits.map(\.id)).count == edits.count else { return nil }
 		var files: [ImportFile] = []
 		var sizes: [Int: Int64] = [:]
@@ -115,6 +118,7 @@ package struct ReviewedImport: Hashable, Sendable {
 		self.mode = mode
 		self.files = files
 		self.previous = previous
+		self.replacementPaths = replacementPaths
 		self.sizes = sizes
 	}
 }

@@ -13,7 +13,16 @@ struct ManualReviewSheet: View {
 		NavigationStack {
 			Form {
 				if !model.current {
-					Text("Close this sheet and refresh the preview before reviewing more files.")
+					if model.canRefresh {
+						Text("Refresh to keep your choices if the files are unchanged, then check matches again.")
+						Button("Refresh Draft") {
+							approval = nil
+							operation = Task { await model.refreshDraft() }
+						}
+						Text("If the files changed, close this sheet and refresh the preview.")
+					} else if !model.busy {
+						Text("Close this sheet and refresh the preview before reviewing more files.")
+					}
 				} else if model.options?.movies.isEmpty == true {
 					Text("Add a movie to this library before matching files.")
 				} else if let options = model.options {
