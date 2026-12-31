@@ -1,0 +1,225 @@
+import Foundation
+import RadarrAPI
+import Testing
+
+@testable import RadarrUI
+
+private actor BulkTransport: RadarrTransport {
+	private(set) var writes: [Data] = []
+	private var removed = false
+	private var extraRoot: String?
+	private var afterDiskCheck = false
+	private(set) var checkedDisk = false
+
+	func addRoot(_ path: String, afterDiskCheck: Bool) {
+		extraRoot = path
+		self.afterDiskCheck = afterDiskCheck
+	}
+
+	func removeMovie() { removed = true }
+
+	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+		let url = try #require(request.url)
+		if url.lastPathComponent == "status" { return try await Probe().send(request) }
+		let sent = !writes.isEmpty
+		func movie(_ id: Int) -> String {
+			let root = sent && id == 1 ? "New" : "Old"
+			return """
+				{"id":\(id),"tmdbId":\(100 + id),"title":"Film \(id)","monitored":\(id == 2),
+				"qualityProfileId":\(id == 2 ? 2 : 1),"minimumAvailability":"released","tags":[\(id)],
+				"rootFolderPath":"/\(root)","path":"/\(root)/F\(id)","movieFileId":\(id),"movieFile":\(file(id, root))}
+				"""
+		}
+		func file(_ id: Int, _ root: String) -> String {
+			#"{"id":\#(id),"movieId":\#(id),"size":10,"relativePath":"a.mkv","path":"/\#(root)/F\#(id)/a.mkv"}"#
+		}
+		let body: String
+		switch url.lastPathComponent {
+		case "movie": body = "[" + (removed ? [1, 3] : [1, 2, 3]).map(movie).joined(separator: ",") + "]"
+		case "qualityprofile": body = #"[{"id":1,"name":"HD"},{"id":2,"name":"UHD"}]"#
+		case "tag": body = #"[{"id":1,"label":"a"},{"id":2,"label":"b"},{"id":3,"label":"c"}]"#
+		case "rootfolder":
+			var roots = [#"{"id":1,"path":"/Old","accessible":true}"#, #"{"id":2,"path":"/New","accessible":true}"#]
+			if let extraRoot, !afterDiskCheck || checkedDisk {
+				roots.append(#"{"id":3,"path":"\#(extraRoot)","accessible":true}"#)
+			}
+			body = "[" + roots.joined(separator: ",") + "]"
+		case "1", "2": body = movie(url.lastPathComponent == "1" ? 1 : 2)
+		case "folder": body = #"{"folder":"F\#(url.deletingLastPathComponent().lastPathComponent)"}"#
+		case "moviefile":
+			let id = url.query == "movieId=1" ? 1 : 2
+			body = "[\(file(id, sent && id == 1 ? "New" : "Old"))]"
+		case "filesystem":
+			checkedDisk = true
+			let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+			let path = try #require(items?.first(where: { $0.name == "path" })?.value)
+			if path == "/Old/" || path == "/New/" {
+				body = #"{"directories":[{"path":"\#(path)Sibling"}],"files":[]}"#
+			} else {
+				let files = switch path {
+				case "/Old/F1/" where !sent: file(1, "Old")
+				case "/New/F1/" where sent: file(1, "New")
+				case "/Old/F2/": file(2, "Old")
+				default: ""
+				}
+				body = #"{"directories":[],"files":[\#(files)]}"#
+			}
+		case "editor":
+			#expect(request.httpMethod == "PUT")
+			writes.append(try #require(request.httpBody))
+			throw URLError(.timedOut)
+		default: throw URLError(.unsupportedURL)
+		}
+		let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+		return (Data(body.utf8), response)
+	}
+}
+
+@MainActor @Suite struct BulkMovieTests {
+	private func library(_ transport: BulkTransport) async throws -> Movies.Model {
+		let session = RadarrSession(installationID: UUID(), store: VaultDouble(), transport: transport)
+		let editor = ConnectionForm.Model(session: session)
+		editor.address = "https://server.invalid/movies"
+		editor.secret = UUID().uuidString
+		await editor.test()
+		try #require(editor.save())
+		let list = Movies.Model(session: session, defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
+		await list.refresh()
+		let movies = try #require(list.movies)
+		for movie in movies.prefix(2) { list.bulkSelection[movie.id] = movie }
+		return list
+	}
+
+	@Test func scopeDoesNotFollowFiltersOrSilentlyShrink() async throws {
+		let server = BulkTransport()
+		let list = try await library(server)
+		let context = try await list.bulkContext()
+		list.search = "Film 3"
+		var draft = BulkMovieEdit.Draft()
+		draft.monitored = false
+		let review = try context.review(draft)
+		#expect(review.entries.map(\.id) == [2])
+		await server.removeMovie()
+		await list.edits.submitBulk(review)
+		#expect(await server.writes.isEmpty)
+		#expect(list.edits.problems[2] != nil)
+	}
+
+	@Test func reviewCannotBeSubmittedOnAnotherInstallationWithMatchingIDs() async throws {
+		let source = try await library(BulkTransport())
+		let other = BulkTransport()
+		let destination = try await library(other)
+		let context = try await source.bulkContext()
+		var draft = BulkMovieEdit.Draft()
+		#expect(try context.review(draft).entries.isEmpty)
+		draft.profile = 2
+		draft.monitored = false
+		let review = try context.review(draft)
+		await destination.edits.submitBulk(review)
+		#expect(await other.writes.isEmpty)
+	}
+
+	@Test func replacingWithNoTagsIsAnExplicitClear() async throws {
+		let server = BulkTransport()
+		let list = try await library(server)
+		let context = try await list.bulkContext()
+		var draft = BulkMovieEdit.Draft()
+		draft.tags = .replace
+		draft.profile = 2
+		draft.monitored = false
+		let review = try context.review(draft)
+		await list.edits.submitBulk(review)
+		let data = try #require(await server.writes.first)
+		let body = try JSONSerialization.jsonObject(with: data) as? NSDictionary
+		let expected: NSDictionary = ["movieIds": [1, 2], "applyTags": "replace", "tags": [Int](),
+			"qualityProfileId": 2, "monitored": false]
+		#expect(body == expected)
+	}
+
+	@Test(arguments: BulkMovieEdit.Tags.allCases)
+	func sparsePayload(_ mode: BulkMovieEdit.Tags) async throws {
+		let server = BulkTransport()
+		let list = try await library(server)
+		let context = try await list.bulkContext()
+		var draft = BulkMovieEdit.Draft()
+		draft.tags = mode
+		draft.tagIDs = [1, 3]
+		draft.availability = .announced
+		list.choices.filter = .unmonitored
+		list.search = "Film 3"
+		let visible = try await list.choices.visible(list.movies ?? [], search: list.search)
+		#expect(visible.map(\.id) == [3])
+		let review = try context.review(draft)
+		await list.edits.submitBulk(review)
+		let data = try #require(await server.writes.first)
+		let body = try JSONSerialization.jsonObject(with: data) as? NSDictionary
+		let expected: NSDictionary = ["movieIds": [1, 2], "applyTags": mode.rawValue, "tags": [1, 3],
+			"minimumAvailability": "announced"]
+		#expect(body == expected)
+		let first: Set<Int> = mode == .remove ? [] : [1, 3]
+		let second: Set<Int> = mode == .remove ? [2] : mode == .add ? [1, 2, 3] : [1, 3]
+		#expect(review.entries.first?.draft.tags == first)
+		#expect(review.entries.last?.draft.tags == second)
+	}
+
+	@Test(arguments: ["/old", "//Old"])
+	func collisionIsNotAnUnchangedPathInMixedEdits(_ alias: String) async throws {
+		let server = BulkTransport()
+		let list = try await library(server)
+		await server.addRoot(alias, afterDiskCheck: false)
+		let context = try await list.bulkContext()
+		var draft = BulkMovieEdit.Draft()
+		draft.profile = 2
+		draft.root = 1
+		#expect(try context.review(draft).entries.map(\.id) == [1])
+		draft.root = 3
+		#expect(throws: RadarrError.validation) { try context.review(draft) }
+		#expect(await server.writes.isEmpty)
+	}
+
+	@Test(arguments: ["/Old/F1/Nested", "/New/F1/Nested"], [true, false])
+	func nestedRootBlocksMoveAtEitherPreflight(_ path: String, _ late: Bool) async throws {
+		let server = BulkTransport()
+		let list = try await library(server)
+		let context = try await list.bulkContext(moving: true)
+		var draft = BulkMovieEdit.Draft()
+		draft.root = 2
+		draft.move = true
+		let review = try context.review(draft)
+		await server.addRoot(path, afterDiskCheck: late)
+		await list.edits.submitBulk(review)
+		if late { #expect(await server.checkedDisk) }
+		#expect(await server.writes.isEmpty)
+		#expect(list.edits.problems[1] == .conflict)
+	}
+
+	@Test(arguments: [true, false]) func partialMoveIsCheckedWithoutReplay(_ move: Bool) async throws {
+		let server = BulkTransport()
+		let list = try await library(server)
+		let context = try await list.bulkContext(moving: move)
+		var draft = BulkMovieEdit.Draft()
+		draft.root = 2
+		draft.move = move
+		let review = try context.review(draft)
+		let result = await list.edits.submitBulk(review)
+		#expect(result.submitted)
+		#expect(result.outcomes[1] == (move ? .confirmed : .locationUnverified))
+		#expect(list.edits.locationUnverified(1) == !move)
+		#expect(result.outcomes[2] == .pending)
+		#expect(list.edits.pending[1] == nil)
+		#expect(list.edits.pending[2] != nil)
+		await list.edits.check(2)
+		#expect(list.edits.pending[2] != nil)
+		list.edits.stopChecking(2)
+		await list.edits.check(2)
+		#expect(list.edits.problems[2] == nil)
+		#expect(result.outcomes[2] == .stopped)
+		#expect(list.edits.locationUnverified(2))
+		await list.edits.check(1)
+		#expect(list.edits.locationUnverified(1) == !move)
+		#expect(await server.writes.count == 1)
+		let data = try #require(await server.writes.first)
+		let body = try JSONSerialization.jsonObject(with: data) as? NSDictionary
+		#expect(body == ["movieIds": [1, 2], "rootFolderPath": "/New", "moveFiles": move] as NSDictionary)
+	}
+}

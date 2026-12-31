@@ -18,6 +18,19 @@ extension Movies {
 		var isStale: Bool { failed && movies != nil }
 		var problem: ConnectionForm.Model.Problem?
 		var selected: Int?
+		var bulkSelection: [Int: MovieSummary] = [:]
+
+		func bulkContext(moving: Bool = false) async throws -> BulkMovieEdit {
+			guard generation == session.generation else { throw CancellationError() }
+			let scope = bulkSelection
+			let result = try await session.withClient { [generation] in
+				try await $0.bulkMovies(scope, generation: generation, moving: moving)
+			}
+			guard generation == session.generation, scope.mapValues(\.tmdbId) == bulkSelection.mapValues(\.tmdbId)
+			else { throw CancellationError() }
+			return result
+		}
+
 		var search = ""
 		var choices: MovieChoices {
 			didSet {
