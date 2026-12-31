@@ -92,8 +92,10 @@ private actor ReleaseTransport: RadarrTransport {
 		#expect(browser.items == nil && browser.selected == nil)
 		await browser.load(.movie(2))
 		browser.selected = browser.items?.last?.id
+		#expect(browser.review?.expired == true)
 		resume.resume()
 		await slow.value
+		#expect(browser.review?.expired == true)
 		#expect(browser.items?.count == 2)
 		#expect(browser.selectedItem?.indexerId == 2)
 		#expect(browser.problem == nil)
