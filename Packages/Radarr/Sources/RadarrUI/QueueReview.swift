@@ -122,12 +122,10 @@ extension QueueItem {
 		guard !chosen.isEmpty else { return }
 		for row in chosen { results[row.id] = row.supports(action) ? .notSent : .ineligible }
 		guard results.values.contains(.notSent) else { return }
-		busy = true
-		queue.reviewing = true
-		defer {
-			busy = false
-			queue.reviewing = false
-		}
+		await withReview { await submit(action, chosen: chosen, selection: selection) }
+	}
+
+	private func submit(_ action: QueueAction, chosen: [QueueItem], selection: Set<Int>) async {
 		guard let snapshot = await refresh(), queue.current, !cancelled else { return }
 		for row in chosen where results[row.id] == .notSent {
 			guard let current = snapshot[row.id], row.sameEntry(as: current), current.supports(action) else {
@@ -139,6 +137,9 @@ extension QueueItem {
 		}
 		guard !submitted.isEmpty else { return }
 		collateral = relatedPending(to: chosen.filter { submitted.contains($0.id) }, excluding: selection)
+		// Keep invalidation scoped to the connection that dispatched the write.
+		let history = queue.session.historyChanges
+		let blocklist = queue.session.blocklistChanges
 		do {
 			try await queue.session.withMutation { [submitted] client in
 				try await client.applyQueueAction(action, ids: submitted)
@@ -150,18 +151,24 @@ extension QueueItem {
 			// Bulk grab can return 404 after downloading earlier releases.
 			reply = submitted.count > 1 || error is RadarrWriteError ? .uncertain : .rejected
 		}
+		if reply == .accepted || reply == .uncertain {
+			history.revision = UUID()
+			if case .remove(let removal) = action, removal.block != .none { blocklist.revision = UUID() }
+		}
 		await reconcile()
 	}
 
 	func recheck() async {
 		guard !cancelled, queue.current, !busy, !queue.reviewing, !queue.loading, !results.isEmpty else { return }
+		await withReview { await reconcile() }
+	}
+
+	private func withReview(_ operation: () async -> Void) async {
 		busy = true
 		queue.reviewing = true
-		defer {
-			busy = false
-			queue.reviewing = false
-		}
-		await reconcile()
+		await operation()
+		await queue.finishReview()
+		busy = false
 	}
 
 	private func reconcile() async {

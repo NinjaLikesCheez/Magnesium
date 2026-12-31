@@ -134,6 +134,11 @@ struct MovieDetail: View {
 			} label: {
 				Label("Movie history", systemImage: "clock.arrow.circlepath")
 			}
+			NavigationLink {
+				MovieBlocklist(session: session, movieID: id)
+			} label: {
+				Label("Movie blocklist", systemImage: "nosign")
+			}
 			if let collection = movie.metadata.collection {
 				if let tmdb = collection.tmdbId, tmdb > 0, Int32(exactly: tmdb) != nil {
 					NavigationLink {

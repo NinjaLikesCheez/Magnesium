@@ -262,6 +262,42 @@ private actor QueueTransport: RadarrTransport {
 		#expect(await transport.writes.map { $0.url?.lastPathComponent } == ["1"])
 	}
 
+	@Test(arguments: [200, 404, 405]) @MainActor
+	func blocklistInvalidationSurvivesFailedReadback(status: Int) async throws {
+		let start = page(active)
+		let transport = QueueTransport([start, start, "", nil], writeStatus: status)
+		let queue = try await model(transport)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let history = queue.session.historyChanges.revision
+		let blocklist = queue.session.blocklistChanges.revision
+		await review.confirm(.remove(.init(block: .block)), selection: [3])
+		#expect((history != queue.session.historyChanges.revision) == (status == 200))
+		#expect((blocklist != queue.session.blocklistChanges.revision) == (status == 200))
+		#expect(await transport.writes.count == 1)
+	}
+
+	@Test(arguments: [QueueAction.grab, .remove(.init(block: .block))]) @MainActor
+	func uncertainWriteInvalidatesAffectedListsOnlyOnce(action: QueueAction) async throws {
+		let start = page(pending)
+		let queue = try await model(QueueTransport([start, start, nil, nil, page()]))
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let history = queue.session.historyChanges.revision
+		let blocklist = queue.session.blocklistChanges.revision
+		await review.confirm(action, selection: [1])
+		#expect(review.reply == .uncertain)
+		#expect(history != queue.session.historyChanges.revision)
+		if case .grab = action {
+			#expect(blocklist == queue.session.blocklistChanges.revision)
+		} else {
+			#expect(blocklist != queue.session.blocklistChanges.revision)
+		}
+		let revised = queue.session.historyChanges.revision
+		await review.recheck()
+		#expect(revised == queue.session.historyChanges.revision)
+	}
+
 	@Test @MainActor func bulkSuccessDoesNotAssumeEveryEntryDisappeared() async throws {
 		let start = page(pending, other)
 		let transport = QueueTransport([start, start, "{}", page(other)])
@@ -297,6 +333,31 @@ private actor QueueTransport: RadarrTransport {
 			#expect(await transport.writes.isEmpty)
 			#expect(review.reply == .none)
 		}
+	}
+
+	@Test @MainActor func invalidatedRecheckCannotReportAnOldQueueOutcome() async throws {
+		let start = page(pending)
+		let transport = QueueTransport([start, start, "", start, start, page()])
+		let queue = try await model(transport)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		await review.confirm(.remove(.init()), selection: [1])
+		try #require(review.results == [1: .present])
+
+		var pendingRead = await transport.suspendNextResponse().makeAsyncIterator()
+		let recheck = Task { await review.recheck() }
+		let response = try #require(await pendingRead.next())
+		await queue.load()
+		await queue.load()
+		#expect(await transport.requests.count == 5)
+		response.resume()
+		await recheck.value
+
+		#expect(review.results == [1: .unknown])
+		#expect(queue.items?.isEmpty == true)
+		#expect(queue.failedPage == nil)
+		#expect(await transport.requests.count == 6)
+		#expect(await transport.writes.count == 1)
 	}
 
 	@Test @MainActor func replacingInstallationDuringPreflightPreventsDispatch() async throws {

@@ -175,7 +175,9 @@ private struct QueueInspection: View {
 				}
 			}
 			if let id = item.matchedID, let covers {
-				NavigationLink("View movie") { MovieDetail(id: id, session: session, covers: covers, name: name).id(id) }
+				NavigationLink("View movie") {
+					MovieDetail(id: id, session: session, covers: covers, name: name).id(id)
+				}
 			}
 			Section("Release") {
 				if let title = item.title, !title.isEmpty { Text(title) }

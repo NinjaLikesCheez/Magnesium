@@ -30,6 +30,7 @@ extension MovieQueue {
 		private let pageSize: Int
 		private var request: UUID?
 		private var searchRevision: UUID?
+		private var pendingActivity: UUID?
 		private(set) var items: [QueueItem]?
 		private(set) var nextPage: Int?
 		private(set) var failedPage: Int?
@@ -54,14 +55,36 @@ extension MovieQueue {
 
 		var needsSearchRefresh: Bool { searchRevision != session.commands.refreshID }
 
+		var activityItems: [QueueItem]? {
+			guard current, !reviewing, !loading, failedPage == nil, !needsSearchRefresh,
+				pendingActivity == nil else { return nil }
+			return items
+		}
+
+		// Invalidate synchronously, before the writer starts its concurrent read-back.
+		func invalidateActivity() {
+			pendingActivity = UUID()
+			request = nil
+			failedPage = 1
+		}
+
+		func finishReview() async {
+			reviewing = false
+			if pendingActivity != nil || needsSearchRefresh { await load() }
+		}
+
 		func refreshAfterSearch() async {
-			guard needsSearchRefresh else { return }
+			guard !reviewing, needsSearchRefresh else { return }
 			await load()
 		}
 
 		func load(page: Int = 1) async {
 			guard current, !reviewing,
-				page == 1 || (page == nextPage && !needsSearchRefresh) else { return }
+				page == 1 || (page == nextPage && !needsSearchRefresh && pendingActivity == nil)
+			else {
+				if current, reviewing, page == 1 { invalidateActivity() }
+				return
+			}
 			session.historyChanges.queue = self
 			let token = UUID()
 			let revision = session.commands.refreshID
@@ -117,26 +140,34 @@ extension MovieQueue {
 					selectedItem = rows.first { $0.id == selected } ?? (more ? selectedItem : nil)
 				}
 				failedPage = nil
+				pendingActivity = nil
 				problem = nil
 			} catch {
 				guard request == token, generation == session.generation, !Task.isCancelled else { return }
-				failedPage = rebuilding ? 1 : page
-				if page == 1 { searchRevision = revision }
-				if let failure = error as? RadarrError, failure == .http(404) || failure == .http(405) {
-					problem = .unsupported
-				} else {
-					problem = ConnectionForm.Model.Problem(error)
-				}
+				recordFailure(error, page: rebuilding ? 1 : page, revision: page == 1 ? revision : nil)
+			}
+		}
+
+		private func recordFailure(_ error: any Error, page: Int, revision: UUID?) {
+			failedPage = page
+			if let revision { searchRevision = revision }
+			if let failure = error as? RadarrError, failure == .http(404) || failure == .http(405) {
+				problem = .unsupported
+			} else {
+				problem = ConnectionForm.Model.Problem(error)
 			}
 		}
 
 		// GET by ID isn't implemented. Ask for a single coherent snapshot rather than
 		// inferring absence from a partial list or stitching together shifting pages.
-		func actionSnapshot() async throws -> [Int: QueueItem] {
+		func actionSnapshot() async throws -> [Int: QueueItem]? {
 			guard generation == session.generation, reviewing, !loading else { throw CancellationError() }
 			// A cancelled or failed reconciliation must leave a retry affordance after dismissal.
 			failedPage = 1
 			let size = max(items?.count ?? 0, pageSize)
+			let activity = pendingActivity
+			// A full snapshot covers searches completed before the read, not during it.
+			let revision = session.commands.refreshID
 			let rows = try await session.withClient { client in
 				var page = try await client.queue(page: 1, pageSize: size)
 				if page.totalRecords > size, page.totalRecords <= 10_000 {
@@ -149,6 +180,10 @@ extension MovieQueue {
 				return page.records
 			}
 			guard current else { throw CancellationError() }
+			// A superseded snapshot can neither authorize a write nor establish its outcome.
+			guard activity == pendingActivity, revision == session.commands.refreshID else { return nil }
+			pendingActivity = nil
+			searchRevision = revision
 			items = rows
 			nextPage = nil
 			failedPage = nil

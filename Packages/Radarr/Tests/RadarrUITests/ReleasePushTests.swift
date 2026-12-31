@@ -5,13 +5,15 @@ import Testing
 @testable import RadarrUI
 
 private actor PushTransport: RadarrTransport {
-	enum Reply: Sendable { case approved, delayed, rejected, conflict, lost, malformed }
+	enum Reply: Sendable { case approved, delayed, rejected, rejectedOtherMovie, conflict, lost, malformed }
 	let reply: Reply
 	let match: Int?
 	private(set) var writes = 0
 	private(set) var reads: [String] = []
 
-	init(_ reply: Reply = .approved, match: Int? = 7) {
+	let queueStatus: String?
+	init(_ reply: Reply = .approved, match: Int? = 7, queueStatus: String? = nil) {
+		self.queueStatus = queueStatus
 		self.reply = reply
 		self.match = match
 	}
@@ -36,15 +38,23 @@ private actor PushTransport: RadarrTransport {
 			writes += 1
 			if reply == .lost { throw URLError(.timedOut) }
 			if reply == .conflict { status = 409 }
+			let rejected = reply == .rejected || reply == .rejectedOtherMovie
 			body = reply == .malformed ? "[]" : """
 				[{"title":"Orbit.HD","protocol":"torrent","downloadUrl":"https://source.invalid/item",
-				 "mappedMovieId":7,"approved":\(reply == .approved),"rejected":\(reply == .rejected),
+				 "mappedMovieId":\(reply == .rejectedOtherMovie ? 8 : 7),"approved":\(reply == .approved),"rejected":\(rejected),
 				 "temporarilyRejected":\(reply == .delayed)}]
 				"""
 		case ("GET", "/movies/api/v3/queue"), ("GET", "/movies/api/v3/history"):
 			reads.append(url.lastPathComponent)
 			if url.lastPathComponent == "history" { #expect(url.query?.contains("movieIds=7") == true) }
-			body = #"{"page":1,"pageSize":50,"totalRecords":0,"records":[]}"#
+			if url.lastPathComponent == "queue", let queueStatus {
+				body = """
+					{"page":1,"pageSize":50,"totalRecords":1,"records":[
+					{"id":1,"movieId":7,"title":"Orbit.HD","status":"\(queueStatus)"}]}
+					"""
+			} else {
+				body = #"{"page":1,"pageSize":50,"totalRecords":0,"records":[]}"#
+			}
 		default: throw URLError(.unsupportedURL)
 		}
 		let response = try #require(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil))
@@ -82,6 +92,17 @@ private actor PushTransport: RadarrTransport {
 		#expect(await spy.writes == 0)
 	}
 
+	@Test(arguments: ["delay", "downloadClientUnavailable", "downloading"])
+	func similarTransferRequiresNonPendingQueueEntry(status: String) async throws {
+		let spy = PushTransport(.lost, queueStatus: status)
+		let model = try form(await session(spy))
+		await model.parse()
+		let selection = try #require(model.confirmation)
+		await model.submit(selection)
+		#expect(model.attempt?.state == .uncertain)
+		#expect(model.attempt?.queueMatch == (status == "downloading"))
+	}
+
 	@Test func pastedLinksNeverEnterTheParseQuery() async throws {
 		let spy = PushTransport()
 		let model = try form(await session(spy))
@@ -104,16 +125,41 @@ private actor PushTransport: RadarrTransport {
 		let refreshed = try #require(model.confirmation)
 		model.title = "Another"
 		#expect(model.preview == nil)
+		#expect(model.link.isEmpty)
 		await model.submit(refreshed)
 		model.title = "Orbit.HD"
 		await model.parse()
+		#expect(model.confirmation == nil)
+		model.link = "https://source.invalid/item"
 		let current = try #require(model.confirmation)
 		connection.invalidateForRemoval(removed: true)
 		await model.submit(current)
 		#expect(await spy.writes == 0)
 	}
 
-	@Test(arguments: [PushTransport.Reply.approved, .lost, .malformed, .delayed])
+	@Test func equivalentMagnetEncodingsCannotReplayAnUncertainPush() async throws {
+		let spy = PushTransport(.lost)
+		let connection = try await session(spy)
+		let original = try form(connection)
+		let duplicate = try form(connection)
+		original.link = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"
+		duplicate.link = "magnet:?xt=urn:btih:AERUKZ4JVPG66AJDIVTYTK6N54ASGRLH&dn=Orbit"
+		await original.parse()
+		await duplicate.parse()
+		let first = try #require(original.confirmation)
+		let second = try #require(duplicate.confirmation)
+		await original.submit(first)
+		await duplicate.submit(second)
+		let attempt = try #require(original.attempt)
+		#expect(duplicate.attempt === attempt)
+		#expect(await spy.writes == 1)
+		let distinct = try form(connection)
+		distinct.link = "magnet:?xt=urn:btih:AERUKZ4JVPG66AJDIVTYTK6N54ASGRLI"
+		await distinct.parse()
+		#expect(distinct.confirmation != nil)
+	}
+
+	@Test(arguments: [PushTransport.Reply.approved, .lost, .malformed, .delayed, .rejectedOtherMovie])
 	private func emptyActivityIsNotFailureOrPermissionToReplay(_ reply: PushTransport.Reply) async throws {
 		let spy = PushTransport(reply)
 		let connection = try await session(spy)

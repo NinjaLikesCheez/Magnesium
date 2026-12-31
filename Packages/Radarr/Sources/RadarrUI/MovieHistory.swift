@@ -40,6 +40,13 @@ struct MovieHistory: View {
 		}
 		.navigationTitle(model.movieID == nil ? "History" : "Movie history")
 		.toolbar {
+			if model.movieID == nil {
+				NavigationLink {
+					MovieBlocklist(session: model.session)
+				} label: {
+					Label("Blocklist", systemImage: "nosign")
+				}
+			}
 			Button("Refresh history", systemImage: "arrow.clockwise") { requestedPage = 1 }.disabled(model.loading)
 		}
 		.refreshable { await model.load() }

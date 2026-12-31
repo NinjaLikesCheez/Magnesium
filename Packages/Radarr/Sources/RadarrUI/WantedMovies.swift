@@ -81,7 +81,9 @@ struct WantedMovies: View {
 			if !Task.isCancelled { self.request = nil }
 		}
 		.navigationDestination(item: $model.destination) { id in
-			if let covers = model.covers { MovieDetail(id: id, session: model.session, covers: covers, name: name).id(id) }
+			if let covers = model.covers {
+				MovieDetail(id: id, session: model.session, covers: covers, name: name).id(id)
+			}
 		}
 		#if os(iOS)
 			.panel(item: $model.problem) { errorCard($0) }
