@@ -132,12 +132,24 @@ struct CommandJob: Identifiable, Equatable {
 		return session.edits.overlapsMove(source) || importSourceBusy(source, excluding: owner)
 	}
 
+	private func reservation(for request: CommandRequest) -> ImportSourceReservation? {
+		if case .renameFile(let review) = request {
+			return ImportSourceReservation(downloadID: nil, paths: [review.current, review.proposed])
+		}
+		return ImportSourceReservation(request)
+	}
+
 	func importSourceBusy(_ source: ImportSourceReservation, excluding owner: UUID? = nil) -> Bool {
 		if removals.values.contains(where: { $0.sources().contains(where: source.conflicts) }) { return true }
-		return scans.contains { job in
-			guard job.id != owner, job.reservesMovies, let other = ImportSourceReservation(job.request) else { return false }
+		return jobs.values.contains { job in
+			guard job.id != owner, job.reservesMovies, let other = reservation(for: job.request) else { return false }
 			return source.conflicts(with: other)
 		}
+	}
+
+	func removalBusy(for event: HistoryEvent) -> Bool {
+		let download = ImportSourceReservation(downloadID: event.downloadId, paths: [])
+		return removals.values.contains { $0.sources().contains(where: download.conflicts) }
 	}
 
 	func reserve(_ removal: QueueRemoval) -> Bool {
@@ -212,7 +224,7 @@ struct CommandJob: Identifiable, Equatable {
 		let refreshActivity = request == .refreshCollections ? session.collectionActivity : nil
 		if case .downloadedMoviesScan(let scan) = request, scan.downloadClientId != nil { return }
 		if let scan = request.scan, scanJob(for: scan) != nil { return }
-		let source = ImportSourceReservation(request)
+		let source = reservation(for: request)
 		if let source, sourceBusy(source) { return }
 		if let id = request.maintenanceID, maintenance(for: id) != nil || importPending(for: id) { return }
 		if case .manualImport(let review) = request,

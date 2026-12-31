@@ -78,7 +78,10 @@ extension RootFolders {
 				let roots = try await session.withClient { try await $0.rootFolders() }
 				guard self.session != nil else { return }
 				items = roots
-				if pending?.change.confirmed(by: roots) == true { pending = nil }
+				if pending?.change.confirmed(by: roots) == true {
+					pending = nil
+					session.edits.creatingRoots[scope] = nil
+				}
 				// A list contradicting an accepted write isn't fresh enough to acknowledge or pick from.
 				stale = pending?.accepted == true
 				problem = unresolved ? .uncertain : nil
@@ -92,6 +95,7 @@ extension RootFolders {
 		// A missing acknowledgement isn't proof of failure. Require review of a fresh list before another change.
 		func acknowledge() {
 			guard !busy, !stale, items != nil else { return }
+			session?.edits.creatingRoots[scope] = nil
 			pending = nil
 			problem = nil
 		}
@@ -114,10 +118,22 @@ extension RootFolders {
 		}
 
 		private func change(_ change: Change) async {
-			guard let session else { return }
+			guard ready, let session else { return }
+			let edits = session.edits
+			if case .add(let path, _) = change {
+				let tree = ImportSourceReservation(downloadID: nil, paths: [path])
+				guard edits.removal?.overlapsDeletion(tree) != true else {
+					problem = .invalid
+					return
+				}
+				edits.creatingRoots[scope] = tree
+			}
 			busy = true
 			problem = nil
-			defer { busy = false }
+			defer {
+				if pending == nil { edits.creatingRoots[scope] = nil }
+				busy = false
+			}
 			do {
 				let accepted: Change = try await session.withMutation { client in
 					switch change {
