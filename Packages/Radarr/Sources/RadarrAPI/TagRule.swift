@@ -75,6 +75,28 @@ package struct TagCondition: Codable, Equatable, Sendable {
 
 package struct TagField: Equatable, Sendable {
 	fileprivate var properties: [String: FilterValue]
+
+	package static func == (lhs: Self, rhs: Self) -> Bool {
+		lhs.properties == rhs.properties && lhs.hasSameValue(as: rhs)
+	}
+
+	fileprivate func hasSameValue(as other: Self) -> Bool {
+		Self.sameWireValue(properties["value"], other.properties["value"])
+	}
+
+	// Canonically equivalent strings can represent different regex patterns on the server.
+	private static func sameWireValue(_ lhs: FilterValue?, _ rhs: FilterValue?) -> Bool {
+		switch (lhs, rhs) {
+		case (.text(let left), .text(let right)):
+			return left.utf8.elementsEqual(right.utf8)
+		case (.list(let left), .list(let right)):
+			return left.elementsEqual(right) { sameWireValue($0, $1) }
+		case (.object(let left), .object(let right)):
+			return left.count == right.count && left.allSatisfy { sameWireValue($0.value, right[$0.key]) }
+		default: return lhs == rhs
+		}
+	}
+
 	package var title: String { properties.text("label") ?? properties.text("name") ?? "Value" }
 	package var kind: String { properties.text("type")?.lowercased() ?? "" }
 	package var integer: Int {

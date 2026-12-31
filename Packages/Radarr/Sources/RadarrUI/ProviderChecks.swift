@@ -78,7 +78,7 @@ struct ProviderChecks: View {
 					ForEach(model.visible, id: \.name) { field in
 						input(field, draft: draft)
 					}
-				}.id(draft.id)
+				}.id(model.selection)
 				Section {
 					Button("Test Without Saving") { Task { await model.run(.test) } }.disabled(!model.canTest)
 				} footer: {
@@ -108,9 +108,9 @@ struct ProviderChecks: View {
 				Text("\(field.title) · Edit in Radarr").foregroundStyle(.secondary)
 			} else if field.sensitive {
 				ProviderSecretInput(field.title, stored: field.populated, edit: Binding(
-					get: { model.edits[field.name] ?? .unchanged }, set: { model.edit(field, secret: $0) }))
+					get: { model.secret(for: field) }, set: { model.edit(field, secret: $0) }))
 			} else if field.kind == "checkbox" {
-				Toggle(field.title, isOn: Binding(get: { value == .flag(true) }, set: { model.set(field.name, .flag($0)) }))
+				Toggle(field.title, isOn: Binding(get: { value == .flag(true) }, set: { model.set(field, .flag($0)) }))
 			} else if field.isChoice {
 				choices(field, value: value, draft: draft)
 			} else {
@@ -120,9 +120,9 @@ struct ProviderChecks: View {
 					if field.kind == "tag" {
 						model.setTags(field, text: text)
 					} else if field.kind == "number", let number = Int(text) {
-						model.set(field.name, .integer(number))
+						model.set(field, .integer(number))
 					} else {
-						model.set(field.name, .text(text))
+						model.set(field, .text(text))
 					}
 				}))
 			}

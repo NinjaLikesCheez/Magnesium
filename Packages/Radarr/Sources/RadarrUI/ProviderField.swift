@@ -4,6 +4,7 @@ import RadarrAPI
 struct ProviderField: CustomStringConvertible {
 	var description: String { "ProviderField(redacted)" }
 	let row: FilterValue
+	let selection: UUID
 	var name: String { row["name"].string }
 	var title: String { row["label"].string.isEmpty ? name : row["label"].string }
 	var kind: String { row["type"].string.lowercased() }
