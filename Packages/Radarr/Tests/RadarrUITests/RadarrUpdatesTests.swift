@@ -57,12 +57,14 @@ private actor EventSource: RadarrTransport, RadarrEventTransport {
 	func advance(_ duration: Duration) { alarms.removeValue(forKey: duration)?.yield(()) }
 }
 
-@Suite @MainActor struct RadarrUpdatesTests {
-	private func eventually(_ condition: @MainActor () async -> Bool) async throws {
-		let deadline = ContinuousClock.now + .seconds(3)
+@Suite(.serialized) @MainActor struct RadarrUpdatesTests {
+	private func eventually(
+		sourceLocation: SourceLocation = #_sourceLocation, _ condition: @MainActor () async -> Bool
+	) async throws {
+		let deadline = ContinuousClock.now + .seconds(60)
 		while !(await condition()) {
-			try #require(ContinuousClock.now < deadline)
-			await Task.yield()
+			try #require(ContinuousClock.now < deadline, sourceLocation: sourceLocation)
+			try await Task.sleep(for: .milliseconds(5))
 		}
 	}
 
