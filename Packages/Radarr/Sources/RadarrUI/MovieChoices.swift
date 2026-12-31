@@ -46,23 +46,27 @@ struct MovieChoices: Codable, Equatable, Sendable {
 	}
 
 	@concurrent func visible(
-		_ movies: [MovieSummary], search: String, rules: [MovieRule]? = nil
+		_ movies: [MovieSummary], search: String, rules: [MovieRule]? = nil, unverifiedMovieIDs: Set<Int> = []
 	) async throws -> [MovieSummary] {
 		let predicates = rules?.compactMap(FilterDraft.Row.init(rule:))
 		guard predicates?.count == rules?.count, predicates?.isEmpty != true else { throw RadarrError.validation }
 		let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
 		let matches = try movies.filter { movie in
 			try Task.checkCancellation()
-			guard predicates?.allSatisfy({ $0.matches(movie) }) ?? includes(movie) else { return false }
+			guard predicates?.allSatisfy({ $0.matches(movie) }) ?? includes(movie, unverifiedMovieIDs: unverifiedMovieIDs)
+			else { return false }
 			return query.isEmpty || movie.title?.localizedStandardContains(query) == true
 				|| movie.originalTitle?.localizedStandardContains(query) == true
 				|| movie.alternateTitles?.contains { $0.title?.localizedStandardContains(query) == true } == true
+		}
+		func size(_ movie: MovieSummary) -> Int64 {
+			unverifiedMovieIDs.contains(movie.id) ? 0 : (movie.fileSize ?? 0)
 		}
 		return try matches.sorted { lhs, rhs in
 			try Task.checkCancellation()
 			switch order {
 			case .year where lhs.releaseYear != rhs.releaseYear: return (lhs.releaseYear ?? 0) > (rhs.releaseYear ?? 0)
-			case .size where lhs.fileSize != rhs.fileSize: return (lhs.fileSize ?? 0) > (rhs.fileSize ?? 0)
+			case .size where size(lhs) != size(rhs): return size(lhs) > size(rhs)
 			default:
 				let comparison = lhs.displayTitle.localizedStandardCompare(rhs.displayTitle)
 				return comparison == .orderedSame ? lhs.id < rhs.id : comparison == .orderedAscending
@@ -70,15 +74,15 @@ struct MovieChoices: Codable, Equatable, Sendable {
 		}
 	}
 
-	private func includes(_ movie: MovieSummary) -> Bool {
+	private func includes(_ movie: MovieSummary, unverifiedMovieIDs: Set<Int>) -> Bool {
 		switch filter {
 		case .all: true
 		case .monitored: movie.monitored == true
 		case .unmonitored: movie.monitored == false
 		case .available: movie.isAvailable == true
 		case .upcoming: movie.isAvailable == false
-		case .missing: movie.filePresent == false
-		case .downloaded: movie.filePresent == true
+		case .missing: !unverifiedMovieIDs.contains(movie.id) && movie.filePresent == false
+		case .downloaded: !unverifiedMovieIDs.contains(movie.id) && movie.filePresent == true
 		}
 	}
 }

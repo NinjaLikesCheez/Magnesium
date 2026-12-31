@@ -207,7 +207,7 @@ private actor WantedTransport: RadarrTransport {
 		wanted.filter.monitored = false
 		await wanted.load()
 		let movie = try #require(wanted.movies?.first)
-		#expect(movie.wantedFile == "On disk: SD")
+		#expect(movie.wantedFile(edits: wanted.edits) == "On disk: SD")
 		#expect(wanted.target(for: movie) == "HD")
 		wanted.destination = 9
 		wanted.destination = nil

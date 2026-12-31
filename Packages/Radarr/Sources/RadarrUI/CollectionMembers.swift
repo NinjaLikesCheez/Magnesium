@@ -62,7 +62,7 @@ struct CollectionMembers: View {
 					ErrorPanelCard(error: problem) { model.problem = nil }
 				}
 				Section("Movies") {
-					let rows = snapshot.rows(item)
+					let rows = snapshot.rows(item, unverifiedMovieIDs: session.edits.unverifiedMovieIDs)
 					if rows.isEmpty { Text("No movie metadata available. Try refreshing collections.") }
 					ForEach(rows) { row in
 						Button { model.selection = row.tmdb } label: {

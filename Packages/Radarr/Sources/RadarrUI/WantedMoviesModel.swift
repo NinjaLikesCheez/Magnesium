@@ -16,6 +16,7 @@ extension WantedMovies {
 
 	@MainActor @Observable final class Model {
 		let session: RadarrSession
+		let edits: MovieEdits
 		private let generation: UUID
 		private let pageSize: Int
 		private var request: UUID?
@@ -49,6 +50,7 @@ extension WantedMovies {
 
 		init(session: RadarrSession, pageSize: Int = 50) {
 			self.session = session
+			edits = session.edits
 			self.generation = session.generation
 			self.pageSize = pageSize
 		}
@@ -194,7 +196,8 @@ extension MovieSummary {
 		isAvailable.map { $0 ? "Available" : "Not yet available" } ?? "Availability unknown"
 	}
 
-	var wantedFile: String {
+	@MainActor func wantedFile(edits: MovieEdits) -> String {
+		guard !edits.locationUnverified(id) else { return "Location unverified" }
 		guard let filePresent else { return "File status unknown" }
 		guard filePresent else { return "Missing file" }
 		guard let quality = movieFile?.quality?.quality?.name, !quality.isEmpty else { return "On disk" }

@@ -7,12 +7,16 @@ import RadarrAPI
 @Observable @MainActor final class MovieEdits {
 	enum Problem: VisualError {
 		case rejected, conflict, uncertain, unavailable
+		case moving, reverted, unsupported
 		var title: String { "Movie settings" }
 		var systemName: String { "exclamationmark.triangle" }
 		var subtitle: String {
 			switch self {
 			case .rejected: "Radarr rejected this change. Check the current settings before trying again."
-			case .conflict: "The settings changed elsewhere. Review the current values."
+			case .conflict: "Settings changed or the folder conflicts with existing files. Check the movie and destination."
+			case .moving: "Move not confirmed. Showing the previous file until Radarr verifies the new location."
+			case .reverted: "Radarr still reports the original path. The move may have failed. Check again before editing."
+			case .unsupported: "Radarr didn’t provide supported settings for this movie."
 			case .uncertain: "Radarr may have saved the change. Check its current settings before trying again."
 			case .unavailable: "Couldn’t load the current settings. The displayed values may be out of date."
 			}
@@ -24,6 +28,18 @@ import RadarrAPI
 	private let details = NSHashTable<MovieDetail.Model>.weakObjects()
 	private(set) var saving: Set<Int> = []
 	private(set) var problems: [Int: Problem] = [:]
+	private(set) var pending: [Int: MovieSettings.Review] = [:]
+	// Movie and moviefile both synthesize paths from the library record. A refresh
+	// after a path-only edit cannot establish where the file actually resides.
+	private var unverifiedLocations: Set<Int> = []
+
+	func locationUnverified(_ id: Int) -> Bool {
+		unverifiedLocations.contains(id) || pending[id]?.changesPath == true
+	}
+
+	var unverifiedMovieIDs: Set<Int> {
+		unverifiedLocations.union(pending.keys.filter { locationUnverified($0) })
+	}
 
 	init(session: RadarrSession) { self.session = session }
 
@@ -31,6 +47,7 @@ import RadarrAPI
 	func observe(_ detail: MovieDetail.Model) { details.add(detail) }
 
 	func save(_ id: Int, change: MovieMonitoringChange) async {
+		guard pending[id] == nil else { return }
 		guard let session, session.edits === self, !Task.isCancelled, saving.insert(id).inserted else { return }
 		defer { saving.remove(id) }
 		problems[id] = nil
@@ -61,6 +78,10 @@ import RadarrAPI
 	func check(_ id: Int) async {
 		guard let session, session.edits === self, !Task.isCancelled, saving.insert(id).inserted else { return }
 		defer { saving.remove(id) }
+		if let review = pending[id] {
+			await reconcile(review, session: session)
+			return
+		}
 		do {
 			let result = try await session.withClient { try await $0.movie(id) }
 			guard session.edits === self else { return }
@@ -69,6 +90,69 @@ import RadarrAPI
 		} catch {
 			if session.edits === self, problems[id] != .uncertain { problems[id] = .unavailable }
 		}
+	}
+
+	func submit(_ review: MovieSettings.Review) async {
+		let id = review.id
+		guard let session, session.edits === self, !Task.isCancelled, problems[id] == nil,
+			pending[id] == nil, saving.insert(id).inserted else { return }
+		defer { saving.remove(id) }
+		pending[id] = review
+		do {
+			try await session.withMutation { try await $0.saveSettings(review) }
+		} catch is RadarrWriteError {
+			// A lost response is not permission to repeat a PUT.
+		} catch {
+			guard session.edits === self else { return }
+			pending[id] = nil
+			if let conflict = error as? MovieEditConflict {
+				apply(conflict.current)
+				problems[id] = .conflict
+			} else {
+				switch error as? RadarrError {
+				case .http(409): problems[id] = .conflict
+				case .validation, .unauthorized, .http: problems[id] = .rejected
+				default: problems[id] = .unavailable
+				}
+			}
+			return
+		}
+		guard session.edits === self else { return }
+		await reconcile(review, session: session)
+	}
+
+	private func reconcile(_ review: MovieSettings.Review, session: RadarrSession) async {
+		let id = review.id
+		problems[id] = review.draft.move ? .moving : .uncertain
+		do {
+			let (movie, files, confirmed) = try await session.withClient { client in
+				let movie = try await client.movie(id)
+				let files = try await client.movieFiles(id)
+				let confirmed = try await client.confirmsSettings(review, movie: movie, files: files)
+				return (movie, files, confirmed)
+			}
+			guard session.edits === self else { return }
+			apply(movie)
+			guard confirmed else {
+				if review.draft.move, movie.metadata.path == review.original.path { problems[id] = .reverted }
+				return
+			}
+			if review.draft.move { unverifiedLocations.remove(id) }
+			if review.changesPath && !review.draft.move {
+				unverifiedLocations.insert(id)
+			} else {
+				for detail in details.allObjects where detail.id == id { detail.files.apply(files) }
+			}
+			pending[id] = nil
+			problems[id] = nil
+		} catch { /* Keep the original file and a read-only retry across navigation. */ }
+	}
+
+	func stopChecking(_ id: Int) {
+		guard !saving.contains(id), let review = pending[id] else { return }
+		if review.changesPath { unverifiedLocations.insert(id) }
+		pending[id] = nil
+		problems[id] = .uncertain
 	}
 
 	private func apply(_ result: MovieDetails) {

@@ -5,6 +5,7 @@ struct MovieRow: View {
 	let movie: MovieSummary
 	let covers: MovieCovers
 	let grid: Bool
+	let locationUnverified: Bool
 	@Environment(\.dynamicTypeSize) private var size
 
 	var body: some View {
@@ -19,15 +20,17 @@ struct MovieRow: View {
 				Text(movie.displayTitle).font(.headline).fixedSize(horizontal: false, vertical: true)
 				Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
 				if movie.monitored == nil { Text("Monitoring unknown") }
-				if let present = movie.filePresent {
+				if locationUnverified {
+					Label("Location unverified", systemImage: "questionmark.circle")
+				} else if let present = movie.filePresent {
 					if present {
-						Label("On disk", systemImage: "checkmark.circle")
+						Label("Listed by Radarr", systemImage: "doc")
 						if let quality = movie.movieFile?.quality?.quality?.name, !quality.isEmpty { Text(quality) }
 					} else {
 						Label("Missing file", systemImage: "minus.circle")
 					}
 				}
-				if let bytes = movie.fileSize {
+				if !locationUnverified, let bytes = movie.fileSize {
 					Text(bytes, format: .byteCount(style: .file)).foregroundStyle(.secondary)
 				}
 			}.font(.caption).frame(maxWidth: .infinity, alignment: .leading)

@@ -215,6 +215,20 @@ private actor LibraryTransport: RadarrTransport {
 		#expect(try await ids(MovieChoices(filter: .monitored), "dock").isEmpty)
 	}
 
+	@Test func unverifiedLocationsAreNeitherDownloadedNorMissingAndHaveNoKnownSize() async throws {
+		let movies = try decode(
+			"""
+			[{"id":7,"hasFile":true,"sizeOnDisk":4000}, {"id":8,"hasFile":false},
+			 {"id":9,"hasFile":true,"sizeOnDisk":500}, {"id":10,"hasFile":false}]
+			""")
+		func ids(_ choices: MovieChoices) async throws -> [Int] {
+			try await choices.visible(movies, search: "", unverifiedMovieIDs: [7, 8]).map(\.id)
+		}
+		#expect(try await ids(MovieChoices(filter: .downloaded)) == [9])
+		#expect(try await ids(MovieChoices(filter: .missing)) == [10])
+		#expect(try await ids(MovieChoices(order: .size)) == [9, 7, 8, 10])
+	}
+
 	@Test func largeLibrarySortIsIndependentOfServerOrder() async throws {
 		let rows = (1...10_000).reversed().map { #"{"id":\#($0),"title":"Remake","year":2000}"# }
 		let movies = try decode("[" + rows.joined(separator: ",") + "]")

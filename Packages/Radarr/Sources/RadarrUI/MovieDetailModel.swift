@@ -109,6 +109,12 @@ extension MovieDetail {
 		// Compare successful reads by request start, not arrival. The dedicated endpoint
 		// wins within a refresh; a failure never advances its cached snapshot's date.
 		var fileSnapshot: FileSnapshot {
+			if let review = edits.pending[id], review.draft.move, let file = review.original.movie.metadata.movieFile {
+				return FileSnapshot(present: nil, rows: [file], showingCachedFiles: true)
+			}
+			if edits.locationUnverified(id) {
+				return FileSnapshot(present: nil, rows: nil)
+			}
 			if let details = movie.value, let date = movie.snapshotDate,
 				files.snapshotDate.map({ $0 < date }) ?? true, let present = details.summary.filePresent {
 				let rows: [MovieFile]? = present ? details.metadata.movieFile.map { [$0] } : []

@@ -145,7 +145,7 @@ struct WantedMovies: View {
 				ActivityPlaceholder()
 			}
 		} content: {
-			Text(movie.wantedFile)
+			Text(movie.wantedFile(edits: model.edits))
 			if let target = model.target(for: movie) { Text("Target: \(target)") }
 		}
 	}

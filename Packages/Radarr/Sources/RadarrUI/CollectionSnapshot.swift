@@ -36,6 +36,7 @@ struct CollectionSnapshot: Sendable {
 	struct Row: Identifiable {
 		enum State: String {
 			case owned = "On disk", missing = "Missing file", notAdded = "Not added", excluded = "Excluded"
+			case unverified = "Location unverified"
 			case existing = "In library · File unknown", unknown = "Metadata unavailable"
 		}
 		let id: Int
@@ -61,7 +62,7 @@ struct CollectionSnapshot: Sendable {
 
 	func collection(_ tmdb: Int) -> MovieCollection? { items.first { $0.tmdbId == tmdb } }
 
-	func rows(_ item: MovieCollection) -> [Row] {
+	func rows(_ item: MovieCollection, unverifiedMovieIDs: Set<Int> = []) -> [Row] {
 		var seen = Set<Int>()
 		return (item.movies ?? []).enumerated().compactMap { offset, member in
 			let key = member.tmdbId.flatMap { $0 > 0 && Int32(exactly: $0) != nil ? $0 : nil }
@@ -70,6 +71,8 @@ struct CollectionSnapshot: Sendable {
 			let state: Row.State
 			if key == nil {
 				state = .unknown
+			} else if let movie, unverifiedMovieIDs.contains(movie.id) {
+				state = .unverified
 			} else if let present = movie?.filePresent {
 				state = present ? .owned : .missing
 			} else if movie != nil || member.isExisting == true {
