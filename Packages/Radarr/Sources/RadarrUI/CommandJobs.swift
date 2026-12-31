@@ -145,6 +145,7 @@ struct CommandJob: Identifiable, Equatable {
 				jobs[job.request]?.state = .vanished
 			} else {
 				jobs[job.request]?.state = job.cancellationUnconfirmed ? .cancellationUncertain : .unavailable
+				if !job.needsObservation { wake = UUID() }
 			}
 		}
 	}
