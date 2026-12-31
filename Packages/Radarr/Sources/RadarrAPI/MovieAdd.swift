@@ -4,10 +4,6 @@ package enum MovieMonitor: String, CaseIterable, Sendable, Encodable {
 	case movieOnly, movieAndCollection, none
 }
 
-package enum MovieAvailability: String, CaseIterable, Sendable, Encodable {
-	case announced, inCinemas, released
-}
-
 package struct MovieAddChoices: Sendable {
 	package struct Profile: Identifiable, Decodable, Hashable, Sendable {
 		package let id: Int

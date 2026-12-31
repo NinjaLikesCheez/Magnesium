@@ -5,6 +5,7 @@ import RadarrAPI
 extension Movies {
 	@Observable @MainActor final class Model {
 		let session: RadarrSession
+		let edits: MovieEdits
 		private let generation: UUID
 		private let defaults: UserDefaults
 		private let key: String
@@ -26,6 +27,7 @@ extension Movies {
 
 		init(session: RadarrSession, defaults: UserDefaults) {
 			self.session = session
+			edits = session.edits
 			generation = session.generation
 			self.defaults = defaults
 			let key = MovieChoices.key(session.installationID)
@@ -33,6 +35,15 @@ extension Movies {
 			choices =
 				defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(MovieChoices.self, from: $0) }
 				?? MovieChoices()
+			edits.observe(self)
+		}
+
+		func apply(_ movie: MovieSummary) {
+			guard let index = movies?.firstIndex(where: { $0.id == movie.id }) else { return }
+			// An older in-flight library read must not undo the edit.
+			request = nil
+			movies?[index] = movie
+			revision = UUID()
 		}
 
 		func refresh() async {

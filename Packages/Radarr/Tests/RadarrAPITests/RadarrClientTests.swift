@@ -70,6 +70,75 @@ private func client(_ spy: Spy) throws -> RadarrClient {
 	}
 }
 
+@Suite struct MovieMonitoringClientTests {
+	@Test func unmonitorOnlyTouchesTheMovieAndKeepsTheFile() async throws {
+		let fresh = #"{"id":9,"monitored":true,"minimumAvailability":"inCinemas","movieFileId":31,"tags":[7]}"#
+		let spy = Spy { request in
+			let url = try #require(request.url)
+			let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+			let edited = fresh.replacingOccurrences(of: "true", with: "false")
+			return (Data((request.httpMethod == "GET" ? fresh : "[\(edited)]").utf8), response)
+		}
+		let result = try await client(spy).updateMovie(9, change: .monitored(false))
+		#expect(result.summary.monitored == false)
+		#expect(result.summary.movieFileId == 31)
+		#expect(result.summary.minimumAvailability == "inCinemas")
+		let requests = await spy.requests
+		#expect(requests.map(\.httpMethod) == ["GET", "PUT"])
+		#expect(requests.first?.url?.path.hasSuffix("/api/v3/movie/9") == true)
+		let put = try #require(requests.last)
+		#expect(put.url?.path.hasSuffix("/api/v3/movie/editor") == true)
+		#expect(put.url?.query == nil)
+		let payload = try JSONSerialization.jsonObject(with: #require(put.httpBody)) as? NSDictionary
+		#expect(payload == ["movieIds": [9], "monitored": false] as NSDictionary)
+	}
+
+	@Test func sameFileKeepsConcurrentQualityAndMetadataCorrections() async throws {
+		let spy = Spy { request in
+			let url = try #require(request.url)
+			let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+			let fresh = #"""
+				{"id":9,"monitored":true,"movieFileId":31,"movieFile":{
+				"quality":{"quality":{"name":"HDTV"}},"edition":"Extended","mediaInfo":{"videoCodec":"AVC"},
+				"customFormats":[{"name":"HDR"}],"customFormatScore":75}}
+				"""#
+			let edited = #"""
+				[{"id":9,"monitored":false,"movieFileId":31,"movieFile":{
+				"quality":{"quality":{"name":"Bluray"}},"edition":null,"mediaInfo":{"videoCodec":"HEVC"},
+				"customFormats":[],"customFormatScore":0}}]
+				"""#
+			return (Data((request.httpMethod == "GET" ? fresh : edited).utf8), response)
+		}
+		let result = try await client(spy).updateMovie(9, change: .monitored(false))
+		let file = try #require(result.metadata.movieFile)
+		#expect(file.quality?.quality?.name == "Bluray")
+		#expect(file.edition == nil)
+		#expect(file.mediaInfo?.videoCodec == "HEVC")
+		#expect(file.customFormats?.first?.name == "HDR")
+		#expect(file.customFormatScore == 75)
+	}
+
+	@Test func replacementFileDoesNotInheritPreviousFormats() async throws {
+		let spy = Spy { request in
+			let url = try #require(request.url)
+			let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+			let fresh = #"{"id":9,"monitored":true,"movieFileId":31,"movieFile":{"customFormatScore":75}}"#
+			let edited = #"[{"id":9,"monitored":false,"movieFileId":32,"movieFile":{"size":1024}}]"#
+			return (Data((request.httpMethod == "GET" ? fresh : edited).utf8), response)
+		}
+		let result = try await client(spy).updateMovie(9, change: .monitored(false))
+		#expect(result.summary.movieFileId == 32)
+		#expect(result.metadata.movieFile?.size == 1024)
+		#expect(result.metadata.movieFile?.customFormatScore == nil)
+	}
+
+	@Test func alreadyAppliedChangeSkipsWrite() async throws {
+		let spy = Spy(Data(#"{"id":9,"monitored":false}"#.utf8))
+		_ = try await client(spy).updateMovie(9, change: .monitored(false))
+		#expect(await spy.requests.map(\.httpMethod) == ["GET"])
+	}
+}
+
 @Suite struct CommandClientTests {
 	@Test func submitsOnlyExplicitSelectionAndReadsByID() async throws {
 		let body = #"{"name":"MoviesSearch","id":42,"status":"queued","body":{"movieIds":[9,3]}}"#
