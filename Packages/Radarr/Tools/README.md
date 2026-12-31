@@ -235,3 +235,17 @@ parameters, response types and any embedded examples. Check affected controllers
 at the same revision. Only after review, replace the affected files byte for byte,
 update the matching `PINS` entry in `check_contract.py` and the provenance
 above, adjust affected mappings and tests, then rerun both offline commands.
+
+## Cross-feature safety checks
+
+Use synthetic transports, not a live installation. The contract checks above do
+not exercise concurrent UI actions. Run the iPhone test plan and inspect these
+RadarrUITests suites before changing mutation coordination:
+
+- `QueueTests` and `SharedQueueActivityTests`: hold a queue action at credential
+  lookup, invalidate activity from another screen, then check for zero stale
+  writes. A competing action must not submit the same pending release twice.
+- `ImportInspectionTests` and `MovieRemovalTests`: check both operation orders for
+  a shared movie or overlapping source. A lost reply is not permission to retry.
+- `MovieMaintenanceTests`: discard a rename preview if disk evidence changes
+  before the response returns, even if no live update arrived.
