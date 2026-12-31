@@ -92,6 +92,7 @@ struct CollectionSnapshot: Sendable {
 	}
 
 	struct RefreshScope: Sendable {
+		var rootPaths = Set<Data>()
 		var profiles = Set<Int>()
 		var tags = Set<Int>()
 	}
@@ -108,8 +109,10 @@ struct CollectionSnapshot: Sendable {
 			guard let monitored = changes?.monitored ?? item.monitored else { return nil }
 			guard monitored else { continue }
 			guard (changes?.searchOnAdd ?? item.searchOnAdd) != nil,
+				let path = changes?.rootFolderPath ?? item.rootFolderPath,
 				let profile = changes?.qualityProfileId ?? item.qualityProfileId, let tags = item.tags,
 				membersKnown(item, seen: &seen) else { return nil }
+			scope.rootPaths.insert(Data(path.utf8))
 			scope.profiles.insert(profile)
 			scope.tags.formUnion(tags)
 		}
