@@ -29,7 +29,8 @@ extension MovieQueue {
 		private let generation: UUID
 		private let pageSize: Int
 		private var request: UUID?
-		private var searchRevision: UUID?
+		private var loadedRevision: RadarrSession.ActivityRevision?
+		private var pendingActivity: UUID?
 		private(set) var items: [QueueItem]?
 		private(set) var nextPage: Int?
 		private(set) var failedPage: Int?
@@ -52,19 +53,44 @@ extension MovieQueue {
 			self.pageSize = pageSize
 		}
 
-		var needsSearchRefresh: Bool { searchRevision != session.commands.refreshID }
+		var needsSearchRefresh: Bool {
+			loadedRevision?.commands != session.commands.refreshID
+				|| loadedRevision?.localActivity != session.historyChanges.activityRevision
+		}
+
+		var activityItems: [QueueItem]? {
+			guard current, !reviewing, !loading, failedPage == nil, pendingActivity == nil,
+				loadedRevision == session.activityRevision else { return nil }
+			return items
+		}
+
+		// Invalidate synchronously, before the writer starts its concurrent read-back.
+		func invalidateActivity() {
+			pendingActivity = UUID()
+			request = nil
+			failedPage = 1
+		}
+
+		func finishReview() async {
+			reviewing = false
+			if pendingActivity != nil || needsSearchRefresh { await load() }
+		}
 
 		func refreshAfterSearch() async {
-			guard needsSearchRefresh else { return }
+			guard !reviewing, needsSearchRefresh else { return }
 			await load()
 		}
 
 		func load(page: Int = 1) async {
 			guard current, !reviewing,
-				page == 1 || (page == nextPage && !needsSearchRefresh) else { return }
+				page == 1 || (page == nextPage && !needsSearchRefresh && pendingActivity == nil)
+			else {
+				if current, reviewing, page == 1 { invalidateActivity() }
+				return
+			}
 			session.historyChanges.queue = self
 			let token = UUID()
-			let revision = session.commands.refreshID
+			let revision = session.activityRevision
 			request = token
 			defer { if request == token { request = nil } }
 			var rebuilding = false
@@ -111,44 +137,47 @@ extension MovieQueue {
 				}
 				nextPage = more ? page + 1 : nil
 				items = rows
-				if page == 1 { searchRevision = revision }
+				if page == 1 { loadedRevision = revision }
 				// A partial refresh cannot establish that the inspected download disappeared.
-				if let selected {
-					selectedItem = rows.first { $0.id == selected } ?? (more ? selectedItem : nil)
-				}
+				if let selected { selectedItem = rows.first { $0.id == selected } ?? (more ? selectedItem : nil) }
 				failedPage = nil
+				pendingActivity = nil
 				problem = nil
 			} catch {
 				guard request == token, generation == session.generation, !Task.isCancelled else { return }
-				failedPage = rebuilding ? 1 : page
-				if page == 1 { searchRevision = revision }
-				if let failure = error as? RadarrError, failure == .http(404) || failure == .http(405) {
-					problem = .unsupported
-				} else {
-					problem = ConnectionForm.Model.Problem(error)
-				}
+				recordFailure(error, page: rebuilding ? 1 : page, revision: page == 1 ? revision : nil)
 			}
+		}
+
+		private func recordFailure(_ error: any Error, page: Int, revision: RadarrSession.ActivityRevision?) {
+			failedPage = page
+			if let revision { loadedRevision = revision }
+			if let failure = error as? RadarrError, failure == .http(404) || failure == .http(405) {
+				problem = .unsupported
+			} else {
+				problem = ConnectionForm.Model.Problem(error)
+			}
+		}
+
+		var actionIsCurrent: Bool {
+			current && reviewing && pendingActivity == nil && loadedRevision == session.activityRevision
 		}
 
 		// GET by ID isn't implemented. Ask for a single coherent snapshot rather than
 		// inferring absence from a partial list or stitching together shifting pages.
-		func actionSnapshot() async throws -> [Int: QueueItem] {
+		func actionSnapshot() async throws -> [Int: QueueItem]? {
 			guard generation == session.generation, reviewing, !loading else { throw CancellationError() }
 			// A cancelled or failed reconciliation must leave a retry affordance after dismissal.
 			failedPage = 1
 			let size = max(items?.count ?? 0, pageSize)
-			let rows = try await session.withClient { client in
-				var page = try await client.queue(page: 1, pageSize: size)
-				if page.totalRecords > size, page.totalRecords <= 10_000 {
-					page = try await client.queue(page: 1, pageSize: page.totalRecords)
-				}
-				// QueueController resolves tracked entries by download ID, not just queue ID.
-				let downloads = page.records.compactMap(\.downloadId).filter { !$0.isEmpty }
-				guard page.records.count == page.totalRecords, Set(downloads).count == downloads.count,
-					Set(page.records.map(\.id)).count == page.records.count else { throw RadarrError.invalidResponse }
-				return page.records
-			}
+			let activity = pendingActivity
+			let revision = session.activityRevision
+			let rows = try await session.withClient { try await $0.queueSnapshot(size: size) }
 			guard current else { throw CancellationError() }
+			// A superseded snapshot can neither authorize a write nor establish its outcome.
+			guard activity == pendingActivity, revision == session.activityRevision else { return nil }
+			pendingActivity = nil
+			loadedRevision = revision
 			items = rows
 			nextPage = nil
 			failedPage = nil

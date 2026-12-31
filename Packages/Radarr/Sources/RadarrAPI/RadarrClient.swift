@@ -13,6 +13,7 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 	private let base: URL
 	private let apiKey: @Sendable () async throws -> String
 	private let transport: any RadarrTransport
+	package var authorizeWrite: (@MainActor @Sendable () -> Bool)?
 
 	public var description: String { "RadarrClient(redacted)" }
 
@@ -139,10 +140,7 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 		return value
 	}
 
-	private func request(
-		_ url: URL, accept: String, limit: Int? = nil, method: Method = .get, body: Data? = nil,
-		expectedStatuses: Set<Int>? = nil
-	) async throws -> Data {
+	private func credential() async throws -> String {
 		try Task.checkCancellation()
 		let key: String
 		do { key = try await apiKey() } catch {
@@ -151,6 +149,22 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 		}
 		try Task.checkCancellation()
 		guard !key.isEmpty, key.utf8.allSatisfy({ (33...126).contains($0) }) else { throw RadarrError.invalidKey }
+		return key
+	}
+
+	// Check and hand off in the same actor turn, after credential resolution. Only errors
+	// from the transport itself can represent a write with an unknown outcome.
+	@MainActor private func dispatchWrite(_ request: URLRequest) async throws -> (Data, URLResponse) {
+		try Task.checkCancellation()
+		guard authorizeWrite?() != false else { throw CancellationError() }
+		do { return try await transport.send(request) } catch { throw RadarrWriteError.uncertain }
+	}
+
+	private func request(
+		_ url: URL, accept: String, limit: Int? = nil, method: Method = .get, body: Data? = nil,
+		expectedStatuses: Set<Int>? = nil
+	) async throws -> Data {
+		let key = try await credential()
 		var request = URLRequest(url: url)
 		request.httpMethod = method.rawValue
 		if let body {
@@ -162,19 +176,8 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 		let data: Data
 		let response: URLResponse
 		try Task.checkCancellation()
-		do {
-			if let limit {
-				(data, response) = try await transport.send(request, limit: limit)
-			} else {
-				(data, response) = try await transport.send(request)
-			}
-		} catch {
-			if method != .get { throw RadarrWriteError.uncertain }
-			try Self.checkCancellation(error)
-			if (error as? URLError)?.code == .dataLengthExceedsMaximum { throw RadarrError.invalidResponse }
-			throw RadarrError.transport
-		}
 		if method != .get {
+			(data, response) = try await dispatchWrite(request)
 			// Preserve an authoritative reply even if the caller cancelled after dispatch.
 			do {
 				let validated = try Self.validate(data, response: response, url: url, binary: false)
@@ -188,6 +191,17 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 				default: throw RadarrWriteError.uncertain
 				}
 			}
+		}
+		do {
+			if let limit {
+				(data, response) = try await transport.send(request, limit: limit)
+			} else {
+				(data, response) = try await transport.send(request)
+			}
+		} catch {
+			try Self.checkCancellation(error)
+			if (error as? URLError)?.code == .dataLengthExceedsMaximum { throw RadarrError.invalidResponse }
+			throw RadarrError.transport
 		}
 		try Task.checkCancellation()
 		if let limit, data.count > limit { throw RadarrError.invalidResponse }

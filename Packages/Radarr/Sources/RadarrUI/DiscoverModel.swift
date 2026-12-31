@@ -86,9 +86,9 @@ extension Discover {
 				guard current, !Task.isCancelled else { return }
 				picks = rows
 				results = results.filter { $0.value == .failed }
+				// Feed flags describe picks, not the outcome of a possibly newer write.
 				for pick in rows where pick.existing || pick.excluded {
-					if pick.existing, session.additions[pick.id] == .uncertain { session.additions[pick.id] = nil }
-					if pick.excluded, session.exclusions[pick.id] == .uncertain { session.exclusions[pick.id] = nil }
+					guard session.additions[pick.id] == nil, session.exclusions[pick.id] == nil else { continue }
 					record(pick.existing ? .owned : .excluded, for: pick.id)
 				}
 				restorePending()
@@ -115,14 +115,26 @@ extension Discover {
 			if outcome == .owned || outcome == .excluded { selected.removeAll { $0.id == id } }
 		}
 
-		func submit(_ action: Action, settings: MovieAdd.Model? = nil) async {
-			guard ready, !Task.isCancelled else { return }
+		// Snapshot the editable form synchronously at the tap, before scheduling any work.
+		func confirm(_ action: Action, settings: MovieAdd.Model? = nil) -> (@MainActor () async -> Void)? {
+			guard ready, let review, review.action == action, review.movies == actionable else { return nil }
+			let snapshot: MovieAdd.Model?
 			if action == .add {
-				guard let settings, settings.session === session, settings.settingsReady,
-					settings.monitor != .movieAndCollection else { return }
+				guard let settings, settings.session === session,
+					let copy = settings.forSelection(settings.movie) else { return nil }
+				snapshot = copy
+			} else {
+				snapshot = nil
 			}
-			let batch = actionable
-			guard let review, review.action == action, review.movies == batch else { return }
+			return { await self.perform(review, settings: snapshot) }
+		}
+
+		func submit(_ action: Action, settings: MovieAdd.Model? = nil) async {
+			await confirm(action, settings: settings)?()
+		}
+
+		private func perform(_ review: Review, settings: MovieAdd.Model?) async {
+			guard ready, !Task.isCancelled, self.review?.id == review.id, review.movies == actionable else { return }
 			busy = true
 			problem = nil
 			defer {
@@ -130,9 +142,9 @@ extension Discover {
 				if self.review?.id == review.id { self.review = nil }
 			}
 			do {
-				for movie in batch {
+				for movie in review.movies {
 					guard current, !Task.isCancelled else { return }
-					let outcome = switch action {
+					let outcome = switch review.action {
 					case .exclude: try await exclude(movie)
 					case .add: try await add(movie, settings: settings)
 					}
@@ -165,7 +177,8 @@ extension Discover {
 			let id = movie.id
 			guard session.exclusions[id] == nil, session.additions[id] == nil else { return .failed }
 			session.exclusions[id] = .submitting
-			defer { if current, session.exclusions[id] == .submitting { session.exclusions[id] = nil } }
+			var ownsSubmission = true
+			defer { if current, ownsSubmission, session.exclusions[id] == .submitting { session.exclusions[id] = nil } }
 			let excluded = try await session.withClient { try await $0.excludedMovieIDs().contains(id) }
 			try Task.checkCancellation()
 			guard current else { return .failed }
@@ -177,14 +190,35 @@ extension Discover {
 				return .excluded
 			} catch {
 				guard current else { return .failed }
-				if error is RadarrWriteError { session.exclusions[id] = .uncertain }
-				let confirmed = try? await session.withClient { try await $0.excludedMovieIDs().contains(id) }
-				if current, confirmed == true {
-					session.exclusions[id] = nil
-					return .excluded
+				if error is RadarrWriteError {
+					ownsSubmission = false
+					session.exclusions[id] = .uncertain
 				}
+				if await confirmExclusion(id) { return .excluded }
 				return unresolved(id) ? .uncertain : .failed
 			}
+		}
+
+		// A second model can resolve and replace an uncertain reservation during a GET.
+		// The dictionaries have no attempt IDs, so discard evidence on any intervening
+		// mutation of the relevant table, even if its final value compares equal.
+		@MainActor private final class ReservationCheck {
+			private(set) var valid = true
+
+			init(tracking read: () -> Void) {
+				withObservationTracking(read) { [weak self] in
+					guard let self else { return }
+					MainActor.assumeIsolated { self.valid = false }
+				}
+			}
+		}
+
+		private func confirmExclusion(_ id: Int) async -> Bool {
+			let check = ReservationCheck { _ = session.exclusions[id] }
+			let found = try? await session.withClient { try await $0.excludedMovieIDs().contains(id) }
+			guard current, !Task.isCancelled, check.valid, found == true else { return false }
+			session.exclusions[id] = nil
+			return true
 		}
 
 		func checkPending() async {
@@ -194,14 +228,11 @@ extension Discover {
 			for id in results.compactMap({ $0.value == .uncertain ? $0.key : nil }) {
 				guard current, !Task.isCancelled else { return }
 				if session.exclusions[id] == .uncertain {
-					let found = try? await session.withClient { try await $0.excludedMovieIDs().contains(id) }
-					if current, found == true {
-						session.exclusions[id] = nil
-						record(.excluded, for: id)
-					}
-				} else {
+					if await confirmExclusion(id) { record(.excluded, for: id) }
+				} else if session.additions[id] == .uncertain {
+					let check = ReservationCheck { _ = session.additions[id] }
 					let saved = try? await session.withClient { try await $0.libraryMovie(tmdbId: id) }
-					if current, saved != nil {
+					if current, !Task.isCancelled, check.valid, saved != nil {
 						session.additions[id] = nil
 						record(.owned, for: id)
 					}

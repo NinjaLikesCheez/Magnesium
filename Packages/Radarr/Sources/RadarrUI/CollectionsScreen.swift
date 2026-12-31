@@ -7,7 +7,7 @@ struct CollectionsScreen: View {
 	let name: String
 	@State private var selecting = false
 	@State private var selected = Set<Int>()
-	@State private var reviewing = false
+	@State private var reviewing: Model.RefreshReview?
 
 	var body: some View {
 		let store = session.collections
@@ -25,7 +25,7 @@ struct CollectionsScreen: View {
 				}
 			}
 			if let snapshot = store.snapshot {
-				refresh(snapshot)
+				refresh
 				if snapshot.items.isEmpty {
 					ContentUnavailableView("No collections", systemImage: "film.stack")
 				} else {
@@ -73,24 +73,29 @@ struct CollectionsScreen: View {
 		}.font(.subheadline).accessibilityElement(children: .combine)
 	}
 
-	@ViewBuilder private func refresh(_ snapshot: CollectionSnapshot) -> some View {
+	private var refresh: some View {
 		let commands = session.commands
-		Section {
+		let store = session.collections
+		return Section {
 			if let job = commands.jobs[.refreshCollections] {
 				Text(job.refreshLabel)
 				if job.state == .vanished || job.state == .unavailable {
 					Button("Check Status") { Task { await commands.reconcile(job) } }
 				}
 				if job.canDismiss { Button("Dismiss Status") { commands.dismiss(job) } }
-			} else if reviewing {
-				CollectionEffects(name: name, snapshot: snapshot, plan: nil)
+			} else if store.checkingRefresh {
+				ProgressView("Checking collection changes…")
+			} else if let approval = reviewing {
+				CollectionEffects(name: name, snapshot: approval.snapshot, plan: nil)
 				Button("Refresh All Collections") {
-					reviewing = false
-					Task { await commands.submit(.refreshCollections) }
+					reviewing = nil
+					Task { await store.refresh(approval) }
 				}.disabled(!session.collections.canChangeCollections)
-				Button("Cancel", role: .cancel) { reviewing = false }
+				Button("Cancel", role: .cancel) { reviewing = nil }
 			} else {
-				Button("Review Collection Refresh", systemImage: "arrow.clockwise") { reviewing = true }
+				Button("Review Collection Refresh", systemImage: "arrow.clockwise") {
+					reviewing = store.reviewRefresh()
+				}.disabled(!store.canChangeCollections)
 			}
 		}
 	}
