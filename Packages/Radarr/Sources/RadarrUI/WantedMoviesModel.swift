@@ -19,6 +19,7 @@ extension WantedMovies {
 		private let generation: UUID
 		private let pageSize: Int
 		private var request: UUID?
+		private var searchRevision: UUID?
 		private var targets: [Int: String]?
 		private(set) var movies: [MovieSummary]?
 		private(set) var nextPage: Int?
@@ -37,6 +38,7 @@ extension WantedMovies {
 				guard filter != oldValue else { return }
 				request = nil
 				movies = nil
+				searchRevision = nil
 				nextPage = nil
 				failedPage = nil
 				problem = nil
@@ -52,6 +54,16 @@ extension WantedMovies {
 		}
 
 		var libraryScope: SearchScope { .entireList(filter.source) }
+		var librarySearch: AutomaticSearch? {
+			guard generation == session.generation else { return nil }
+			return AutomaticSearch(libraryScope, commands: session.commands)
+		}
+
+		var selectedSearch: AutomaticSearch? {
+			guard let selectionScope, let movies else { return nil }
+			return AutomaticSearch(selectionScope, commands: session.commands, movies: movies)
+		}
+
 		var selectionScope: SearchScope? {
 			guard !selection.isEmpty, generation == session.generation, let movies else { return nil }
 			let ids = movies.map(\.id).filter(selection.contains)
@@ -67,11 +79,17 @@ extension WantedMovies {
 			movie.qualityProfileId.flatMap { targets?[$0] }
 		}
 
+		func refreshAfterSearch() async {
+			guard searchRevision != session.commands.refreshID else { return }
+			await load()
+		}
+
 		func load(page: Int = 1) async {
 			guard generation == session.generation, !Task.isCancelled,
-				page == 1 || (page == nextPage && !loading)
+				page == 1 || (page == nextPage && !loading && searchRevision == session.commands.refreshID)
 			else { return }
 			let token = UUID()
+			let revision = session.commands.refreshID
 			request = token
 			defer { if request == token { request = nil } }
 			var rebuilding = false
@@ -110,6 +128,7 @@ extension WantedMovies {
 					number += 1
 				}
 				movies = rows
+				if page == 1 { searchRevision = revision }
 				nextPage = more ? page + 1 : nil
 				if !more { selection.formIntersection(indices.keys) }
 				failedPage = nil
@@ -121,6 +140,7 @@ extension WantedMovies {
 			} catch {
 				guard current(token), !(error is CancellationError) else { return }
 				failedPage = rebuilding ? 1 : page
+				if page == 1 { searchRevision = revision }
 				switch error as? RadarrError {
 				case .http(404), .http(405): problem = .unsupported
 				default: problem = ConnectionForm.Model.Problem(error)

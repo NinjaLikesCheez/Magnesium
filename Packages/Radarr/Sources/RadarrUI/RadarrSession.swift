@@ -89,9 +89,9 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 
 	private func apply(_ record: Connection?, storage: Storage = .ready) {
 		additions.removeAll()
-		exclusions.removeAll()
 		collections.invalidate()
 		collections = CollectionsScreen.Model(session: self)
+		exclusions.removeAll()
 		rootFolders.invalidate()
 		rootFolders = RootFolders.Model(session: self)
 		commands.invalidate()

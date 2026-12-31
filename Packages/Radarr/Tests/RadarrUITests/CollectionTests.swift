@@ -208,6 +208,7 @@ private actor FranchiseTransport: RadarrTransport {
 		await jobs.submit(.refreshCollections)
 		await jobs.submit(.refreshCollections)
 		let job = try #require(jobs.jobs[.refreshCollections])
+		#expect(jobs.searchJobs.isEmpty)
 		await jobs.reconcile(job)
 		#expect(jobs.refreshID != before)
 		#expect(await transport.commands == 1)

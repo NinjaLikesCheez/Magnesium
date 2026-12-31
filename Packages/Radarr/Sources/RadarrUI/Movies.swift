@@ -84,6 +84,7 @@ struct Movies: View {
 					Label("Find a Movie", systemImage: "magnifyingglass.circle")
 				}
 			}
+			SearchJobsButton(commands: model.session.commands)
 			if model.isStale {
 				Button("Showing cached movies. Retry", systemImage: "exclamationmark.triangle") { retry = UUID() }
 			}

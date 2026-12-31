@@ -86,9 +86,13 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 		try await write(.put, path, query, body, expectedStatuses: expectedStatus.map { [$0] })
 	}
 
-	// The bulk collection editor returns a resource array with 202 on Radarr 6 and 200 on Radarr 7.
-	func putBulkCollections<Body: Encodable & Sendable>(_ body: Body) async throws -> [MovieCollection] {
-		try await write(.put, "collection", [], body, expectedStatuses: [200, 202])
+	// Bulk editors return resource arrays with 202 on Radarr 6 and 200 on Radarr 7.
+	enum BulkEditor: String { case movies = "movie/editor", collections = "collection" }
+
+	func putBulk<Body: Encodable & Sendable, Resource: Decodable & Sendable>(
+		_ editor: BulkEditor, body: Body
+	) async throws -> [Resource] {
+		try await write(.put, editor.rawValue, [], body, expectedStatuses: [200, 202])
 	}
 
 	func delete(_ path: String, query: [URLQueryItem] = [], expectedStatus: Int? = nil) async throws {
@@ -100,7 +104,7 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 	private enum Method: String { case get = "GET", post = "POST", put = "PUT", delete = "DELETE" }
 
 	private func write<Body: Encodable, Value: Decodable>(
-		_ method: Method, _ path: String, _ query: [URLQueryItem], _ body: Body, expectedStatuses: Set<Int>?
+		_ method: Method, _ path: String, _ query: [URLQueryItem], _ body: Body, expectedStatuses: Set<Int>? = nil
 	) async throws -> Value {
 		guard let json = try? JSONEncoder().encode(body) else { throw RadarrError.validation }
 		let data = try await request(endpoint(path, query: query), accept: "application/json", method: method, body: json,

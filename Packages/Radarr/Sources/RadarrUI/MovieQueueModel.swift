@@ -29,6 +29,7 @@ extension MovieQueue {
 		private let generation: UUID
 		private let pageSize: Int
 		private var request: UUID?
+		private var searchRevision: UUID?
 		private(set) var items: [QueueItem]?
 		private(set) var nextPage: Int?
 		private(set) var failedPage: Int?
@@ -49,9 +50,18 @@ extension MovieQueue {
 			self.pageSize = pageSize
 		}
 
+		var needsSearchRefresh: Bool { searchRevision != session.commands.refreshID }
+
+		func refreshAfterSearch() async {
+			guard needsSearchRefresh else { return }
+			await load()
+		}
+
 		func load(page: Int = 1) async {
-			guard !Task.isCancelled, generation == session.generation, page == 1 || page == nextPage else { return }
+			guard !Task.isCancelled, generation == session.generation,
+				page == 1 || (page == nextPage && !needsSearchRefresh) else { return }
 			let token = UUID()
+			let revision = session.commands.refreshID
 			request = token
 			defer { if request == token { request = nil } }
 			var rebuilding = false
@@ -98,6 +108,7 @@ extension MovieQueue {
 				}
 				nextPage = more ? page + 1 : nil
 				items = rows
+				if page == 1 { searchRevision = revision }
 				// A partial refresh cannot establish that the inspected download disappeared.
 				if let selected {
 					selectedItem = rows.first { $0.id == selected } ?? (more ? selectedItem : nil)
@@ -107,6 +118,7 @@ extension MovieQueue {
 			} catch {
 				guard request == token, generation == session.generation, !Task.isCancelled else { return }
 				failedPage = rebuilding ? 1 : page
+				if page == 1 { searchRevision = revision }
 				if let failure = error as? RadarrError, failure == .http(404) || failure == .http(405) {
 					problem = .unsupported
 				} else {
