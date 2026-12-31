@@ -21,16 +21,22 @@ import RadarrAPI
 	var problem: ConnectionForm.Model.Problem?
 	var mode = ReviewedImport.Mode.copy
 	var edits: [ImportEdit] { didSet { invalidate() } }
-	var current: Bool { preview.reviewSnapshot == snapshot }
+	var current: Bool { preview.confirmation(during: confirmingActivity) == snapshot }
 	var selected: [ImportEdit] { edits.filter(\.included) }
 	var duplicateMovie: Bool {
 		let ids = selected.map(\.movieId).filter { $0 > 0 }
 		return Set(ids).count != ids.count
 	}
+	private var replacementPaths: [String] {
+		selected.compactMap { edit in
+			previous[edit.movieId]?.path.map { String(decoding: $0, as: UTF8.self) }
+		}
+	}
 	private var reservation: ImportSourceReservation {
 		let target = snapshot.target
 		return ImportSourceReservation(
-			downloadID: target.downloadClientId, paths: [target.path] + selected.map { $0.item.path })
+			downloadID: target.downloadClientId,
+			paths: [target.path] + selected.map { $0.item.path } + replacementPaths)
 	}
 	private var distinctSources: Bool {
 		var seen: [ImportSourceReservation] = []
@@ -50,7 +56,7 @@ import RadarrAPI
 		guard canCheck, reviewedDisk == currentDisk else { return nil }
 		return ReviewedImport(
 			revision: revision, target: snapshot.target, mode: mode, edits: selected,
-			rows: results, previous: previous.mapValues(\.id))
+			rows: results, previous: previous.mapValues(\.id), replacementPaths: replacementPaths)
 	}
 
 	init?(_ preview: ImportInspection.Model) {
@@ -148,7 +154,7 @@ import RadarrAPI
 		busy = true
 		defer { busy = false }
 		let token = revision
-		confirmingActivity = preview.session.activityRevision
+		confirmingActivity = snapshot.activity
 		defer { confirmingActivity = nil }
 		do {
 			let source = preview.source
@@ -174,8 +180,14 @@ import RadarrAPI
 			let rows = try await preview.session.withClient { [selected] in
 				try await $0.reprocess(selected, options: options)
 			}
-			guard current, token == revision, mode == review.mode, !Task.isCancelled else { return }
-			guard let activity = confirmingActivity, activity == preview.session.activityRevision, rows == results,
+			guard token == revision, mode == review.mode, !Task.isCancelled else { return }
+			guard let activity = confirmingActivity, activity == preview.session.activityRevision else {
+				invalidate()
+				if preview.current { problem = ConnectionForm.Model.Problem(RadarrError.invalidResponse) }
+				return
+			}
+			guard current else { return }
+			guard rows == results,
 				targetsAvailable, reviewedDisk == currentDisk else { throw RadarrError.invalidResponse }
 			invalidate()
 			await preview.submit(review, matching: snapshot, activity: activity)

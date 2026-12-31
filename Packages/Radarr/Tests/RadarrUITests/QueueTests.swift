@@ -681,3 +681,66 @@ extension QueueTests {
 		#expect(await transport.writes.count == 1)
 	}
 }
+
+private actor DownloadConflictTransport: RadarrTransport {
+	private(set) var writes: [String] = []
+
+	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+		let url = try #require(request.url)
+		if url.lastPathComponent == "status" { return try await Probe().send(request) }
+		let body: String
+		switch (request.httpMethod, url.lastPathComponent) {
+		case ("GET", "history"):
+			body = """
+				{"page":1,"pageSize":2,"totalRecords":1,"records":[
+				{"id":9,"movieId":7,"movie":{"id":7},"downloadId":"ABC","eventType":"grabbed"}]}
+				"""
+		case ("GET", "queue"):
+			body = """
+				{"page":1,"pageSize":2,"totalRecords":1,"records":[
+				{"id":3,"movieId":7,"status":"paused","downloadId":"abc"}]}
+				"""
+		default:
+			writes.append(url.path)
+			body = "{}"
+		}
+		let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+		return (Data(body.utf8), response)
+	}
+}
+
+extension QueueTests {
+	@Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+	func sameDownloadExcludesCompetingWriteDuringCredentials(historyFirst: Bool) async throws {
+		let spy = DownloadConflictTransport()
+		let queue = try await model(spy)
+		let history = MovieHistory.Model(session: queue.session, pageSize: 2)
+		await queue.load()
+		await history.load()
+		let event = try #require(history.items?.first)
+		try #require(history.canMark(event.id))
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let action = QueueAction.remove(.init(block: .block))
+		let tick = ManualTick()
+		queue.session.mutationCredentialWait = { await tick.wait() }
+		let first = Task {
+			defer { tick.ticks.continuation.finish() }
+			if historyFirst { await history.markFailed(event) } else { await review.confirm(action, selection: [3]) }
+		}
+		let gate = try await tick.next()
+		queue.session.mutationCredentialWait = nil
+		if historyFirst {
+			await review.confirm(action, selection: [3])
+			#expect(review.results == [3: .busy])
+		} else {
+			#expect(!history.canMark(event.id))
+			await history.markFailed(event)
+			#expect(history.outcome(event.id) == nil)
+		}
+		#expect(await spy.writes.isEmpty)
+		gate.resume()
+		await first.value
+		let endpoint = historyFirst ? "history/failed/9" : "queue/3"
+		#expect(await spy.writes == ["/movies/api/v3/\(endpoint)"])
+	}
+}
