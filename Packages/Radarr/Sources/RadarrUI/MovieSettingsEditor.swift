@@ -39,10 +39,9 @@ struct MovieSettingsEditor: View {
 			} else if let settings {
 				SettingsFields(settings: settings) { review in
 					Task {
-						await edits.submit(review)
-						if session.edits === edits, edits.problems[id] == nil, !edits.saving.contains(id) { dismiss() }
+						if await edits.submit(review), session.edits === edits { dismiss() }
 					}
-				}
+				}.disabled(!edits.canEdit(id))
 			} else {
 				ProgressView("Loading settings…")
 			}

@@ -39,6 +39,7 @@ struct BulkMovieEditor: View {
 				} else {
 					Section {
 						Button(draft.move ? "Save and Move Files" : "Save Changes") { save(review) }
+							.disabled(!review.entries.allSatisfy { library.edits.canEdit($0.id) })
 						Button("Back to Editing") { self.review = nil }
 					}
 				}

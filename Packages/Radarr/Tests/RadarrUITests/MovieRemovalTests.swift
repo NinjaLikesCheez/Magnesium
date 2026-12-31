@@ -234,6 +234,11 @@ private actor RemovalTransport: RadarrTransport {
 		#expect(list.movies?.map(\.id) == [8])
 		#expect(removed.removed && removed.movie.value == nil)
 		#expect(survivor.movie.value?.summary.id == 8)
+		#expect(!survivor.edits.canEdit(8))
+		#expect(other.edits.canEdit(8))
+		await survivor.edits.save(8, change: .monitored(false))
+		model.dismissResult()
+		#expect(survivor.edits.canEdit(8))
 		#expect(other.selected == 7 && other.movies?.count == 2)
 		#expect(other.edits.removal == nil)
 		let expected = ["GET movie", "GET 7", "GET 8", "GET movie", "DELETE editor", "GET movie", "GET paged"]

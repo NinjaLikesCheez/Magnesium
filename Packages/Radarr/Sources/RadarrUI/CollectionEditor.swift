@@ -43,6 +43,11 @@ struct CollectionEditor: View {
 					if let review {
 						Section("Review Changes") {
 							CollectionEffects(name: name, snapshot: review.snapshot, plan: review.plan)
+							if let monitor = review.plan.changes.monitorMovies {
+								let movies = review.existingMovies
+								Text(monitor ? "Start monitoring: \(movies.count)" : "Stop monitoring: \(movies.count)").font(.headline)
+								ForEach(movies, id: \.self) { Text($0) }
+							}
 							Button("Save Policy") { save(review, to: store) }
 							Button("Keep Editing") { self.review = nil }
 						}
@@ -52,7 +57,7 @@ struct CollectionEditor: View {
 						}
 						let targets = plan.targets(in: snapshot)
 						if !targets.complete { Text(CollectionsScreen.Model.Problem.incomplete.subtitle) }
-						Button("Review Changes") { review = store.review(plan, in: snapshot) }
+						Button("Review Changes") { review = store.review(plan, in: snapshot, options: options) }
 							.disabled(!targets.complete || !options.permits(plan) || plan.matches(snapshot, targets: targets))
 					}
 				}.disabled(!store.canChangeCollections)
@@ -69,7 +74,7 @@ struct CollectionEditor: View {
 			problem = nil
 			optionsFailed = false
 			do {
-				let loaded = try await session.withClient { try await CollectionOptions.read($0) }
+				let loaded = try await store.loadOptions()
 				if !Task.isCancelled { options = loaded }
 			} catch {
 				if !Task.isCancelled {
@@ -93,6 +98,10 @@ struct CollectionEditor: View {
 				dismiss()
 			} else {
 				review = nil
+				if store.problem == .optionsChanged {
+					options = nil
+					retry = UUID()
+				}
 			}
 		}
 	}
@@ -113,7 +122,7 @@ struct CollectionEditor: View {
 			}
 			Picker("Quality Profile", selection: $changes.qualityProfileId) {
 				Text(bulk ? "Unchanged" : "Choose").tag(nil as Int?)
-				ForEach(options.choices.profiles) { Text($0.name).tag($0.id) }
+				ForEach(options.profiles) { Text($0.value.name).tag($0.id) }
 			}
 		}
 		if bulk {
@@ -123,9 +132,9 @@ struct CollectionEditor: View {
 			}
 		} else {
 			Section("Tags") {
-				if options.choices.tags.isEmpty { Text("No tags configured") }
-				ForEach(options.choices.tags) { tag in
-					Toggle(tag.label, isOn: Binding(get: { changes.tags?.contains(tag.id) == true }, set: { enabled in
+				if options.tags.isEmpty { Text("No tags configured") }
+				ForEach(options.tags) { tag in
+					Toggle(tag.value.label, isOn: Binding(get: { changes.tags?.contains(tag.id) == true }, set: { enabled in
 						if enabled { changes.tags?.insert(tag.id) } else { changes.tags?.remove(tag.id) }
 					}))
 				}
@@ -156,15 +165,12 @@ struct CollectionEffects: View {
 			Text("Radarr will refresh all collections, including those outside your selection.")
 			Text("Radarr may remove collections no longer on TMDB and their policies. It won’t delete movie files.")
 		}
-		if let monitor = plan?.changes.monitorMovies {
-			Text(monitor ? "Monitor existing movies in the selection." : "Stop monitoring existing movies in the selection.")
-		}
 		Text("Monitored collections can add movies in cinemas or released. Existing files won’t move.")
 		Text("Search on Add can start downloads.")
 		Text("Possible additions: \(candidates.count)").font(.headline)
 		ForEach(candidates) { movie in
 			VStack(alignment: .leading) {
-				Text(movie.title)
+				Text("\(movie.title) · TMDB \(movie.id)")
 				Text(movie.search.map { $0 ? "Add and search" : "Add only" } ?? "Search setting unknown")
 					.font(.subheadline).foregroundStyle(.secondary)
 			}.accessibilityElement(children: .combine)

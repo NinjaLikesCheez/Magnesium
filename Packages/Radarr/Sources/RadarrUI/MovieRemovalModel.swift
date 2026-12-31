@@ -66,6 +66,7 @@ extension MovieRemoval {
 		var ready: Bool {
 			guard current, sourceIsCurrent(), let edits, let session = edits.session,
 				edits.removal == nil || edits.removal === self, edits.saving.isDisjoint(with: selection),
+				!selection.contains(where: { session.commands.blocksMovieEdit(for: $0) }),
 				selection.allSatisfy({ edits.pending[$0] == nil && (!deleteFiles || !edits.locationUnverified($0)) }),
 				!selection.isEmpty, selected.count == selection.count, tmdbIDs.count == selection.count, !missingDeletionPath
 			else { return false }
@@ -125,6 +126,8 @@ extension MovieRemoval {
 				return
 			}
 			guard current else { return }
+			// Even an unsuccessful library read cannot rule out a partial deletion.
+			for id in pending.ids { edits.invalidateDisk(id) }
 			rows = rows.filter { pending.ids.contains($0.id) }
 			submitted = pending
 			await reconcile(session, request: pending)
