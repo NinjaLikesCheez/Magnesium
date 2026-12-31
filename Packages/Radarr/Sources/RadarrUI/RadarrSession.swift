@@ -1,0 +1,216 @@
+import Common
+import Foundation
+import Observation
+import RadarrAPI
+import Security
+
+// A single Keychain update commits the address, credential and cache namespace together.
+private struct Connection: Codable, Sendable, CustomStringConvertible {
+	let address: String
+	let secret: String
+	let generation: UUID
+	var description: String { "Radarr connection (redacted)" }
+}
+
+@Observable @MainActor final class RadarrSession {
+	let installationID: UUID
+	private let store: any Keychain
+	private let transport: (any RadarrTransport)?
+	private var connection: Connection?
+	private(set) var generation = UUID()
+	private enum Storage { case ready, locked, malformed, removalFailed, removed }
+	private var storage = Storage.locked
+	var locked: Bool { storage == .locked || storage == .removalFailed }
+	var malformed: Bool { storage == .malformed }
+	fileprivate var canVerify: Bool { storage == .ready }
+	@ObservationIgnored private var cancellations: [UUID: () -> Void] = [:]
+
+	var isConfigured: Bool { connection != nil }
+	var address: String { connection?.address ?? "" }
+
+	init(installationID: UUID, store: any Keychain = SystemKeychain(), transport: (any RadarrTransport)? = nil) {
+		self.installationID = installationID
+		self.store = store
+		self.transport = transport
+		restore()
+	}
+
+	static func preferenceKey(_ name: String, installationID: UUID) -> String {
+		"Radarr.\(installationID.uuidString).\(name)"
+	}
+
+	private static func query(_ id: UUID) -> KeychainQuery {
+		KeychainQuery(class: kSecClassGenericPassword as String, service: "Magnesium.Radarr", account: id.uuidString)
+	}
+
+	func restore() {
+		guard locked else { return }
+		do {
+			if let data = try store.data(for: Self.query(installationID)) {
+				guard let record = try? PropertyListDecoder().decode(Connection.self, from: data) else {
+					storage = .malformed
+					return
+				}
+				connection = record
+				// A failed removal must never reauthorize clients from the previous generation.
+				if storage != .removalFailed { generation = record.generation }
+			}
+			storage = .ready
+		} catch { return }  // Keep the retry state, including any previous removal failure.
+	}
+
+	/// Host cleanup can run even when the installation has never been opened.
+	static func removeCredentials(installationID: UUID, store: any Keychain) throws {
+		try store.removeData(for: query(installationID))
+	}
+
+	fileprivate func replace(with record: Connection?) throws {
+		if let record {
+			try store.set(PropertyListEncoder().encode(record), for: Self.query(installationID))
+		} else {
+			try Self.removeCredentials(installationID: installationID, store: store)
+		}
+		apply(record)
+	}
+
+	func invalidateForRemoval(removed: Bool) {
+		apply(nil, storage: removed ? .removed : .removalFailed)
+	}
+
+	private func apply(_ record: Connection?, storage: Storage = .ready) {
+		self.storage = storage
+		for cancel in cancellations.values { cancel() }
+		cancellations.removeAll()
+		connection = record
+		generation = record?.generation ?? UUID()
+	}
+
+	/// Only reuse a saved key at its original endpoint. Never copy it into editable form state.
+	fileprivate func candidate(address: String, secret: String) throws -> Connection {
+		if secret.isEmpty {
+			guard let connection, connection.address == address else { throw RadarrError.invalidKey }
+			return Connection(address: address, secret: connection.secret, generation: UUID())
+		}
+		return Connection(address: address, secret: secret, generation: UUID())
+	}
+
+	func withClient<Value: Sendable>(
+		_ operation: @escaping @Sendable (RadarrClient) async throws -> Value
+	) async throws -> Value {
+		guard let connection else { throw RadarrError.invalidKey }
+		return try await perform(connection, operation)
+	}
+
+	fileprivate func perform<Value: Sendable>(
+		_ record: Connection, _ operation: @escaping @Sendable (RadarrClient) async throws -> Value
+	) async throws -> Value {
+		try Task.checkCancellation()
+		guard let url = URL(string: record.address, encodingInvalidCharacters: false) else { throw RadarrError.invalidURL }
+		let revision = generation
+		let client = try RadarrClient(
+			baseURL: url,
+			apiKey: { [weak self] in
+				guard await self?.generation == revision else { throw CancellationError() }
+				return record.secret
+			}, transport: transport)
+		let id = UUID()
+		let task = Task { try await operation(client) }
+		cancellations[id] = { task.cancel() }
+		defer { cancellations[id] = nil }
+		let result = await withTaskCancellationHandler {
+			await task.result
+		} onCancel: {
+			task.cancel()
+		}
+		guard revision == generation, !Task.isCancelled else { throw CancellationError() }
+		return try result.get()
+	}
+}
+
+extension ConnectionForm {
+	@Observable @MainActor final class Model {
+		let session: RadarrSession
+		var address: String { didSet { invalidate() } }
+		var secret = "" { didSet { invalidate() } }
+		var problem: Problem?
+		private(set) var version: String?
+		private(set) var attempt: UUID?
+		private var verified: Connection?
+		private var revision: UUID
+
+		init(session: RadarrSession) {
+			self.session = session
+			address = session.address
+			revision = session.generation
+		}
+
+		func invalidate() {
+			verified = nil
+			version = nil
+			attempt = nil
+			problem = nil
+		}
+
+		func beginTest() {
+			invalidate()
+			guard session.canVerify, revision == session.generation else { return }
+			attempt = UUID()
+		}
+
+		func test(_ token: UUID) async {
+			guard attempt == token else { return }
+			defer { if attempt == token { attempt = nil } }
+			guard !Task.isCancelled, revision == session.generation else { return }
+			do {
+				let candidate = try session.candidate(address: address, secret: secret)
+				let status = try await session.perform(candidate) { try await $0.systemStatus() }
+				guard attempt == token, !Task.isCancelled, revision == session.generation else { return }
+				guard status.appName == "Radarr" else {
+					problem = .service
+					return
+				}
+				// Only display a numeric Radarr 7 build, never untrusted status text.
+				let parts = status.version.split(separator: ".", omittingEmptySubsequences: false)
+				guard parts.count == 4, parts.first == "7",
+					parts.allSatisfy({ part in
+						(1...10).contains(part.count) && part.utf8.allSatisfy { (48...57).contains($0) }
+					})
+				else {
+					problem = .unsupported
+					return
+				}
+				verified = candidate
+				version = status.version
+			} catch {
+				guard attempt == token, !Task.isCancelled, revision == session.generation else { return }
+				problem = error is CancellationError ? .offline : Problem(error)
+			}
+		}
+
+		func save() -> Bool {
+			guard let verified else { return false }
+			return commit(verified)
+		}
+
+		func forget() -> Bool {
+			guard session.isConfigured || session.malformed else { return false }
+			return commit(nil)
+		}
+
+		private func commit(_ record: Connection?) -> Bool {
+			guard session.canVerify || (session.malformed && record == nil), revision == session.generation else {
+				return false
+			}
+			do {
+				try session.replace(with: record)
+				revision = session.generation
+				address = session.address
+				secret = ""
+				return true
+			} catch {
+				problem = .storage
+				return false
+			}
+		}
+	}
+}

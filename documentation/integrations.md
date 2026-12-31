@@ -21,7 +21,13 @@ On a fresh install, choose an integration. The grid button on each root screen s
 
 [LunaSea's module list](https://github.com/jagandeepbrar/lunasea/blob/master/lunasea/lib/modules.dart) and [profiles](https://github.com/jagandeepbrar/lunasea/blob/master/lunasea/lib/database/models/profile.dart) separate feature availability from individual server details. [Helmarr](https://apps.apple.com/us/app/helmarr/id1638624921) offers customizable navigation. [Ruddarr](https://apps.apple.com/us/app/ruddarr/id6476240130) supports switching instances. Magnesium uses one ordered switcher so every installation stays accessible even with several servers of the same kind.
 
-Radarr, Lidarr and Prowlarr are previews with empty API targets. [LunaSea's wider feature set](https://github.com/jagandeepbrar/lunasea/blob/master/lunasea/README.md) suggests separate work for Usenet clients, indexer search, Tautulli, Wake on LAN, profiles, configuration backup and notifications. A future dashboard or shared calendar can aggregate data by installation ID without embedding another feature's navigation stack.
+Lidarr and Prowlarr are previews with empty API targets. [LunaSea's wider feature set](https://github.com/jagandeepbrar/lunasea/blob/master/lunasea/README.md) suggests separate work for Usenet clients, indexer search, Tautulli, Wake on LAN, profiles, configuration backup and notifications. A future dashboard or shared calendar can aggregate data by installation ID without embedding another feature's navigation stack.
+
+## Radarr connections
+
+Existing `radarr` previews retain their installation IDs and open setup. The root and the host's settings stack share one session per installation. Test the connection before saving it. **Forget Connection** removes the local address and API key but keeps the installation and tab preferences. Removing the integration also clears those preferences. If Keychain cleanup fails, the installation stays available for retry. Neither action modifies Radarr.
+
+Movies is the first tab. Add a `RadarrTab` case only with a working destination. The tab editor appears when there is more than one choice.
 
 ## Integration artwork
 

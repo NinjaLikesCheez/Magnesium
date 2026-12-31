@@ -26,8 +26,9 @@ PACKAGES = test_modules()
 # propagate production changes back to lower layers.
 DEPENDENTS = {
     "Common": {"CommonUI", "TorrentCore", "Magnesium"},
-    "CommonUI": {"SonarrUI", "TorrentUI"},
-    "MagnesiumModule": {"SonarrUI", "TorrentUI", "Magnesium"},
+    "CommonUI": {"RadarrUI", "SonarrUI", "TorrentUI"},
+    "MagnesiumModule": {"RadarrUI", "SonarrUI", "TorrentUI", "Magnesium"},
+    "RadarrAPI": {"RadarrUI"},
     "SonarrAPI": {"SonarrUI"},
     "TorrentCore": {"TorrentMapping", "TorrentPreferences", "TorrentSession"},
     "TorrentMapping": {"TorrentSession"},

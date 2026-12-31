@@ -1,8 +1,77 @@
+import Common
 import MagnesiumModule
 import SwiftUI
 
 extension ModuleDefinition {
-	public static var radarr: Self {
-		.preview(id: "radarr", title: "Radarr", icon: Image("RadarrLogo", bundle: .module), summary: "Movies")
+	public static var radarr: Self { radarr(defaults: .standard) }
+
+	public static func radarr(defaults: UserDefaults) -> Self {
+		radarr(defaults: defaults, store: SystemKeychain())
+	}
+
+	static func radarr(
+		defaults: UserDefaults, store: any Keychain,
+		makeSession: @escaping @MainActor (UUID, any Keychain) -> RadarrSession = {
+			RadarrSession(installationID: $0, store: $1)
+		}
+	) -> Self {
+		// Cleanup also runs for unopened installations. Don't start a session just to remove one.
+		var invalidations: [UUID: @MainActor (Bool) -> Void] = [:]
+		return Self(
+			id: "radarr", title: "Radarr", icon: Image("RadarrLogo", bundle: .module), summary: "Movies",
+			allowsMultiple: true,
+			cleanup: { id in
+				do {
+					try RadarrSession.removeCredentials(installationID: id, store: store)
+				} catch {
+					invalidations[id]?(false)
+					throw error
+				}
+				invalidations.removeValue(forKey: id)?(true)
+				defaults.removeObject(forKey: TabLayout.key(id))
+			},
+			make: { id in
+				let session = makeSession(id, store)
+				invalidations[id] = { [weak session] removed in session?.invalidateForRemoval(removed: removed) }
+				return RadarrModule(session: session, defaults: defaults)
+			})
+	}
+}
+
+struct RadarrModule: MagnesiumFeatureModule {
+	enum Destination { case setup, tabs }
+	let session: RadarrSession
+	let defaults: UserDefaults
+	var destination: Destination { session.isConfigured ? .tabs : .setup }
+
+	func root(name: String, menu: AnyView) -> some View {
+		Group {
+			switch destination {
+			case .setup:
+				ModuleStack(menu: menu) { ConnectionForm(session: session, name: name) }
+			case .tabs:
+				RadarrTabs(session: session, name: name, menu: menu, defaults: defaults)
+			}
+		}
+		.id(session.generation)
+	}
+
+	var settings: some View { ConnectionSettings(session: session, defaults: defaults) }
+}
+
+private struct ConnectionSettings: View {
+	@Environment(\.dismiss) private var dismiss
+	@Environment(IntegrationStore.self) private var integrations
+	let session: RadarrSession
+	let defaults: UserDefaults
+
+	var body: some View {
+		let name = integrations.installed.first { $0.id == session.installationID }?.name ?? "Radarr"
+		ConnectionForm(session: session, name: name) { dismiss() }
+			.toolbar {
+				if RadarrTab.allCases.count > 1 {
+					NavigationLink("Tabs") { TabEditor(id: session.installationID, defaults: defaults) }
+				}
+			}
 	}
 }

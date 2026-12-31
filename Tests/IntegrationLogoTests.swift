@@ -11,6 +11,8 @@ import Testing
 	let defaults = try #require(UserDefaults(suiteName: suite))
 	defer { defaults.removePersistentDomain(forName: suite) }
 	let catalog = IntegrationStore.live(defaults: defaults).available
+	let movies = try #require(catalog.first { $0.id == "radarr" })
+	#expect(!movies.isPreview && movies.allowsMultiple)
 
 	// A missing package resource renders as an empty image, even when SwiftUI reserves its frame.
 	let empty = try #require(ImageRenderer(content: Color.clear.frame(width: 32, height: 32)).uiImage?.pngData())

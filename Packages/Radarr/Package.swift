@@ -8,14 +8,18 @@ let package = Package(
 		.library(name: "RadarrAPI", targets: ["RadarrAPI"]),
 		.library(name: "RadarrUI", targets: ["RadarrUI"]),
 	],
-	dependencies: [.package(path: "../MagnesiumModule")],
+	dependencies: [.package(path: "../MagnesiumModule"), .package(path: "../Common")],
 	targets: [
 		.target(name: "RadarrAPI"),
 		.testTarget(name: "RadarrAPITests", dependencies: ["RadarrAPI"]),
 		.target(
 			name: "RadarrUI",
-			dependencies: ["MagnesiumModule", "RadarrAPI"],
+			dependencies: [
+				"MagnesiumModule", "RadarrAPI", "Common",
+				.product(name: "CommonUI", package: "Common"),
+			],
 			resources: [.process("Resources")]
 		),
+		.testTarget(name: "RadarrUITests", dependencies: ["RadarrUI", "Common", "RadarrAPI", "MagnesiumModule"]),
 	]
 )

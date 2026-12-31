@@ -18,6 +18,7 @@ class SelectionTests(unittest.TestCase):
             schemes = {row["package"]: row["scheme"] for row in result["packages"]}
             self.assertEqual(schemes["Common"], "Common-Package")
             self.assertEqual(schemes["MagnesiumModule"], "MagnesiumModule")
+            self.assertEqual(schemes["Radarr"], "Radarr-Package")
             self.assertEqual(schemes["Sonarr"], "Sonarr-Package")
             self.assertEqual(schemes["Torrent"], "Torrent-Package")
             self.assertTrue(all(row["flags"] == "" for row in result["packages"]))
@@ -36,6 +37,11 @@ class SelectionTests(unittest.TestCase):
     def test_ui_only(self):
         self.assert_targets(["Packages/Torrent/Sources/TorrentUI/Settings.swift"], "TorrentUI")
 
+    def test_radarr_sources(self):
+        self.assert_targets(["Packages/Radarr/Sources/RadarrAPI/RadarrClient.swift"], "RadarrAPI", "RadarrUI")
+        self.assert_targets(["Packages/Radarr/Sources/RadarrUI/Module.swift"], "RadarrUI", app=True)
+        self.assert_targets(["Packages/Radarr/Sources/RadarrUI/RadarrTabs.swift"], "RadarrUI")
+
     def test_sonarr_sources(self):
         self.assert_targets(["Packages/Sonarr/Sources/SonarrAPI/Client.swift"], "SonarrAPI", "SonarrUI")
         self.assert_targets(["Packages/Sonarr/Sources/SonarrUI/Schedule.swift"], "SonarrUI")
@@ -51,10 +57,12 @@ class SelectionTests(unittest.TestCase):
             self.assert_targets(["Packages/Torrent/" + path], *PACKAGES["Torrent"], build=False)
 
     def test_shared_sources(self):
-        self.assert_targets(["Packages/Common/Sources/CommonUI/Panel.swift"], "CommonUI", "SonarrUI", "TorrentUI")
-        self.assert_targets(["Packages/MagnesiumModule/Package.swift"], "MagnesiumModule", "SonarrUI", "TorrentUI", app=True)
+        self.assert_targets(["Packages/Common/Sources/CommonUI/Panel.swift"],
+                            "CommonUI", "RadarrUI", "SonarrUI", "TorrentUI")
+        self.assert_targets(["Packages/MagnesiumModule/Package.swift"],
+                            "MagnesiumModule", "RadarrUI", "SonarrUI", "TorrentUI", app=True)
         self.assert_targets(["Packages/Common/Sources/Common/Formatters.swift"],
-                            "Common", "CommonUI", "SonarrUI", *PACKAGES["Torrent"], app=True)
+                            "Common", "CommonUI", "RadarrUI", "SonarrUI", *PACKAGES["Torrent"], app=True)
 
     def test_multiple_changes_and_overlapping_consumers(self):
         self.assert_targets([
