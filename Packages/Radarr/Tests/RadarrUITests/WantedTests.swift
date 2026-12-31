@@ -77,6 +77,25 @@ private actor WantedTransport: RadarrTransport {
 		return WantedMovies.Model(session: session, pageSize: 2)
 	}
 
+	@Test func selectingEveryLoadedRowNeverBroadensToLibrary() async throws {
+		let wanted = try await model(WantedTransport([first]))
+		wanted.filter.monitored = false
+		await wanted.load()
+		#expect(wanted.selectedSearch == nil)
+		wanted.toggleSelection(9)
+		wanted.toggleSelection(4)
+		let selected = try #require(wanted.selectedSearch)
+		#expect(selected.request == .moviesSearch([4, 9]))
+		#expect(wanted.librarySearch?.request == .missingMoviesSearch)
+		wanted.filter.source = .cutoff
+		#expect(wanted.selectedSearch == nil)
+		#expect(wanted.librarySearch?.request == .cutoffUnmetMoviesSearch)
+		try #require(ConnectionForm.Model(session: wanted.session).forget())
+		#expect(wanted.librarySearch == nil)
+		await selected.confirm()
+		#expect(wanted.session.commands.jobs.isEmpty)
+	}
+
 	@Test func pagingRetryAndImportKeepNavigationSeparateFromSelection() async throws {
 		let last = #"{"page":2,"pageSize":2,"totalRecords":3,"records":[{"id":2}]}"#
 		let wanted = try await model(WantedTransport([first, nil, last, empty]))

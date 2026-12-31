@@ -39,6 +39,7 @@ struct MovieDetail: View {
 			}
 		} else {
 			content
+				.toolbar { SearchJobsButton(commands: session.commands) }
 				#if os(iOS)
 					.toolbar(.hidden, for: .tabBar)
 				#endif
@@ -76,6 +77,9 @@ struct MovieDetail: View {
 				)
 			} content: {
 				status(model.movie, name: "Movie")
+				if let search = model.search {
+					SearchAction(search: search, title: "Automatic Search")
+				}
 				information(movie)
 				secondary
 			}

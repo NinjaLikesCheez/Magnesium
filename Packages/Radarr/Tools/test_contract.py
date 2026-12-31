@@ -26,6 +26,20 @@ def rows(name):
 
 
 class ContractShapes:
+    def test_collection_contract(self):
+        spec = json.loads(self.spec.read_bytes())
+        paths = spec["paths"]
+        schemas = spec["components"]["schemas"]
+        collection = ref("CollectionResource")
+        self.assert_operation(spec, "put", "collection", self.bulk_collection_responses, "CollectionUpdateResource")
+        self.assert_operation(spec, "put", "collection/{id}", self.collection_responses, "CollectionResource")
+        for suffix, expected in (("", rows("CollectionResource")), ("/{id}", collection)):
+            reply = paths["/api/v3/collection" + suffix]["get"]["responses"]["200"]
+            self.assertEqual(reply["content"]["application/json"]["schema"], expected)
+        shared = {"monitored", "qualityProfileId", "searchOnAdd", "rootFolderPath", "minimumAvailability"}
+        self.assertEqual(set(schemas["CollectionUpdateResource"]["properties"]), shared | {"monitorMovies", "collectionIds"})
+        self.assertTrue(shared | {"tags", "movies", "tmdbId", "id"} <= schemas["CollectionResource"]["properties"].keys())
+
     def assert_operation(self, spec, method, route, responses, body=None, query=None):
         op = spec["paths"]["/api/v3/" + route][method]
         params = op.get("parameters", [])
@@ -141,20 +155,6 @@ class ContractShapes:
         self.assertIn("delay", schemas["QueueStatus"]["enum"])
         self.assertIn("importBlocked", schemas["TrackedDownloadState"]["enum"])
 
-    def test_collection_contract(self):
-        spec = json.loads(self.spec.read_bytes())
-        paths = spec["paths"]
-        schemas = spec["components"]["schemas"]
-        collection = ref("CollectionResource")
-        self.assert_operation(spec, "put", "collection", self.bulk_collection_responses, "CollectionUpdateResource")
-        self.assert_operation(spec, "put", "collection/{id}", self.collection_responses, "CollectionResource")
-        for suffix, expected in (("", rows("CollectionResource")), ("/{id}", collection)):
-            reply = paths["/api/v3/collection" + suffix]["get"]["responses"]["200"]
-            self.assertEqual(reply["content"]["application/json"]["schema"], expected)
-        shared = {"monitored", "qualityProfileId", "searchOnAdd", "rootFolderPath", "minimumAvailability"}
-        self.assertEqual(set(schemas["CollectionUpdateResource"]["properties"]), shared | {"monitorMovies", "collectionIds"})
-        self.assertTrue(shared | {"tags", "movies", "tmdbId", "id"} <= schemas["CollectionResource"]["properties"].keys())
-
     def test_movie_add_contract(self):
         spec = json.loads(self.spec.read_bytes())
         schemas = spec["components"]["schemas"]
@@ -237,10 +237,11 @@ class Radarr6Tests(ContractShapes, unittest.TestCase):
     # in controller code, or establish which responses a running server will send.
     create_status = "200"
     filter_update_status = "200"
-    not_found = {}
-    editor_responses = {"200": None}
+    release_responses = {"200": None}
     bulk_collection_responses = {"200": None}
     collection_responses = {"200": ref("CollectionResource")}
+    not_found = {}
+    editor_responses = {"200": None}
     filesystem_documented = False
     credit_body_documented = False
     spec = TOOLS / "Contract/openapi-v6.json"
@@ -249,10 +250,11 @@ class Radarr6Tests(ContractShapes, unittest.TestCase):
 class Radarr7Tests(ContractShapes, unittest.TestCase):
     create_status = "201"
     filter_update_status = "202"
-    not_found = {"404": None}
-    editor_responses = {"200": rows("MovieResource"), "400": None}
+    release_responses = {"200": ref("ReleaseResource"), "404": None}
     bulk_collection_responses = {"200": rows("CollectionResource")}
     collection_responses = {"202": ref("CollectionResource"), "404": None}
+    not_found = {"404": None}
+    editor_responses = {"200": rows("MovieResource"), "400": None}
     filesystem_documented = True
     credit_body_documented = True
     spec = SPEC

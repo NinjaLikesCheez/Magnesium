@@ -318,6 +318,7 @@ private extension CollectionsScreen.Model {
 		await store.refresh(approval)
 		await transport.restorePolicyFixture()
 		let job = try #require(jobs.jobs[.refreshCollections])
+		#expect(jobs.searchJobs.isEmpty)
 		await jobs.reconcile(job)
 		#expect(jobs.refreshID != before)
 		#expect(await transport.commands == 1)

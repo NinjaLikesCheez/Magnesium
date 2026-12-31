@@ -141,7 +141,7 @@ extension RadarrClient {
 				guard saved.id == single.id, saved.tmdbId == single.tmdbId else { throw RadarrWriteError.uncertain }
 			} else {
 				guard body.tags == nil else { throw RadarrError.validation }
-				let saved = try await putBulkCollections(body)
+				let saved: [MovieCollection] = try await putBulk(.collections, body: body)
 				guard saved.count == items.count, items.allSatisfy({ item in
 					saved.contains { $0.id == item.id && $0.tmdbId == item.tmdbId }
 				}) else { throw RadarrWriteError.uncertain }

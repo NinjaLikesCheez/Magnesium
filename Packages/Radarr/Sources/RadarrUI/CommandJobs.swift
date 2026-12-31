@@ -11,6 +11,7 @@ struct CommandJob: Identifiable, Equatable {
 
 	let id = UUID()
 	let request: CommandRequest
+	let movies: [String]
 	fileprivate(set) var command: RadarrCommand?
 	fileprivate(set) var state: State = .submitting
 	fileprivate(set) var cancellationAttempted = false
@@ -19,6 +20,7 @@ struct CommandJob: Identifiable, Equatable {
 	// DELETE removes the in-memory entry, but Radarr can restore the queued row on restart.
 	// Only a command resource with terminal status settles the reservation without dismissal.
 	var removedFromQueueOnly: Bool { state == .cancelled && command?.status == .queued }
+	var canCheckStatus: Bool { needsObservation || state == .vanished || removedFromQueueOnly }
 	var reservesMovies: Bool {
 		switch state {
 		case .rejected, .completed, .failed: false
@@ -47,6 +49,7 @@ struct CommandJob: Identifiable, Equatable {
 	private(set) var refreshID = UUID()
 	private var wake = UUID()
 	private var reads: [UUID: UUID] = [:]
+	var searchJobs: [CommandJob] { jobs.values.filter { $0.request != .refreshCollections } }
 	var needsObservation: Bool { jobs.values.contains(where: \.needsObservation) }
 	var observationID: UUID? { needsObservation || jobs.values.contains(where: \.removedFromQueueOnly) ? wake : nil }
 
@@ -58,10 +61,10 @@ struct CommandJob: Identifiable, Equatable {
 		reads.removeAll()
 	}
 
-	func submit(_ request: CommandRequest) async {
+	func submit(_ request: CommandRequest, movies: [String] = []) async {
 		guard let session, session.isConfigured, !Task.isCancelled, jobs[request] == nil else { return }
 		if request == .refreshCollections && !session.collections.consumeRefreshAuthorization() { return }
-		let job = CommandJob(request: request)
+		let job = CommandJob(request: request, movies: movies)
 		jobs[request] = job
 		do {
 			let command = try await session.withMutation { try await $0.submit(request) }
@@ -129,7 +132,7 @@ struct CommandJob: Identifiable, Equatable {
 
 	func reconcile(_ job: CommandJob) async {
 		guard let session, !Task.isCancelled, jobs[job.request] == job,
-			job.needsObservation || job.state == .vanished || job.removedFromQueueOnly,
+			job.canCheckStatus,
 			let id = job.command?.id else { return }
 		let token = UUID()
 		reads[job.id] = token
