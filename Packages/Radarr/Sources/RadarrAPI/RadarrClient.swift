@@ -102,6 +102,18 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 			expectedStatuses: expectedStatus.map { [$0] })
 	}
 
+	public func removeBlocklistEntries(_ ids: Set<Int>) async throws {
+		guard !ids.isEmpty, ids.allSatisfy({ $0 > 0 && Int32(exactly: $0) != nil }) else {
+			throw RadarrError.validation
+		}
+		let url = try endpoint("blocklist/bulk", query: [])
+		let body = try JSONEncoder().encode(["ids": ids.sorted()])
+		let data = try await request(url, accept: "application/json", method: .delete, body: body, expectedStatuses: [200])
+		guard (try? JSONDecoder().decode([String: String].self, from: data))?.isEmpty == true else {
+			throw RadarrWriteError.uncertain
+		}
+	}
+
 	/// HistoryController returns exactly HTTP 200 and an empty JSON object.
 	public func markFailed(historyID: Int) async throws {
 		guard historyID > 0, Int32(exactly: historyID) != nil else { throw RadarrError.validation }

@@ -163,6 +163,7 @@ extension QueueItem {
 		// Keep invalidation scoped to the connection that dispatched the write.
 		let history = queue.session.historyChanges
 		let sources = removal.sources(for: submitted)
+		let blocklist = queue.session.blocklistChanges
 		do {
 			try await queue.session.withMutation(
 				activity: activity, isCurrent: {
@@ -188,6 +189,7 @@ extension QueueItem {
 		}
 		if reply == .accepted || reply == .uncertain {
 			queue.invalidateAfterWrite(history)
+			if case .remove(let removal) = action, removal.block != .none { blocklist.revision = UUID() }
 		}
 		await reconcile()
 	}

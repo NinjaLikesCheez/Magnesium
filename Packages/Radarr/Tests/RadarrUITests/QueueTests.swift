@@ -267,15 +267,17 @@ private actor QueueTransport: RadarrTransport {
 	}
 
 	@Test(arguments: [200, 404, 405]) @MainActor
-	func historyInvalidationSurvivesFailedReadback(status: Int) async throws {
+	func blocklistInvalidationSurvivesFailedReadback(status: Int) async throws {
 		let start = page(active)
 		let transport = QueueTransport([start, start, "", nil], writeStatus: status)
 		let queue = try await model(transport)
 		await queue.load()
 		let review = QueueReview(queue: queue, rows: try #require(queue.items))
 		let history = queue.session.historyChanges.revision
+		let blocklist = queue.session.blocklistChanges.revision
 		await review.confirm(.remove(.init(block: .block)), selection: [3])
 		#expect((history != queue.session.historyChanges.revision) == (status == 200))
+		#expect((blocklist != queue.session.blocklistChanges.revision) == (status == 200))
 		#expect(await transport.writes.count == 1)
 	}
 
@@ -286,9 +288,15 @@ private actor QueueTransport: RadarrTransport {
 		await queue.load()
 		let review = QueueReview(queue: queue, rows: try #require(queue.items))
 		let history = queue.session.historyChanges.revision
+		let blocklist = queue.session.blocklistChanges.revision
 		await review.confirm(action, selection: [1])
 		#expect(review.reply == .uncertain)
 		#expect(history != queue.session.historyChanges.revision)
+		if case .grab = action {
+			#expect(blocklist == queue.session.blocklistChanges.revision)
+		} else {
+			#expect(blocklist != queue.session.blocklistChanges.revision)
+		}
 		let revised = queue.session.historyChanges.revision
 		await review.recheck()
 		#expect(revised == queue.session.historyChanges.revision)
@@ -598,6 +606,7 @@ private actor QueueTransport: RadarrTransport {
 		session.mutationCredentialWait = nil
 		#expect(editor.save())
 		let history = session.historyChanges.revision
+		let blocklist = session.blocklistChanges.revision
 		gate.resume()
 		await task.value
 		await review.recheck()
@@ -606,6 +615,7 @@ private actor QueueTransport: RadarrTransport {
 		let outcome: QueueReview.Result = afterDispatch ? .unknown : .notSent
 		#expect(review.results == [1: outcome, 2: outcome])
 		#expect(session.historyChanges.revision == history)
+		#expect(session.blocklistChanges.revision == blocklist)
 		#expect(await spy.writes.count == (afterDispatch ? 1 : 0))
 	}
 }

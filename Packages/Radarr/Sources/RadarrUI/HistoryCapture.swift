@@ -31,6 +31,7 @@
 	private actor CaptureTransport: RadarrTransport {
 		private let loseReply: Bool
 		private var failed = false
+		private var blocked = [13, 12, 11]
 		private let movie = #"{"id":7,"title":"Solar Orchard","year":2026,"monitored":true,"hasFile":false}"#
 
 		init(loseReply: Bool) { self.loseReply = loseReply }
@@ -46,6 +47,20 @@
 			case ("GET", "/api/v3/movie/7"): body = movie
 			case ("GET", "/api/v3/moviefile"), ("GET", "/api/v3/credit"), ("GET", "/api/v3/extrafile"): body = "[]"
 			case ("GET", "/api/v3/queue"): body = page([])
+			case ("GET", "/api/v3/blocklist"):
+				body = page(blocked.map(release))
+			case ("GET", "/api/v3/blocklist/movie") where url.query == "movieId=7":
+				body = "[" + blocked.filter { $0 != 12 }.map(release).joined(separator: ",") + "]"
+			case ("DELETE", "/api/v3/blocklist/bulk"):
+				guard let data = request.httpBody,
+					let ids = try JSONDecoder().decode([String: [Int]].self, from: data)["ids"]
+				else { throw URLError(.badURL) }
+				blocked.removeAll { ids.contains($0) && (!loseReply || $0 != 11) }
+				if loseReply { throw URLError(.timedOut) }
+				body = "{}"
+			case ("DELETE", let path) where path.hasPrefix("/api/v3/blocklist/"):
+				blocked.removeAll { String($0) == url.lastPathComponent }
+				body = ""
 			case ("GET", "/api/v3/history"):
 				var events = [event(9, "grabbed"), event(7, "downloadFolderImported"), event(6, "movieFileDeleted")]
 				if failed { events.insert(event(10, "downloadFailed"), at: 0) }
@@ -62,6 +77,20 @@
 			return (Data(body.utf8), response)
 		}
 
+		private func release(_ id: Int) -> String {
+			if id == 12 {
+				return """
+					{"id":12,"sourceTitle":"Harbor","date":"2026-03-11T12:15:00Z","indexer":"Atlas",
+					 "message":"Download failed"}
+					"""
+			}
+			return """
+				{"id":\(id),"movieId":7,"movie":\(movie),"sourceTitle":"Solar Orchard · \(id == 13 ? "HD" : "SD")",
+				 "date":"2026-03-\(id)T09:30:00Z","indexer":"Aurora","protocol":"usenet",
+				 "message":"\(id == 13 ? "Missing articles" : "Archive could not be unpacked")"}
+				"""
+		}
+
 		private func page(_ events: [String]) -> String {
 			"""
 			{"page":1,"pageSize":50,"totalRecords":\(events.count),"records":[\(events.joined(separator: ","))]}
@@ -76,6 +105,7 @@
 		}
 	}
 
+	#Preview("Blocklist · partial removal") { HistoryCapture(loseReply: true) }
 	#Preview("History") { HistoryCapture() }
 	#Preview("History · lost reply") { HistoryCapture(loseReply: true) }
 #endif

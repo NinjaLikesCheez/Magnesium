@@ -25,6 +25,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	var exclusions = MovieReservations()
 	private(set) var historyChanges = HistoryChanges()
 	private(set) var grabs = ReleaseGrabs()
+	private(set) var blocklistChanges = BlocklistChanges()
 	@ObservationIgnored private(set) lazy var commands = CommandJobs(session: self)
 	@ObservationIgnored private(set) lazy var collections = CollectionsScreen.Model(session: self)
 	@ObservationIgnored private(set) lazy var rootFolders = RootFolders.Model(session: self)
@@ -99,6 +100,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 		commands.invalidate()
 		historyChanges = HistoryChanges()
 		grabs = ReleaseGrabs()
+		blocklistChanges = BlocklistChanges()
 		commands = CommandJobs(session: self)
 		edits = MovieEdits(session: self)
 		self.storage = storage
