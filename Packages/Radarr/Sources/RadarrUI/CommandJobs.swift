@@ -20,6 +20,7 @@ struct CommandJob: Identifiable, Equatable {
 	// DELETE removes the in-memory entry, but Radarr can restore the queued row on restart.
 	// Only a command resource with terminal status settles the reservation without dismissal.
 	var removedFromQueueOnly: Bool { state == .cancelled && command?.status == .queued }
+	var canCheckStatus: Bool { needsObservation || state == .vanished || removedFromQueueOnly }
 	var reservesMovies: Bool {
 		switch state {
 		case .rejected, .completed, .failed: false
@@ -181,7 +182,7 @@ struct CommandJob: Identifiable, Equatable {
 
 	func reconcile(_ job: CommandJob) async {
 		guard let session, !Task.isCancelled, jobs[job.request] == job,
-			job.needsObservation || job.state == .vanished || job.removedFromQueueOnly,
+			job.canCheckStatus,
 			let id = job.command?.id else { return }
 		let token = UUID()
 		reads[job.id] = token
