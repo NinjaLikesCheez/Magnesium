@@ -134,11 +134,16 @@ extension LibraryImport {
 
 		private func refresh() async {
 			stale = true
+			let activity = session.activityRevision
 			do {
 				// Only attempts already uncertain when this read began can consume its evidence.
 				let pending = session.libraryImports.compactMapValues { session.additions.pending($0) }
 				let result = try await session.withClient { try await Inventory(client: $0) }
 				guard generation == session.generation, !Task.isCancelled else { return }
+				guard activity == session.activityRevision else {
+					problem = .changed
+					return
+				}
 				inventory = result
 				for (path, id) in lastBatch where result.mapped[path]?.tmdbId == id { confirmedIDs.insert(id) }
 				let paths = Set(rows.map(\.id))
@@ -150,7 +155,8 @@ extension LibraryImport {
 				}
 				stale = false
 			} catch {
-				if generation == session.generation, !Task.isCancelled { problem = Problem(error) }
+				guard generation == session.generation, !Task.isCancelled else { return }
+				problem = activity == session.activityRevision ? Problem(error) : .changed
 			}
 		}
 

@@ -6,6 +6,7 @@ import RadarrAPI
 	let preview: ImportInspection.Model
 	private let snapshot: ImportInspection.Model.Confirmation
 	private var revision = UUID()
+	private var confirmingActivity: RadarrSession.ActivityRevision?
 	private(set) var busy = false
 	private(set) var options: ImportOptions?
 	private(set) var results: [ImportCandidate] = []
@@ -20,7 +21,7 @@ import RadarrAPI
 	var problem: ConnectionForm.Model.Problem?
 	var mode = ReviewedImport.Mode.copy
 	var edits: [ImportEdit] { didSet { invalidate() } }
-	var current: Bool { preview.reviewSnapshot == snapshot }
+	var current: Bool { preview.confirmation(during: confirmingActivity) == snapshot }
 	var selected: [ImportEdit] { edits.filter(\.included) }
 	var duplicateMovie: Bool {
 		let ids = selected.map(\.movieId).filter { $0 > 0 }
@@ -58,6 +59,14 @@ import RadarrAPI
 		self.snapshot = snapshot
 		edits = items.map(ImportEdit.init)
 		preview.commands.track(self)
+	}
+
+	// Advance only an in-flight confirmation across this exact local write, never across an event.
+	func didRemove(
+		_ sources: [ImportSourceReservation], before: RadarrSession.ActivityRevision, after: RadarrSession.ActivityRevision
+	) {
+		guard confirmingActivity == before, !sources.contains(where: reservation.conflicts) else { return }
+		confirmingActivity = after
 	}
 
 	func invalidateIfOverlapping(_ sources: [ImportSourceReservation]) {
@@ -139,7 +148,8 @@ import RadarrAPI
 		busy = true
 		defer { busy = false }
 		let token = revision
-		let activity = snapshot.activity
+		confirmingActivity = snapshot.activity
+		defer { confirmingActivity = nil }
 		do {
 			let source = preview.source
 			let filter = preview.filterExistingFiles
@@ -165,7 +175,7 @@ import RadarrAPI
 				try await $0.reprocess(selected, options: options)
 			}
 			guard token == revision, mode == review.mode, !Task.isCancelled else { return }
-			guard activity == preview.session.activityRevision else {
+			guard let activity = confirmingActivity, activity == preview.session.activityRevision else {
 				invalidate()
 				if preview.current { problem = ConnectionForm.Model.Problem(RadarrError.invalidResponse) }
 				return
@@ -174,7 +184,7 @@ import RadarrAPI
 			guard rows == results,
 				targetsAvailable, reviewedDisk == currentDisk else { throw RadarrError.invalidResponse }
 			invalidate()
-			await preview.submit(review, matching: snapshot)
+			await preview.submit(review, matching: snapshot, activity: activity)
 		} catch {
 			invalidate()
 			report(error)

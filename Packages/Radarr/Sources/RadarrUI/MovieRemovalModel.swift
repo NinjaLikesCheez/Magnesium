@@ -177,7 +177,10 @@ extension MovieRemoval {
 			// Only the unfiltered library can establish absence. Never infer disk deletion.
 			removed = nil
 			excluded = nil
-			if let fresh = try? await session.withClient({ try await $0.movies() }), current {
+			let activity = session.activityRevision
+			let fresh = try? await session.withClient { try await $0.movies() }
+			guard current, activity == session.activityRevision, !Task.isCancelled else { return }
+			if let fresh {
 				// Destinations follow Radarr IDs, but an import list can restore a film under a new ID.
 				let known = request.ids.union(remaining.map(\.id))
 				let missing = known.subtracting(fresh.map(\.id))
@@ -188,9 +191,9 @@ extension MovieRemoval {
 				edits?.invalidateRemoved(missing, replacements: remaining.filter { !request.ids.contains($0.id) })
 			}
 			guard current, request.addImportExclusion, !Task.isCancelled else { return }
-			if let ids = try? await session.withClient({ try await $0.excludedMovieIDs() }), current {
-				excluded = ids.intersection(tmdbIDs)
-			}
+			let ids = try? await session.withClient { try await $0.excludedMovieIDs() }
+			guard current, activity == session.activityRevision, !Task.isCancelled else { return }
+			excluded = ids?.intersection(tmdbIDs)
 		}
 	}
 }
