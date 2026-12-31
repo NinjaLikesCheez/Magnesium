@@ -68,6 +68,13 @@ class ContractTests(unittest.TestCase):
                 self.assertEqual((param["in"], param["schema"]["type"]), ("query", kind))
                 if kind == "integer":
                     self.assertEqual(param["schema"]["format"], "int32")
+        self.assertEqual(response("calendar"), movies)
+        self.assertEqual(response("tag")["items"]["$ref"], "#/components/schemas/TagResource")
+        params = spec["paths"]["/api/v3/calendar"]["get"]["parameters"]
+        self.assertEqual([p["name"] for p in params], ["start", "end", "unmonitored", "tags"])
+        fields = spec["components"]["schemas"]["MovieResource"]["properties"]
+        for field in ("inCinemas", "digitalRelease", "physicalRelease"):
+            self.assertEqual(fields[field]["format"], "date-time")
         for route, resource in (
             ("moviefile", "MovieFileResource"),
             ("credit", "CreditResource"),
