@@ -47,6 +47,24 @@ public enum Wire: Codable, Sendable, Equatable {
 	public static func int(_ id: Int) -> Wire { .number(Decimal(id)) }
 }
 
+private extension Wire {
+	// Canonically equivalent strings can route to different paths on the receiving server.
+	func matchesDestination(_ other: Wire) -> Bool {
+		switch (self, other) {
+		case let (.text(left), .text(right)):
+			return left.utf8.elementsEqual(right.utf8)
+		case let (.list(left), .list(right)):
+			return left.elementsEqual(right) { $0.matchesDestination($1) }
+		case let (.map(left), .map(right)):
+			return left.count == right.count && left.allSatisfy { key, value in
+				guard let index = right.index(forKey: key) else { return false }
+				return key.utf8.elementsEqual(right[index].key.utf8) && value.matchesDestination(right[index].value)
+			}
+		default: return self == other
+		}
+	}
+}
+
 public enum ProviderType: String, CaseIterable, Sendable {
 	case indexer, downloadclient, importlist, notification, metadata
 	public var title: String {
@@ -63,7 +81,30 @@ public enum ProviderType: String, CaseIterable, Sendable {
 public struct Provider: Identifiable, Sendable, Equatable {
 	public let id = UUID()
 	public var resource: Wire
-	public init(_ value: Wire) { resource = value }
+	private let savedHeaderDestination: [Wire]?
+	public init(_ value: Wire) {
+		resource = value
+		let rows = value["fields"].items
+		let hasHeaders = rows.contains { field in
+			Self.isHeaderField(field) && ![Wire.null, .list([]), .map([:]), .text("")].contains(field["value"])
+		}
+		savedHeaderDestination = (value["id"].integer ?? 0) > 0 && hasHeaders ? Self.destination(rows) : nil
+	}
+	public static func isHeaderField(_ field: Wire) -> Bool {
+		field["type"].string.lowercased() == "keyvaluelist" || field["name"].string.lowercased().contains("header")
+	}
+	private static func destination(_ rows: [Wire]) -> [Wire] {
+		rows.filter { field in
+			let name = field["name"].string.lowercased()
+			return field["type"].string.lowercased() == "url" || name.contains("url")
+				|| ["host", "port", "usessl", "scheme", "endpoint", "path", "proxy"].contains(name)
+		}
+	}
+	public var changedHeaderDestination: Bool {
+		guard let savedHeaderDestination else { return false }
+		let current = Self.destination(resource["fields"].items)
+		return !current.elementsEqual(savedHeaderDestination, by: { $0.matchesDestination($1) })
+	}
 	public var serverID: Int? { resource["id"].integer.flatMap { $0 > 0 ? $0 : nil } }
 	public var title: String {
 		for key in ["name", "implementationName", "implementation"] where !resource[key].string.isEmpty {
@@ -84,18 +125,20 @@ public struct Provider: Identifiable, Sendable, Equatable {
 	public static func sensitive(_ field: Wire) -> Bool {
 		let name = field["name"].string.lowercased()
 		let sensitive = ["password", "apikey", "token", "secret", "passkey", "cookie", "credential"]
-		return !["", "normal", "0"].contains(field["privacy"].string.lowercased())
+		return isHeaderField(field) || !["", "normal", "0"].contains(field["privacy"].string.lowercased())
 			|| ["password", "oauth"].contains(field["type"].string.lowercased()) || sensitive.contains(where: name.contains)
 			|| field["value"].string == "********"
 	}
 	public var duplicate: Provider {
-		var draft = Provider(resource)
-		draft.resource["id"] = .int(0)
-		draft.resource["name"] = .text(title + " copy")
-		for field in fields where Self.sensitive(field) || field["hidden"].string == "hidden" {
-			draft.set(field["name"].string, .null)
+		var copy = resource
+		copy["id"] = .int(0)
+		copy["name"] = .text(title + " copy")
+		var rows = resource["fields"].items
+		for index in rows.indices where Self.sensitive(rows[index]) || rows[index]["hidden"].string == "hidden" {
+			rows[index]["value"] = .null
 		}
-		return draft
+		if !rows.isEmpty { copy["fields"] = .list(rows) }
+		return Provider(copy)
 	}
 }
 
@@ -133,6 +176,7 @@ extension Client {
 			}
 			return
 		}
+		guard !provider.changedHeaderDestination else { throw Failure.validation([]) }
 		let data = try JSONEncoder().encode(provider.resource)
 		do {
 			if operation == .test {
@@ -177,6 +221,7 @@ extension Client {
 		return try JSONDecoder().decode([ProviderTest].self, from: data)
 	}
 	public func providerOptions(_ provider: Provider, type: ProviderType, action: String) async throws -> [Wire] {
+		guard !provider.changedHeaderDestination else { throw Failure.validation([]) }
 		guard !action.isEmpty, action.allSatisfy({ $0.isLetter || $0.isNumber }),
 			provider.fields.contains(where: { $0["selectOptionsProviderAction"].string == action })
 		else { throw Failure.path }
