@@ -25,11 +25,12 @@ extension ImportInspectionTests {
 	}
 
 	private func manual(
-		_ replies: [(Int, String)], source: ImportSource = .folder("/Inbox")
+		_ replies: [(Int, String)],
+		source: ImportSource = .folder("/Inbox"), rowsOverride: String? = nil
 	) async throws -> (ManualReview, ImportSpy) {
 		let rows = DownloadScan(source)?.downloadClientId == nil ? candidates : tracked(candidates)
 		let spy = ImportSpy([
-			(200, rows), (200, #"[{"id":4,"title":"Dawn"},{"id":5,"title":"Dusk"}]"#),
+			(200, rowsOverride ?? rows), (200, #"[{"id":4,"title":"Dawn"},{"id":5,"title":"Dusk"}]"#),
 			(200, #"[{"quality":{"id":7,"name":"HD"}}]"#), (200, #"[{"id":1,"name":"English"}]"#),
 		] + replies)
 		let session = try await configured(spy)
@@ -598,5 +599,70 @@ extension ImportInspectionTests {
 		let expectedFiles = try #require(expectedBody["files"] as? NSArray)
 		#expect(command["files"] as? NSArray == expectedFiles)
 		#expect(await spy.calls.filter { $0 == "POST command" }.count == 1)
+	}
+}
+
+extension ImportInspectionTests {
+	@Test func aliasedSelectionsCannotEvenReprocess() async throws {
+		let rows = candidates.replacingOccurrences(of: "/Inbox/B", with: "/inbox//a")
+		let (model, spy) = try await manual([], rowsOverride: rows)
+		model.edits[1].movieId = 5
+		#expect(!model.canCheck)
+		await model.reprocess()
+		#expect(model.approval == nil)
+		#expect(await spy.calls.allSatisfy { $0.hasPrefix("GET ") })
+	}
+
+	@Test(arguments: ["/inbox//b", #"\\Inbox\\B"#, "/Inbox/../B", "/Inbox/B."])
+	func replacementCannotAliasSelectedSource(_ path: String) async throws {
+		let collision = existing.replacingOccurrences(of: "/Library/Old", with: path)
+		let (model, spy) = try await manual([(200, checked), (200, collision), (200, "[]")])
+		model.edits[1].movieId = 5
+		await model.reprocess()
+		#expect(model.approval == nil)
+		#expect(model.problem != nil)
+		#expect(await spy.calls.suffix(2) == ["POST manualimport", "GET moviefile"])
+	}
+
+	@Test(arguments: ["/Library/New", "/library/Café", "/Library/Cafe\u{301}", "/inbox//b"])
+	func sameFileIDCannotAuthorizeChangedPath(_ path: String) async throws {
+		let first = existing.replacingOccurrences(of: "/Library/Old", with: "/Library/Café")
+		let changed = existing.replacingOccurrences(of: "/Library/Old", with: path)
+		let (model, spy) = try await manual([
+			(200, checked), (200, first), (200, "[]"), (200, candidates), (200, changed), (200, "[]"), (200, checked),
+		])
+		model.edits[1].movieId = 5
+		await model.reprocess()
+		let review = try #require(model.approval)
+		await model.confirm(review)
+		#expect(model.approval == nil)
+		#expect(model.problem != nil)
+		#expect(await spy.calls.suffix(2) == ["GET manualimport", "GET moviefile"])
+		#expect(await !spy.calls.contains("POST command"))
+	}
+
+	@Test func activityBeforeReviewBlocksReprocessing() async throws {
+		let (model, spy) = try await manual([])
+		model.edits[1].movieId = 5
+		try #require(model.canCheck)
+		model.preview.session.recordActivity(.movie)
+		#expect(!model.canCheck)
+		await model.reprocess()
+		#expect(model.approval == nil)
+		#expect(await spy.calls.allSatisfy { $0.hasPrefix("GET ") })
+	}
+
+	@Test(arguments: [RadarrEvent.movie, .queue])
+	func activityBeforeConfirmRevokesManualApproval(_ event: RadarrEvent) async throws {
+		let (model, approval, spy) = try await reviewedDownload([])
+		let before = await spy.calls
+		model.preview.session.recordActivity(event)
+		#expect(!model.current)
+		#expect(model.approval == nil)
+		#expect(ManualReview(model.preview) == nil)
+		await model.confirm(approval)
+		await model.reprocess()
+		#expect(await spy.calls == before)
+		#expect(await !spy.calls.contains("POST command"))
 	}
 }

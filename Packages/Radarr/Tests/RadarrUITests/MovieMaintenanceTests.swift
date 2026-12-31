@@ -125,6 +125,42 @@ private actor MaintenanceServer: RadarrTransport {
 		#expect(session.commands.searchJobs.isEmpty)
 	}
 
+	@Test(arguments: [CommandRequest.refreshMovie(7), .rescanMovie(7)], [false, true])
+	func maintenanceReservesMovieAndExpiresDisk(_ request: CommandRequest, loseReply: Bool) async throws {
+		let server = MaintenanceServer(loseReply ? .timeout : .normal)
+		let session = try await configured(server)
+		let detail = MovieDetail.Model(id: 7, session: session)
+		await detail.loadMovie()
+		let removal = try #require(MovieRemoval.Model(detail: detail))
+		removal.review()
+		try #require(removal.pending != nil)
+		let summary = try #require(detail.movie.value?.summary)
+		let generation = session.generation
+		let context = try await session.withClient {
+			try await $0.bulkMovies([7: summary], generation: generation, moving: true)
+		}
+		var draft = BulkMovieEdit.Draft()
+		draft.root = 2
+		draft.move = true
+		let bulk = try context.review(draft)
+		let move = try #require(bulk.entries.first)
+		let before = session.edits.diskRevisions[7]
+		await session.commands.submit(request)
+		#expect(session.commands.jobs[request]?.state == (loseReply ? .submissionUncertain : .queued))
+		#expect(session.edits.diskRevisions[7] != before)
+		#expect(session.edits.diskRevisions[8] == nil)
+		#expect(session.edits.canEdit(8))
+		#expect(!session.edits.canEdit(7))
+		#expect(!removal.ready)
+		let count = await server.requests
+		await removal.confirm()
+		let saved = await session.edits.submit(move)
+		let result = await session.edits.submitBulk(bulk)
+		#expect(!saved)
+		#expect(!result.submitted)
+		#expect(await server.requests == count)
+	}
+
 	@Test(arguments: [MaintenanceServer.Scenario.unchanged, .collision, .changed, .moved])
 	private func unsafePreviewNeverWrites(_ scenario: MaintenanceServer.Scenario) async throws {
 		let server = MaintenanceServer(scenario)
@@ -140,6 +176,7 @@ private actor MaintenanceServer: RadarrTransport {
 			await model.submit(.renameFile(review))
 			#expect(model.preview == nil)
 			#expect(model.job?.state == .rejected(.validation))
+			#expect(session.edits.diskRevisions[7] == nil)
 		}
 		#expect(await server.submissions.isEmpty)
 	}
@@ -315,13 +352,16 @@ private actor MaintenanceServer: RadarrTransport {
 		await model.submit(request)
 		let job = try #require(model.job)
 		if scenario == .normal || scenario == .skipped {
+			let disk = try #require(session.edits.diskRevisions[7])
 			#expect(job.state == .queued)
 			let revision = session.commands.refreshID
 			await session.commands.reconcile(job)
+			#expect(session.edits.diskRevisions[7] != disk)
 			#expect(model.job?.state == (scenario == .normal ? .failed : .completed))
 			#expect(session.commands.refreshID != revision)
 		} else {
 			#expect(job.state == .submissionUncertain)
+			#expect(session.edits.diskRevisions[7] != nil)
 			#expect(!session.edits.canEdit(7))
 		}
 		await model.check()

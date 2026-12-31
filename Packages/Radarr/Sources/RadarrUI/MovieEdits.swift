@@ -103,7 +103,9 @@ import RadarrAPI
 		defer { saving.remove(id) }
 		problems[id] = nil
 		do {
-			let result = try await session.withMutation { try await $0.updateMovie(id, change: change) }
+			let result = try await session.withMutation(activity: session.activityRevision) {
+				try await $0.updateMovie(id, change: change)
+			}
 			guard session.edits === self else { return }
 			apply(result)
 		} catch let conflict as MovieEditConflict {
@@ -144,15 +146,34 @@ import RadarrAPI
 		}
 	}
 
+	// Reserve both trees before the first suspension and through uncertain readback.
+	func overlapsMove(_ source: ImportSourceReservation) -> Bool {
+		pending.values.contains { entry in
+			entry.draft.move && source.conflicts(with: .init(downloadID: nil, paths: [entry.original.path, entry.path]))
+		}
+	}
+
+	private func allowsMove(_ entry: MovieSettings.Review) -> Bool {
+		guard entry.draft.move else { return true }
+		guard let session else { return false }
+		let trees = ImportSourceReservation(downloadID: nil, paths: [entry.original.path, entry.path])
+		let imports = session.libraryImports.keys.map { String(data: $0, encoding: .utf8) }
+		if trees.conflicts(with: .init(downloadID: nil, paths: imports)) { return false }
+		if removal?.overlapsDeletion(trees) == true { return false }
+		return !session.commands.importSourceBusy(trees)
+	}
+
 	@discardableResult func submit(_ review: MovieSettings.Review) async -> Bool {
 		let id = review.id
 		guard let session, session.edits === self, !Task.isCancelled, problems[id] == nil,
-			pending[id] == nil, canEdit(id) else { return false }
+			pending[id] == nil, canEdit(id), allowsMove(review) else { return false }
 		saving.insert(id)
 		defer { saving.remove(id) }
 		pending[id] = review
 		do {
-			try await session.withMutation(activity: session.activityRevision) { try await $0.saveSettings(review) }
+			try await session.withMutation(activity: session.activityRevision, isCurrent: {
+				self.allowsMove(review)
+			}, { try await $0.saveSettings(review) })
 		} catch is RadarrWriteError {
 			// A lost response is not permission to repeat a PUT.
 		} catch {
@@ -179,13 +200,16 @@ import RadarrAPI
 		let result = BulkResult()
 		let ids = Set(review.entries.map(\.id))
 		guard let session, session.edits === self, session.generation == review.context.generation,
-			!Task.isCancelled, !ids.isEmpty, ids.allSatisfy({ canEdit($0) && pending[$0] == nil && problems[$0] == nil })
+			!Task.isCancelled, !ids.isEmpty, review.entries.allSatisfy({ allowsMove($0) }),
+			ids.allSatisfy({ canEdit($0) && pending[$0] == nil && problems[$0] == nil })
 		else { return result }
 		saving.formUnion(ids)
 		defer { saving.subtract(ids) }
 		for entry in review.entries { pending[entry.id] = entry }
 		do {
-			try await session.withMutation(activity: session.activityRevision) { try await $0.saveBulk(review) }
+			try await session.withMutation(activity: session.activityRevision, isCurrent: {
+				review.entries.allSatisfy { self.allowsMove($0) }
+			}, { try await $0.saveBulk(review) })
 		} catch is RadarrWriteError {
 			// An incomplete response may still represent a partial change.
 		} catch {
@@ -203,8 +227,9 @@ import RadarrAPI
 			tracking[entry.id] = result
 			problems[entry.id] = entry.draft.move ? .moving : .uncertain
 		}
+		let activity = session.activityRevision
 		for entry in review.entries {
-			guard session.edits === self, !Task.isCancelled else { break }
+			guard session.edits === self, !Task.isCancelled, activity == session.activityRevision else { break }
 			await reconcile(entry, session: session)
 		}
 		return result
@@ -214,12 +239,15 @@ import RadarrAPI
 		let id = review.id
 		problems[id] = review.draft.move ? .moving : .uncertain
 		do {
+			let activity = session.activityRevision
+			let disk = diskRevisions[id]
 			let (movie, files, confirmed) = try await session.withClient { client in
 				let movie = try await client.movie(id)
 				let files = try await client.movieFiles(id)
 				let confirmed = try await client.confirmsSettings(review, movie: movie, files: files)
 				return (movie, files, confirmed)
 			}
+			guard !Task.isCancelled, activity == session.activityRevision, disk == diskRevisions[id] else { return false }
 			guard session.edits === self, movie.summary.tmdbId == review.original.movie.summary.tmdbId else { return false }
 			apply(movie)
 			guard confirmed else {

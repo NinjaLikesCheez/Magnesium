@@ -86,9 +86,7 @@ struct CommandJob: Identifiable, Equatable {
 	}
 
 	func blocksMovieEdit(for id: Int) -> Bool {
-		if importPending(for: id) { return true }
-		guard let job = pendingMaintenance(for: id), case .renameFile = job.request else { return false }
-		return true
+		importPending(for: id) || pendingMaintenance(for: id) != nil
 	}
 
 	func pendingMaintenance(for id: Int) -> CommandJob? {
@@ -125,6 +123,12 @@ struct CommandJob: Identifiable, Equatable {
 	func track(_ review: ManualReview) { reviews.add(review) }
 
 	func sourceBusy(_ source: ImportSourceReservation, excluding owner: UUID? = nil) -> Bool {
+		guard let session else { return true }
+		if session.edits.removal?.overlapsDeletion(source) == true { return true }
+		return session.edits.overlapsMove(source) || importSourceBusy(source, excluding: owner)
+	}
+
+	func importSourceBusy(_ source: ImportSourceReservation, excluding owner: UUID? = nil) -> Bool {
 		if removals.values.contains(where: { $0.sources().contains(where: source.conflicts) }) { return true }
 		return scans.contains { job in
 			guard job.id != owner, job.reservesMovies, let other = ImportSourceReservation(job.request) else { return false }
@@ -221,7 +225,10 @@ struct CommandJob: Identifiable, Equatable {
 				return
 			} else {
 				jobs[request]?.state = .submissionUncertain
-				if request.maintenanceID != nil { refreshID = UUID() }
+				if let id = request.maintenanceID {
+					session.edits.invalidateDisk(id)
+					refreshID = UUID()
+				}
 			}
 		}
 		if jobs[request]?.id == job.id, case .manualImport(let review) = request {
@@ -325,7 +332,10 @@ struct CommandJob: Identifiable, Equatable {
 			guard !job.removedFromQueueOnly else { return }
 			if error as? RadarrError == .http(404) {
 				jobs[job.request]?.state = .vanished
-				if job.request.maintenanceID != nil { refreshID = UUID() }
+				if let movie = job.request.maintenanceID {
+					session.edits.invalidateDisk(movie)
+					refreshID = UUID()
+				}
 			} else {
 				jobs[job.request]?.state = job.cancellationUnconfirmed ? .cancellationUncertain : .unavailable
 				if !job.needsObservation { wake = UUID() }
@@ -353,6 +363,10 @@ struct CommandJob: Identifiable, Equatable {
 		case .cancelled: updated.state = .cancelled
 		}
 		jobs[job.request] = updated
+		// Expire evidence from before dispatch and from while the job was pending, not on every poll.
+		if let id = job.request.maintenanceID, job.state == .submitting || !updated.reservesMovies {
+			session?.edits.invalidateDisk(id)
+		}
 		// SwiftUI can coalesce a stop and restart in one frame. Wake even when
 		// the observed Boolean would have remained true throughout that frame.
 		if !job.needsObservation && updated.needsObservation { wake = UUID() }
