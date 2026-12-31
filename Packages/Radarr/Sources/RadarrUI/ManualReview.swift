@@ -9,7 +9,11 @@ import RadarrAPI
 	private(set) var busy = false
 	private(set) var options: ImportOptions?
 	private(set) var results: [ImportCandidate] = []
-	private var previous: [Int: Int] = [:]
+	private struct Target: Equatable, Sendable {
+		let id: Int
+		let path: Data?
+	}
+	private var previous: [Int: Target] = [:]
 	private var reviewedDisk: [UUID?] = []
 	private var currentDisk: [UUID?] { selected.map { preview.session.edits.diskRevisions[$0.movieId] } }
 	private var targetsAvailable: Bool { selected.allSatisfy { preview.session.edits.canManageFiles($0.movieId) } }
@@ -27,15 +31,25 @@ import RadarrAPI
 		return ImportSourceReservation(
 			downloadID: target.downloadClientId, paths: [target.path] + selected.map { $0.item.path })
 	}
+	private var distinctSources: Bool {
+		var seen: [ImportSourceReservation] = []
+		for edit in selected {
+			let source = ImportSourceReservation(downloadID: nil, paths: [edit.item.path])
+			guard !seen.contains(where: source.conflicts) else { return false }
+			seen.append(source)
+		}
+		return true
+	}
 	var canCheck: Bool {
 		guard let options, current, !busy, !selected.isEmpty, !duplicateMovie, targetsAvailable else { return false }
-		guard !preview.commands.sourceBusy(reservation) else { return false }
+		guard distinctSources, !preview.commands.sourceBusy(reservation) else { return false }
 		return selected.allSatisfy { $0.valid(for: options) && $0.item.downloadId == snapshot.target.downloadClientId }
 	}
 	var approval: ReviewedImport? {
 		guard canCheck, reviewedDisk == currentDisk else { return nil }
 		return ReviewedImport(
-			revision: revision, target: snapshot.target, mode: mode, edits: selected, rows: results, previous: previous)
+			revision: revision, target: snapshot.target, mode: mode, edits: selected,
+			rows: results, previous: previous.mapValues(\.id))
 	}
 
 	init?(_ preview: ImportInspection.Model) {
@@ -93,23 +107,30 @@ import RadarrAPI
 	}
 
 	/// Zero means a verified empty library slot, never a failed read.
-	private func targets(matching expected: [Int: Int]? = nil) async throws -> [Int: Int] {
+	private func targets(matching expected: [Int: Target]? = nil) async throws -> [Int: Target] {
 		try await preview.session.withClient { [selected] client in
 			// Radarr removes the previous file before copying or moving any replacement.
-			let sources = Set(selected.map(\.id))
-			var ids: [Int: Int] = [:]
+			var occupied = [ImportSourceReservation(downloadID: nil, paths: selected.map { $0.item.path })]
+			var targets: [Int: Target] = [:]
 			for edit in selected {
 				let files = try await client.movieFiles(edit.movieId)
-				let id = files.first?.id ?? 0
+				let target: Target
 				if let file = files.first {
-					guard files.count == 1, id > 0, let path = file.path,
-						!path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-						!sources.contains(Data(path.utf8)) else { throw RadarrError.invalidResponse }
+					guard files.count == 1, let id = file.id, id > 0, let path = file.path else {
+						throw RadarrError.invalidResponse
+					}
+					let replacement = ImportSourceReservation(downloadID: nil, paths: [path])
+					guard !occupied.contains(where: replacement.conflicts) else { throw RadarrError.invalidResponse }
+					occupied.append(replacement)
+					// Conflict keys can veto a write, but only identical server bytes authorize it.
+					target = Target(id: id, path: Data(path.utf8))
+				} else {
+					target = Target(id: 0, path: nil)
 				}
-				if let expected, expected[edit.movieId] != id { throw RadarrError.invalidResponse }
-				ids[edit.movieId] = id
+				if let expected, expected[edit.movieId] != target { throw RadarrError.invalidResponse }
+				targets[edit.movieId] = target
 			}
-			return ids
+			return targets
 		}
 	}
 
@@ -118,7 +139,7 @@ import RadarrAPI
 		busy = true
 		defer { busy = false }
 		let token = revision
-		let activity = preview.session.activityRevision
+		let activity = snapshot.activity
 		do {
 			let source = preview.source
 			let filter = preview.filterExistingFiles
@@ -137,17 +158,23 @@ import RadarrAPI
 				}
 			}
 			guard current, token == revision else { return }
-			_ = try await targets(matching: review.previous)
+			_ = try await targets(matching: previous)
 			guard current, token == revision, mode == review.mode, !Task.isCancelled else { return }
 			// The scan contains automatic matches, not Radarr's decision for the edited selection.
 			let rows = try await preview.session.withClient { [selected] in
 				try await $0.reprocess(selected, options: options)
 			}
-			guard current, token == revision, mode == review.mode, !Task.isCancelled else { return }
-			guard activity == preview.session.activityRevision, rows == results,
+			guard token == revision, mode == review.mode, !Task.isCancelled else { return }
+			guard activity == preview.session.activityRevision else {
+				invalidate()
+				if preview.current { problem = ConnectionForm.Model.Problem(RadarrError.invalidResponse) }
+				return
+			}
+			guard current else { return }
+			guard rows == results,
 				targetsAvailable, reviewedDisk == currentDisk else { throw RadarrError.invalidResponse }
 			invalidate()
-			await preview.submit(review, matching: snapshot, activity: activity)
+			await preview.submit(review, matching: snapshot)
 		} catch {
 			invalidate()
 			report(error)
