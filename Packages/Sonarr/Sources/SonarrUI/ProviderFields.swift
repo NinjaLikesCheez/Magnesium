@@ -107,7 +107,9 @@ private struct ProviderInput: View {
 	var body: some View {
 		VStack(alignment: .leading, spacing: 6) {
 			if !field["section"].string.isEmpty { Text(field["section"].string).font(.caption) }
-			if Provider.sensitive(field) || secret != .unchanged {
+			if Provider.isHeaderField(field) {
+				Text(title + " · Edit in Sonarr").foregroundStyle(.secondary)
+			} else if Provider.sensitive(field) || secret != .unchanged {
 				if kind != "oauth" {
 					ProviderSecretInput(title, stored: draft.serverID != nil, edit: $secret)
 				}

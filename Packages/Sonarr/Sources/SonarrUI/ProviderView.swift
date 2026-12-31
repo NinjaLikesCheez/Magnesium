@@ -176,8 +176,12 @@ struct ProviderEditor: View {
 				}
 				ProviderFields(client: client, type: type, draft: $draft)
 				Section {
-					Button("Test Provider") { operation = .test }
-					Button("Save Provider") { operation = .save }.disabled(uncertain || draft.resource["name"].string.isEmpty)
+					if draft.changedHeaderDestination {
+						Text("Restore the original destination or remove the saved headers in Sonarr and reload.")
+					}
+					Button("Test Provider") { operation = .test }.disabled(draft.changedHeaderDestination)
+					Button("Save Provider") { operation = .save }
+						.disabled(uncertain || draft.changedHeaderDestination || draft.resource["name"].string.isEmpty)
 					if draft.serverID != nil {
 						Button("Delete Provider", role: .destructive) { operation = .delete }.disabled(uncertain)
 					}

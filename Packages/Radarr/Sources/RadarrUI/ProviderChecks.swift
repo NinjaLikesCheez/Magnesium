@@ -111,15 +111,14 @@ struct ProviderChecks: View {
 					get: { model.edits[field.name] ?? .unchanged }, set: { model.edit(field, secret: $0) }))
 			} else if field.kind == "checkbox" {
 				Toggle(field.title, isOn: Binding(get: { value == .flag(true) }, set: { model.set(field.name, .flag($0)) }))
-			} else if ["select", "tagselect", "device"].contains(field.kind) {
+			} else if field.isChoice {
 				choices(field, value: value, draft: draft)
 			} else {
 				ProviderTextInput(field.title, text: Binding(get: {
 					field.kind == "tag" ? value.items.map(\.string).joined(separator: ",") : value.string
 				}, set: { text in
 					if field.kind == "tag" {
-						let tags = text.split(separator: ",", omittingEmptySubsequences: false)
-						model.set(field.name, .list(text.isEmpty ? [] : tags.map { .text(String($0)) }))
+						model.setTags(field, text: text)
 					} else if field.kind == "number", let number = Int(text) {
 						model.set(field.name, .integer(number))
 					} else {
@@ -134,15 +133,10 @@ struct ProviderChecks: View {
 			if dynamic {
 				Button("Load Categories") { Task { await model.run(.categories) } }.disabled(!model.canTest)
 			}
-			let rows = dynamic ? model.options : field.row["selectOptions"].items
+			let rows = model.choices(for: field)
 			let chosen = rows.indices.filter { rows[$0]["value"] == value || value.items.contains(rows[$0]["value"]) }
 			ProviderChoices(field.title, labels: rows.map { $0["name"].string }, selected: Set(chosen)) { index in
-				let option = rows[index]["value"]
-				if case .list(let items) = value {
-					model.set(field.name, .list(items.contains(option) ? items.filter { $0 != option } : items + [option]))
-				} else {
-					model.set(field.name, option)
-				}
+				model.choose(field, at: index)
 			}
 		}
 	}

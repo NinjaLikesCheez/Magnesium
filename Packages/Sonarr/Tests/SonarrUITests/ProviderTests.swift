@@ -13,6 +13,83 @@ private func fixtureProvider() throws -> Provider {
 	return Provider(try JSONDecoder().decode(Wire.self, from: Data(json.utf8)))
 }
 
+private func webhook() throws -> Provider {
+	let json = """
+		{"id":9,"name":"Example","implementation":"Webhook","fields":[
+		{"name":"url","type":"textbox","value":"https://first.invalid/hook"},
+		{"name":"headers","type":"keyValueList","privacy":"normal","advanced":true,
+		"value":[{"key":"Authorization","value":"synthetic"}]}]}
+		"""
+	return Provider(try JSONDecoder().decode(Wire.self, from: Data(json.utf8)))
+}
+
+@Test(arguments: [Client.ProviderOperation.test, .save])
+func savedWebhookHeadersCannotFollowChangedDestination(_ operation: Client.ProviderOperation) async throws {
+	var draft = try webhook()
+	draft.set("url", .text("https://second.invalid/hook"))
+	let client = try Client(
+		address: "https://example.invalid", key: { "test" },
+		transport: { _ in
+			Issue.record("Changed destination reached transport with saved headers")
+			throw Failure.invalidResponse
+		})
+	await #expect(throws: Failure.validation([])) {
+		try await client.submitProvider(draft, type: .notification, operation: operation)
+	}
+}
+
+@Test func keyValueListIsProtectedRegardlessOfName() throws {
+	var rows = try webhook().resource["fields"].items
+	let index = try #require(rows.firstIndex { $0.fieldName == "headers" })
+	rows[index]["name"] = .text("extras")
+	rows[index]["hidden"] = .text("hiddenIfNotSet")
+	var draft = Provider(.map(["id": .int(9), "fields": .list(rows)]))
+	draft.set("url", .text("https://first.invalid/other"))
+	#expect(draft.changedHeaderDestination)
+	#expect(draft.duplicate.value("extras") == .null)
+	#expect(!draft.duplicate.changedHeaderDestination)
+}
+
+@Test func emptySavedHeadersAllowDestinationChanges() throws {
+	var original = try webhook()
+	original.set("headers", .list([]))
+	var draft = Provider(original.resource)
+	draft.set("url", .text("https://second.invalid/hook"))
+	#expect(!draft.changedHeaderDestination)
+}
+
+@Test func duplicatedWebhookDropsPrivateHeadersOnly() throws {
+	let original = try webhook()
+	let headers = try #require(original.fields.first { $0.fieldName == "headers" })
+	#expect(Provider.sensitive(headers))
+	let copy = original.duplicate
+	#expect(copy.serverID == nil)
+	#expect(copy.value("headers") == .null)
+	#expect(copy.value("url") == original.value("url"))
+	#expect(!original.value("headers").items.isEmpty)
+}
+
+@Test(arguments: [Client.ProviderOperation.test, .save])
+func restoredWebhookDestinationPreservesHeaders(_ operation: Client.ProviderOperation) async throws {
+	var draft = try webhook()
+	let expected = draft.value("headers")
+	let url = draft.value("url")
+	draft.set("url", .text("https://second.invalid/hook"))
+	draft.set("url", url)
+	draft.resource["name"] = .text("Renamed")
+	let client = try Client(
+		address: "https://example.invalid", key: { "test" },
+		transport: { request in
+			let endpoint = try #require(request.url)
+			let body = try #require(request.httpBody)
+			let payload = Provider(try JSONDecoder().decode(Wire.self, from: body))
+			#expect(payload.value("headers") == expected)
+			let response = try #require(HTTPURLResponse(url: endpoint, statusCode: 200, httpVersion: nil, headerFields: nil))
+			return (Data("{}".utf8), response)
+		})
+	try await client.submitProvider(draft, type: .notification, operation: operation)
+}
+
 @Test func editingOtherFieldsPreservesSecretsAndUnknownValues() async throws {
 	var item = try fixtureProvider()
 	item.set("folder", .text("shows"))

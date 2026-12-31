@@ -14,15 +14,34 @@ struct ProviderField: CustomStringConvertible {
 			.contains(key)
 	}
 
-	private var compound: Bool {
-		return switch value {
-		case .object: true
-		case .list(let items):
-			name != "categories" || kind != "select" || !items.allSatisfy {
-				if case .integer = $0 { return true }
-				return false
-			}
+	var isChoice: Bool { ["select", "tagselect", "device"].contains(kind) }
+	var dynamicCategories: Bool {
+		name == "categories" && kind == "select" && row["selectOptionsProviderAction"] == .text("newznabCategories")
+	}
+
+	private func scalarOption(_ option: FilterValue) -> Bool {
+		switch option {
+		case .integer, .number, .flag: true
+		case .text(let text): text != "********"
 		default: false
+		}
+	}
+
+	private var compound: Bool {
+		// Only integer arrays qualify for the saved-credential category exception.
+		if dynamicCategories {
+			guard case .list(let items) = value else { return true }
+			return !items.allSatisfy { if case .integer = $0 { return true }; return false }
+		}
+		switch value {
+		case .object: return true
+		case .list(let items):
+			if kind == "tag" {
+				return !items.allSatisfy { if case .text(let tag) = $0 { return tag != "********" }; return false }
+			}
+			let options = row["selectOptions"].items.map { $0["value"] }
+			return !isChoice || options.isEmpty || !items.allSatisfy { scalarOption($0) && options.contains($0) }
+		default: return false
 		}
 	}
 
@@ -38,7 +57,7 @@ struct ProviderField: CustomStringConvertible {
 			return parts.user != nil || parts.password != nil || parts.query != nil || parts.fragment != nil
 				|| text.contains("@") || (parts.path.contains("/") && parts.path != "/")
 		}
-		return true
+		return !isChoice || !row["selectOptions"].items.contains { $0["value"] == value }
 	}
 
 	var populated: Bool {
@@ -60,10 +79,12 @@ struct ProviderField: CustomStringConvertible {
 
 	var supported: Bool {
 		guard !compound else { return false }
+		if case .list = value, sensitive { return false }
 		return switch kind {
 		case "password", "textbox", "url", "path", "filepath", "number", "checkbox", "tag": true
 		case "select", "tagselect", "device":
-			!row["selectOptions"].items.isEmpty || row["selectOptionsProviderAction"] == .text("newznabCategories")
+			dynamicCategories || (!row["selectOptions"].items.isEmpty
+				&& row["selectOptions"].items.allSatisfy { scalarOption($0["value"]) })
 		default: false
 		}
 	}

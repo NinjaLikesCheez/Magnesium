@@ -100,6 +100,30 @@ extension ProviderChecks {
 			set(field.name, secret == .unchanged ? field.value : .text(secret.input))
 		}
 
+		func setTags(_ field: ProviderField, text: String) {
+			guard field.kind == "tag", field.supported, !field.sensitive,
+				original?.fields.contains(field.row) == true else { return }
+			let tags = text.split(separator: ",", omittingEmptySubsequences: false)
+			set(field.name, .list(text.isEmpty ? [] : tags.map { .text(String($0)) }))
+		}
+
+		func choices(for field: ProviderField) -> [FilterValue] {
+			field.dynamicCategories ? options : field.row["selectOptions"].items
+		}
+
+		func choose(_ field: ProviderField, at index: Int) {
+			let rows = choices(for: field)
+			guard field.isChoice, field.supported, !field.sensitive, rows.indices.contains(index),
+				original?.fields.contains(field.row) == true,
+				let value = draft?.fields.first(where: { $0["name"] == .text(field.name) })?["value"] else { return }
+			let option = rows[index]["value"]
+			if case .list(let items) = value {
+				set(field.name, .list(items.contains(option) ? items.filter { $0 != option } : items + [option]))
+			} else {
+				set(field.name, option)
+			}
+		}
+
 		func set(_ name: String, _ value: FilterValue) {
 			guard ready else { return }
 			draft?.set(name, value)

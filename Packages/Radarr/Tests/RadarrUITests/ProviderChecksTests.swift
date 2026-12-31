@@ -42,8 +42,13 @@ import Testing
 				writes += 1
 				if let gate {
 					await gate.pause()
-					if Task.isCancelled { throw URLError(.cancelled) }
 					let url = try #require(request.url)
+					if url.lastPathComponent == "newznabCategories" {
+						if fail { throw URLError(.timedOut) }
+						let data = Data(#"{"options":[{"value":2000,"name":"Movies"}]}"#.utf8)
+						return (data, try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)))
+					}
+					if Task.isCancelled { throw URLError(.cancelled) }
 					return (Data(), try #require(HTTPURLResponse(url: url, statusCode: 204, httpVersion: nil, headerFields: nil)))
 				}
 				throw URLError(.timedOut)
@@ -54,6 +59,14 @@ import Testing
 			}
 			let url = try #require(request.url)
 			let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+			if url.lastPathComponent == "indexer" {
+				let body = #"""
+					[{"id":3,"name":"Sample","implementation":"Newznab","configContract":"NewznabSettings","fields":[
+					{"name":"apiKey","type":"textbox","value":"********"},
+					{"name":"categories","type":"select","selectOptionsProviderAction":"newznabCategories","value":[]}]}]
+					"""#
+				return (Data(body.utf8), response)
+			}
 			if let webhookField {
 				let webhook = #"""
 					[{"id":3,"name":"Example","implementation":"Webhook","configContract":"WebhookSettings","fields":[
@@ -73,14 +86,14 @@ import Testing
 		}
 	}
 
-	private func model(_ fixture: Fixture) async throws -> ProviderChecks.Model {
+	private func model(_ fixture: Fixture, kind: ProviderKind = .notification) async throws -> ProviderChecks.Model {
 		let session = RadarrSession(installationID: UUID(), store: VaultDouble(), transport: fixture)
 		let form = ConnectionForm.Model(session: session)
 		form.address = "https://server.invalid/movies"
 		form.secret = UUID().uuidString
 		await form.test()
 		#expect(form.save())
-		let model = ProviderChecks.Model(session: session, kind: .notification)
+		let model = ProviderChecks.Model(session: session, kind: kind)
 		await model.load()
 		model.select(3)
 		return model
@@ -92,6 +105,11 @@ import Testing
 		#"{"name":"customHeaders","type":"textbox","value":"synthetic"}"#,
 		#"{"name":"signIn","type":"oAuth","value":"synthetic"}"#,
 		#"{"name":"username","type":"textbox","value":"synthetic"}"#,
+		#"{"name":"tags","type":"tag","value":[{"value":"synthetic"}]}"#,
+		#"{"name":"tags","type":"tag","value":[["synthetic"]]}"#,
+		#"{"name":"headers","type":"tag","value":["synthetic"]}"#,
+		#"{"name":"mode","type":"select","value":["synthetic"],"selectOptions":[{"value":1}]}"#,
+		#"{"name":"mode","type":"select","value":"synthetic","selectOptions":[{"value":1}]}"#,
 	])
 	func savedWebhookCredentialsNeverFollowDestination(_ field: String) async throws {
 		let fixture = Fixture()
@@ -103,6 +121,91 @@ import Testing
 		#expect(!model.canTest)
 		await model.run(.test)
 		#expect(await fixture.writes == 0)
+	}
+
+	@Test(arguments: ["select", "tagSelect", "device"], ["[]", "[7]"])
+	func typedMultiChoiceEdits(kind: String, initial: String) async throws {
+		let fixture = Fixture()
+		await fixture.webhook(#"""
+			{"name":"targets","type":"\#(kind)","required":true,"value":\#(initial),
+			"selectOptions":[{"name":"Numeric","value":7},{"name":"Text","value":"7"},{"name":"Off","value":false}]}
+			"""#)
+		let model = try await model(fixture)
+		let field = try #require(model.visible.last)
+		#expect(field.supported && !field.sensitive)
+		#expect(model.canTest == (initial != "[]"))
+		if initial == "[]" { model.choose(field, at: 0) }
+		model.choose(field, at: 1)
+		#expect(model.draft?.fields.last?["value"] == .list([.integer(7), .text("7")]))
+		#expect(model.canTest)
+		model.choose(field, at: 0)
+		#expect(model.draft?.fields.last?["value"] == .list([.text("7")]))
+		model.choose(field, at: 1)
+		#expect(model.draft?.fields.last?["value"] == .list([]))
+		#expect(!model.canTest)
+		model.choose(field, at: 0)
+		#expect(model.draft?.fields.last?["value"] == .list([.integer(7)]))
+		model.choose(field, at: 2)
+		let data = try JSONEncoder().encode(model.draft)
+		let decoded = try JSONDecoder().decode(ProviderResource.self, from: data)
+		#expect(decoded.fields.last?["value"] == .list([.integer(7), .flag(false)]))
+		#expect(model.canTest)
+	}
+
+	@Test(arguments: ["[]", #"["one"]"#])
+	func tagEdits(initial: String) async throws {
+		let fixture = Fixture()
+		await fixture.webhook(#"{"name":"labels","type":"tag","value":\#(initial)}"#)
+		let model = try await model(fixture)
+		let field = try #require(model.visible.last)
+		#expect(field.supported && !field.sensitive)
+		model.setTags(field, text: "one,2")
+		#expect(model.draft?.fields.last?["value"] == .list([.text("one"), .text("2")]))
+		model.setTags(field, text: "")
+		#expect(model.draft?.fields.last?["value"] == .list([]))
+		model.setTags(field, text: "two")
+		#expect(model.draft?.fields.last?["value"] == .list([.text("two")]))
+	}
+
+	@Test func stringSelectStaysScalar() async throws {
+		let fixture = Fixture()
+		await fixture.webhook(#"""
+			{"name":"mode","type":"select","value":"7",
+			"selectOptions":[{"name":"Numeric","value":7},{"name":"Text","value":"7"}]}
+			"""#)
+		let model = try await model(fixture)
+		let field = try #require(model.visible.last)
+		#expect(field.supported && !field.sensitive)
+		model.choose(field, at: 0)
+		#expect(model.draft?.fields.last?["value"] == .integer(7))
+		model.choose(field, at: 1)
+		#expect(model.draft?.fields.last?["value"] == .text("7"))
+		#expect(model.edits.isEmpty)
+	}
+
+	@Test func repeatedSecretEditsRestoreOriginalBeforeReplacingAgain() async throws {
+		let fixture = Fixture()
+		await fixture.webhook(#"{"name":"password","type":"password","hidden":"hiddenIfNotSet","value":"********"}"#)
+		let model = try await model(fixture)
+		let field = try #require(model.visible.last)
+		model.set("url", .text("https://replacement.invalid"))
+		#expect(!model.canTest)
+		for replacement in ["first", "second"] {
+			model.edit(field, secret: .replace(replacement))
+			#expect(model.draft?.fields.last?["value"] == .text(replacement))
+			#expect(model.canTest)
+		}
+		model.edit(field, secret: .clear)
+		#expect(model.draft?.fields.last?["value"] == .text(""))
+		#expect(model.edits[field.name] == .clear)
+		#expect(model.visible.last?.name == field.name)
+		model.edit(field, secret: .unchanged)
+		#expect(model.draft?.fields.last == field.row)
+		#expect(model.edits.isEmpty && !model.canTest)
+		model.edit(field, secret: .replace("final"))
+		#expect(model.draft?.fields.last?["value"] == .text("final"))
+		#expect(model.original?.fields.last == field.row)
+		#expect(model.canTest)
 	}
 
 	@Test func unsupportedRequiredAndCancelledAuthorization() async throws {
@@ -156,6 +259,73 @@ import Testing
 		#expect(await fixture.writes == 0)
 	}
 
+	private func replaceConnection(_ model: ProviderChecks.Model) async {
+		let form = ConnectionForm.Model(session: model.session)
+		form.address = "https://replacement.invalid/movies"
+		form.secret = UUID().uuidString
+		await form.test()
+		#expect(form.save())
+		#expect(model.generation != model.session.generation)
+	}
+
+	@Test func loadedCategoriesAllowTypedEditsWithStoredKey() async throws {
+		let fixture = Fixture()
+		let model = try await model(fixture, kind: .indexer)
+		let gate = Gate()
+		await gate.release()
+		await fixture.suspend(gate)
+		await model.run(.categories)
+		let field = try #require(model.visible.last)
+		#expect(model.options.count == 1)
+		model.set("categories", .integer(2000))
+		#expect(!model.canTest)
+		model.set("categories", .list([.text("2000")]))
+		#expect(!model.canTest)
+		model.set("categories", .list([]))
+		model.choose(field, at: 0)
+		#expect(model.draft?.fields.last?["value"] == .list([.integer(2000)]))
+		#expect(model.canTest)
+		model.choose(field, at: 0)
+		#expect(model.draft == model.original)
+		model.choose(field, at: 0)
+		#expect(model.draft?.fields.last?["value"] == .list([.integer(2000)]))
+		#expect(model.canTest)
+	}
+
+	@Test(arguments: [true, false], [true, false])
+	func lateCategoriesCannotRestoreOptions(replace: Bool, fail: Bool) async throws {
+		let fixture = Fixture()
+		let model = try await model(fixture, kind: .indexer)
+		let gate = Gate()
+		await fixture.suspend(gate, fail: fail)
+		let run = Task { await model.run(.categories) }
+		try await gate.wait()
+		#expect(await fixture.writes == 1)
+		if replace { await replaceConnection(model) } else { model.invalidate() }
+		await gate.release()
+		await run.value
+		#expect(model.options.isEmpty && model.result == nil && model.problem == nil)
+		#expect(!model.busy && !model.ready)
+		await model.run(.categories)
+		#expect(await fixture.writes == 1)
+	}
+
+	@Test func replacementAfterDispatchCannotPublishOrReplayTest() async throws {
+		let fixture = Fixture()
+		let model = try await model(fixture)
+		let gate = Gate()
+		await fixture.suspend(gate)
+		let run = Task { await model.run(.test) }
+		try await gate.wait()
+		#expect(await fixture.writes == 1)
+		await replaceConnection(model)
+		await gate.release()
+		await run.value
+		#expect(!model.ready && !model.busy && model.result == nil && model.problem == nil)
+		await model.run(.test)
+		#expect(await fixture.writes == 1)
+	}
+
 	@Test(arguments: [true, false])
 	func staleCredentialGateStopsDispatch(replace: Bool) async throws {
 		let fixture = Fixture()
@@ -165,11 +335,7 @@ import Testing
 		let run = Task { await model.run(.test) }
 		try await gate.wait()
 		if replace {
-			let form = ConnectionForm.Model(session: model.session)
-			form.address = "https://replacement.invalid/movies"
-			form.secret = UUID().uuidString
-			await form.test()
-			#expect(form.save())
+			await replaceConnection(model)
 		} else {
 			model.invalidate()
 		}
