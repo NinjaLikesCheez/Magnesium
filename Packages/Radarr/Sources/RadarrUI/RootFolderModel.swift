@@ -158,7 +158,7 @@ extension RootFolders {
 					guard case .remove = change else { return true }
 					guard let root = edits.removingRoots[scope] else { return false }
 					return edits.allowsRootRemoval(root)
-				}) { client in
+				}, { client in
 					switch change {
 					case .add(let path, _):
 						try await client.checkFolder(path: path)
@@ -168,7 +168,7 @@ extension RootFolders {
 						try await client.removeRootFolder(id: id)
 						return change
 					}
-				}
+				})
 				guard self.session != nil else { return }
 				pending = (accepted, true)
 			} catch RadarrWriteError.uncertain {
