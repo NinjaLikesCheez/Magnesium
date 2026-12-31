@@ -345,12 +345,16 @@ private actor DiscoverTransport: RadarrTransport {
 			await transport.own(3)
 		}
 		await reopened.checkPending()
+		await writer.refresh()
 		#expect(reopened.results[3] == (action == .exclude ? .excluded : .owned))
+		#expect(writer.results[3] == reopened.results[3])
+		#expect(writer.selected.isEmpty && !writer.ready)
 		await writer.checkPending()
 		#expect(writer.results[3] == reopened.results[3])
 		#expect(!writer.pending && writer.problem == nil)
 		#expect(writer.selected.isEmpty)
 		writer.beginReview(action)
+		#expect(writer.review == nil)
 		await writer.submit(action, settings: form)
 		#expect(await transport.writes == [3])
 	}
@@ -466,6 +470,9 @@ private actor DiscoverTransport: RadarrTransport {
 		#expect(!reopened.pending)
 		#expect(reopened.results[3] == .owned)
 		#expect(model.session.additions[3] == nil)
+		await model.refresh()
+		#expect(model.results[3] == .owned)
+		#expect(model.selected.isEmpty && !model.pending)
 		#expect(await transport.writes == [3])
 	}
 

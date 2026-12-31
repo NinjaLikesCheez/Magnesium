@@ -217,6 +217,34 @@ private actor WantedTransport: RadarrTransport {
 	private let third = #"{"page":3,"pageSize":2,"totalRecords":7,"records":[{"id":5},{"id":6}]}"#
 	private let tail = #"{"page":3,"pageSize":2,"totalRecords":5,"records":[{"id":6}]}"#
 
+	@Test(arguments: [false, true])
+	func advancingPageWithoutNewIDsOffersBoundedRetry(rebuilding: Bool) async throws {
+		let repeated = #"{"page":2,"pageSize":2,"totalRecords":5,"records":[{"id":1},{"id":2}]}"#
+		let corrected = #"{"page":2,"pageSize":2,"totalRecords":5,"records":[{"id":3},{"id":4}]}"#
+		let prefix = rebuilding ? [original, second, rewind, five, repeated, five] : [five, repeated]
+		let transport = WantedTransport(prefix + [corrected, tail])
+		let wanted = try await model(transport)
+		await wanted.load()
+		if rebuilding { await wanted.load(page: 2) }
+		wanted.toggleSelection(2)
+		await wanted.load(page: rebuilding ? 3 : 2)
+		#expect(await transport.requestedPages == (rebuilding ? [1, 2, 3, 1, 2] : [1, 2]))
+		#expect(wanted.movies?.map(\.id) == (rebuilding ? [1, 2, 3, 4] : [1, 2]))
+		#expect(wanted.selectionScope == .movies([2]))
+		#expect(wanted.problem != nil)
+		let retry = try #require(wanted.failedPage)
+		#expect(retry == (rebuilding ? 1 : 2))
+		await wanted.load(page: retry)
+		if rebuilding { await wanted.load(page: 2) }
+		#expect(wanted.nextPage == 3)
+		await wanted.load(page: 3)
+		#expect(wanted.movies?.map(\.id) == [1, 2, 3, 4, 6])
+		#expect(wanted.nextPage == nil)
+		#expect(wanted.failedPage == nil)
+		#expect(wanted.problem == nil)
+		#expect(await transport.requestedPages == (rebuilding ? [1, 2, 3, 1, 2, 1, 2, 3] : [1, 2, 2, 3]))
+	}
+
 	@Test func repeatedBoundaryWithOutstandingRecordsOffersBoundedRetry() async throws {
 		let transport = WantedTransport([original, second, third, rewind, shifted, rewind, rewind, shifted, rewind, tail])
 		let wanted = try await model(transport)

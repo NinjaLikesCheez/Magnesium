@@ -88,8 +88,11 @@ extension Discover {
 				guard current, !Task.isCancelled else { return }
 				picks = rows
 				results = results.filter { $0.value == .failed }
+				// Another model may have confirmed and released an attempt while the feed was loading.
+				for id in pendingAttempts.keys { consumeConfirmation(for: id) }
 				// Feed flags describe picks, not the outcome of a possibly newer write.
 				for pick in rows where pick.existing || pick.excluded {
+					guard results[pick.id] == nil || results[pick.id] == .failed else { continue }
 					guard session.additions[pick.id] == nil, session.exclusions[pick.id] == nil else { continue }
 					record(pick.existing ? .owned : .excluded, for: pick.id)
 				}
@@ -237,13 +240,17 @@ extension Discover {
 				}
 				guard current, !Task.isCancelled else { return }
 				guard session.additions[id] == nil, session.exclusions[id] == nil else { continue }
-				switch pendingAttempts[id]?.confirmation {
-				case .owned: record(.owned, for: id)
-				case .excluded: record(.excluded, for: id)
-				case nil: break
-				}
+				consumeConfirmation(for: id)
 			}
 			if current, !Task.isCancelled { problem = pending ? .uncertain : nil }
+		}
+
+		private func consumeConfirmation(for id: Int) {
+			switch pendingAttempts[id]?.confirmation {
+			case .owned: record(.owned, for: id)
+			case .excluded: record(.excluded, for: id)
+			case nil: break
+			}
 		}
 	}
 }

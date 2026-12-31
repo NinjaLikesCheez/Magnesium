@@ -10,15 +10,24 @@ struct CollectionOptions: Sendable {
 	let tags: [CollectionOption<MovieAddChoices.Tag>]
 
 	struct Inherited: Equatable, Sendable {
+		let rootIDs: [Data: Int]
 		let profiles: [Int: CollectionOption<MovieAddChoices.Profile>]
 		let tags: [Int: CollectionOption<MovieAddChoices.Tag>]
 	}
 
 	func inherited(_ scope: CollectionSnapshot.RefreshScope) -> Inherited? {
+		var rootIDs: [Data: Int] = [:]
+		for root in roots {
+			let path = Data(root.path.utf8)
+			guard scope.rootPaths.contains(path) else { continue }
+			guard rootIDs.updateValue(root.id, forKey: path) == nil else { return nil }
+		}
+		guard rootIDs.count == scope.rootPaths.count else { return nil }
 		let selectedProfiles = profiles.filter { scope.profiles.contains($0.id) }
 		let selectedTags = tags.filter { scope.tags.contains($0.id) }
 		guard selectedProfiles.count == scope.profiles.count, selectedTags.count == scope.tags.count else { return nil }
-		return Inherited(profiles: Dictionary(uniqueKeysWithValues: selectedProfiles.map { ($0.id, $0) }),
+		return Inherited(rootIDs: rootIDs,
+			profiles: Dictionary(uniqueKeysWithValues: selectedProfiles.map { ($0.id, $0) }),
 			tags: Dictionary(uniqueKeysWithValues: selectedTags.map { ($0.id, $0) }))
 	}
 
