@@ -15,6 +15,7 @@ extension RadarrSession {
 			guard attempt.phase == .uncertain, let path = saved.path, libraryImports[Data(path.utf8)] == id else {
 				return false
 			}
+			edits.importingRoots[id] = nil
 			libraryImports[Data(path.utf8)] = nil
 		}
 		additions.release(id, attempt: attempt, confirmation: .owned(saved.id))
@@ -28,6 +29,9 @@ extension LibraryImport {
 		let name: String
 		let path: String
 		var id: Data { Data(path.utf8) }
+		var rootUse: MovieEdits.RootUse {
+			.init(id: rootID, tree: .init(downloadID: nil, paths: [path]))
+		}
 	}
 
 	struct Inventory: Sendable {
@@ -99,6 +103,8 @@ extension LibraryImport {
 		private func selectionAvailable(owners: [Int: RadarrSession.MovieReservations.Attempt] = [:]) -> Bool {
 			guard let profile, profiles.contains(profile), !selected.isEmpty,
 				session.edits.removal?.allowsImport(paths: selected.keys) != false else { return false }
+			guard rows.allSatisfy({ selected[$0.id] == nil || session.edits.allowsLibraryImport($0.rootUse) })
+			else { return false }
 			let paths = selected.keys.map { String(data: $0, encoding: .utf8) }
 			guard !session.edits.overlapsMove(.init(downloadID: nil, paths: paths)) else { return false }
 			let ids = Set(selected.values.map(\.tmdbId))
@@ -181,9 +187,16 @@ extension LibraryImport {
 			// canSubmit checked that all IDs are distinct and free. Claim them before inventory reads.
 			let ids = batch.values.map(\.tmdbId)
 			let attempts = Dictionary(uniqueKeysWithValues: ids.map { ($0, session.additions.reserve($0)) })
+			let edits = session.edits
+			for row in chosen {
+				if let movie = batch[row.id] { edits.importingRoots[movie.tmdbId] = row.rootUse }
+			}
 			defer {
 				// release checks identity and keeps uncertain attempts for exact-path readback.
-				for (id, attempt) in attempts { session.additions.release(id, attempt: attempt) }
+				for (id, attempt) in attempts where session.additions.attempts[id] === attempt {
+					if !session.libraryImports.values.contains(id) { edits.importingRoots[id] = nil }
+					session.additions.release(id, attempt: attempt)
+				}
 			}
 			await refresh()
 			guard !stale, !Task.isCancelled, generation == session.generation else { return }
@@ -201,7 +214,9 @@ extension LibraryImport {
 			confirmedIDs.removeAll()
 			var uncertain = false
 			do {
-				confirmedIDs = try await session.withMutation(activity: activity) { try await $0.importLibrary(items) }
+				confirmedIDs = try await session.withMutation(activity: activity, isCurrent: {
+					chosen.allSatisfy { edits.allowsLibraryImport($0.rootUse) }
+				}) { try await $0.importLibrary(items) }
 				uncertain = confirmedIDs.count != batch.count
 			} catch {
 				uncertain = error is RadarrWriteError
@@ -216,6 +231,7 @@ extension LibraryImport {
 					session.additions.markUncertain(id, attempt: attempt)
 				} else {
 					session.additions.release(id, attempt: attempt)
+					edits.importingRoots[id] = nil
 					session.libraryImports[path] = nil
 				}
 			}
