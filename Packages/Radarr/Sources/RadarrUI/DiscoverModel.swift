@@ -93,7 +93,7 @@ extension Discover {
 				// Feed flags describe picks, not the outcome of a possibly newer write.
 				for pick in rows where pick.existing || pick.excluded {
 					guard results[pick.id] == nil || results[pick.id] == .failed else { continue }
-					guard session.additions[pick.id] == nil, session.exclusions[pick.id] == nil else { continue }
+					guard !session.hasPendingAddition(pick.id), session.exclusions[pick.id] == nil else { continue }
 					record(pick.existing ? .owned : .excluded, for: pick.id)
 				}
 				restorePending()
@@ -190,7 +190,7 @@ extension Discover {
 		private func exclude(_ movie: LookupMovie) async throws -> Outcome {
 			if unresolved(movie.id) { return .uncertain }
 			let id = movie.id
-			guard session.exclusions[id] == nil, session.additions[id] == nil,
+			guard session.exclusions[id] == nil, !session.hasPendingAddition(id),
 				!session.edits.isRemoving(tmdbID: id) else { return .failed }
 			let attempt = session.exclusions.reserve(id)
 			defer { if current { session.exclusions.release(id, attempt: attempt) } }
@@ -235,11 +235,11 @@ extension Discover {
 					pendingAttempts[id] = attempt
 					let saved = try? await session.withClient { try await $0.libraryMovie(tmdbId: id) }
 					if current, !Task.isCancelled, let saved {
-						session.additions.release(id, attempt: attempt, confirmation: .owned(saved.id))
+						session.reconcileAddition(id, attempt: attempt, saved: saved)
 					}
 				}
 				guard current, !Task.isCancelled else { return }
-				guard session.additions[id] == nil, session.exclusions[id] == nil else { continue }
+				guard !session.hasPendingAddition(id), session.exclusions[id] == nil else { continue }
 				consumeConfirmation(for: id)
 			}
 			if current, !Task.isCancelled { problem = pending ? .uncertain : nil }

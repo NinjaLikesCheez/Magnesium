@@ -268,6 +268,17 @@ private actor BulkTransport: RadarrTransport {
 		#expect(await server.mutations.count == (sibling ? 2 : 1))
 	}
 
+	@Test(arguments: ["/OLD/F2/input", "/New/F2", "/Old/F20"])
+	func libraryFolderVetoesWholeMove(_ path: String) async throws {
+		let server = BulkTransport()
+		let list = try await library(server)
+		let review = try await moveReview(list)
+		list.session.libraryImports[Data(path.utf8)] = 999
+		let result = await list.edits.submitBulk(review)
+		#expect(result.submitted == (path == "/Old/F20"))
+		#expect(await server.writes.count == (path == "/Old/F20" ? 1 : 0))
+	}
+
 	@Test(arguments: [false, true], [false, true])
 	func recursiveRemovalAndOtherMovieImport(delete: Bool, importFirst: Bool) async throws {
 		let server = BulkTransport(importStatus: "timeout")

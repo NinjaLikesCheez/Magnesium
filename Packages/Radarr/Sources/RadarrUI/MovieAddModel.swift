@@ -67,7 +67,7 @@ extension MovieAdd {
 		var folder: RootFolder? { root.flatMap { session.rootFolders.resolve($0) } }
 		private var current: Bool { session.generation == generation && savedID == nil }
 		var canAdd: Bool {
-			settingsReady && !uncertain && !submitting && session.exclusions[movie.id] == nil
+			settingsReady && !uncertain && !session.hasPendingAddition(movie.id) && session.exclusions[movie.id] == nil
 				&& !session.edits.isRemoving(tmdbID: movie.tmdbId)
 		}
 		var settingsReady: Bool {
@@ -206,8 +206,7 @@ extension MovieAdd {
 			let id = movie.tmdbId
 			let saved = try? await session.withClient { try await $0.libraryMovie(tmdbId: id) }
 			guard current, session.additions.attempts[id] === attempt else { return }
-			if let saved, !Task.isCancelled {
-				session.additions.release(id, attempt: attempt, confirmation: .owned(saved.id))
+			if let saved, !Task.isCancelled, session.reconcileAddition(id, attempt: attempt, saved: saved) {
 				pendingAttempt = nil
 				problem = nil
 				savedID = saved.id

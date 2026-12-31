@@ -63,7 +63,7 @@ extension MovieLookup {
 					guard current(token) else { return }
 					self.selection = nil
 					if let match, let attempt {
-						session.additions.release(selection.tmdbId, attempt: attempt, confirmation: .owned(match.id))
+						session.reconcileAddition(selection.tmdbId, attempt: attempt, saved: match)
 					}
 					destination = match.map { .detail($0.id) } ?? .preview(selection)
 				} else {

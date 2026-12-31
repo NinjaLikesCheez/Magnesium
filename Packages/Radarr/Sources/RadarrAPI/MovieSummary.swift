@@ -42,6 +42,7 @@ public struct MovieSummary: Identifiable, Decodable, Sendable {
 
 	public let id: Int
 	public let tmdbId: Int?
+	package let path: String?
 	public let title: String?
 	public let originalTitle: String?
 	public let alternateTitles: [Alias]?
@@ -55,7 +56,6 @@ public struct MovieSummary: Identifiable, Decodable, Sendable {
 	public let movieFileId: Int?
 	public let movieFile: File?
 	public let sizeOnDisk: Int64?
-	package let path: String?
 	private let images: [Cover]?
 
 	var deletionFolder: DeletionFolder? { DeletionFolder(path) }

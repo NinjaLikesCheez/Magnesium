@@ -20,6 +20,10 @@ extension MovieRemoval {
 		private(set) var pending: Review?
 		private(set) var submitted: Review?
 		private var deletingFolders: [MovieSummary] = []
+
+		func allowsImport(paths: some Collection<Data>) -> Bool {
+			!(busy || uncertain) || MovieSummary.isolatedFromImports(deletingFolders, paths: paths)
+		}
 		func overlapsDeletion(_ source: ImportSourceReservation) -> Bool {
 			guard busy || uncertain else { return false }
 			return source.conflicts(with: .init(downloadID: nil, paths: deletingFolders.map(\.path)))
@@ -76,13 +80,14 @@ extension MovieRemoval {
 				selection.allSatisfy({ edits.pending[$0] == nil && (!deleteFiles || !edits.locationUnverified($0)) }),
 				!selection.isEmpty, selected.count == selection.count, tmdbIDs.count == selection.count, !missingDeletionPath
 			else { return false }
+			if deleteFiles, !MovieSummary.isolatedFromImports(selected, paths: session.libraryImports.keys) { return false }
 			if deleteFiles {
 				let trees = ImportSourceReservation(downloadID: nil, paths: selected.map(\.path))
 				if session.commands.importSourceBusy(trees) || edits.overlapsMove(trees) { return false }
 				if edits.creatingRoots.values.contains(where: trees.conflicts) { return false }
 			}
 			return tmdbIDs.allSatisfy {
-				$0 > 0 && Int32(exactly: $0) != nil && session.additions[$0] == nil && session.exclusions[$0] == nil
+				$0 > 0 && Int32(exactly: $0) != nil && !session.hasPendingAddition($0) && session.exclusions[$0] == nil
 			}
 		}
 

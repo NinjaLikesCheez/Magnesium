@@ -10,18 +10,24 @@ private actor RemovalTransport: RadarrTransport {
 	private(set) var operations: [String] = []
 	private var reads = 0
 	private let first: String
-	private let second = #"{"id":8,"tmdbId":80,"title":"Aurora","path":"/films/B"}"#
+	private let second: String
+	private let root: String
 	private var preflightMovie: String?
 	private let gated: Bool
 
 	init(_ mode: Mode = .normal, path: String? = "/films/A", gated: Bool = false) {
 		self.mode = mode
 		self.gated = gated
+		let windows = path?.hasPrefix("C:") == true
+		root = windows ? #"C:\\Films"# : "/films"
+		let other = windows ? #"C:\\Films\\B"# : "/films/B"
+		second = #"{"id":8,"tmdbId":80,"title":"Aurora","path":"\#(other)"}"#
 		first = Self.movie(path: path)
 	}
 
 	private static func movie(path: String?) -> String {
-		let folder = path.map { ",\"path\":\"\($0)\"" } ?? ""
+		let escaped = path?.replacingOccurrences(of: "\\", with: "\\\\")
+		let folder = escaped.map { ",\"path\":\"\($0)\"" } ?? ""
 		return #"{"id":7,"tmdbId":70,"title":"Harbor","movieFileId":31\#(folder)}"#
 	}
 
@@ -43,7 +49,7 @@ private actor RemovalTransport: RadarrTransport {
 		switch (request.httpMethod, url.lastPathComponent) {
 		case ("GET", "rootfolder"):
 			if mode == .rootFailure { throw URLError(.timedOut) }
-			body = #"[{"id":1,"path":"/films","accessible":true}]"#
+			body = #"[{"id":1,"path":"\#(root)","accessible":true}]"#
 		case ("GET", "movie"):
 			reads += 1
 			if mode == .lostRead, reads == 3 { throw URLError(.timedOut) }
@@ -98,6 +104,43 @@ private actor RemovalTransport: RadarrTransport {
 		return model
 	}
 
+	@Test(arguments: [#"C:\Films\a"#, "c:/films/A/", #"C:\Films\A\Disc"#, #"C:\Films"#,
+		#"C:\Films\B\..\A"#, #"C:\Films/A"#, "/Films/A", "relative"])
+	func pendingImportInvalidatesDeletionReview(_ path: String) async throws {
+		let spy = RemovalTransport(path: #"C:\Films\A"#)
+		let list = try await library(spy)
+		let model = MovieRemoval.Model(library: list, rows: try #require(list.movies))
+		model.selection = [7]
+		model.deleteFiles = true
+		list.session.libraryImports[Data(#"C:\Films\AB"#.utf8)] = 90
+		model.review()
+		try #require(model.pending != nil)
+		list.session.libraryImports[Data(path.utf8)] = 91
+		#expect(!model.ready)
+		await model.confirm()
+		#expect(model.problem == .stale && model.submitted == nil)
+		#expect(await spy.operations == ["GET movie"])
+	}
+
+	@Test func importStartingDuringPreflightStopsDeletion() async throws {
+		let spy = RemovalTransport(gated: true)
+		let list = try await library(spy)
+		let model = MovieRemoval.Model(library: list, rows: try #require(list.movies))
+		model.selection = [7]
+		model.deleteFiles = true
+		model.review()
+		let confirmation = Task { await model.confirm() }
+		let deadline = ContinuousClock.now + .seconds(3)
+		while await spy.operations.count < 2, ContinuousClock.now < deadline {
+			try await Task.sleep(for: .milliseconds(5))
+		}
+		list.session.libraryImports[Data("/films/A/Disc".utf8)] = 91
+		await spy.release(with: "/films/A")
+		await confirmation.value
+		#expect(model.problem == .stale && model.submitted == nil)
+		#expect(await spy.operations == ["GET movie", "GET movie"])
+	}
+
 	@Test func movieActivityInvalidatesDeletionReview() async throws {
 		let spy = RemovalTransport()
 		let list = try await library(spy)
@@ -150,9 +193,14 @@ private actor RemovalTransport: RadarrTransport {
 		#expect(await spy.operations == ["GET movie"])
 		model.selection = [7]
 		model.deleteFiles = false
+		let key = Data("/films/A/Disc".utf8)
+		list.session.libraryImports[key] = 70
+		#expect(!model.ready)
+		list.session.libraryImports[key] = 91
 		model.review()
 		await model.confirm()
 		#expect(model.removed == [7])
+		#expect(await spy.operations == ["GET movie", "GET movie", "DELETE 7", "GET movie"])
 	}
 
 	@Test(arguments: [nil, "/films/moved", "", "   ", "/films/A"] as [String?])

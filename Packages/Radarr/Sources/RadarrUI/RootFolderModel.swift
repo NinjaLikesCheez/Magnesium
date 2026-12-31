@@ -78,9 +78,15 @@ extension RootFolders {
 				let roots = try await session.withClient { try await $0.rootFolders() }
 				guard self.session != nil else { return }
 				items = roots
-				if pending?.change.confirmed(by: roots) == true {
+				if let change = pending?.change, change.confirmed(by: roots) {
+					// A later import inventory can still list a root we just removed.
+					switch change {
+					case .remove(let id): session.edits.removedRootIDs.insert(id)
+					case .add(_, let id):
+						if let id { session.edits.removedRootIDs.remove(id) }
+					}
 					pending = nil
-					session.edits.creatingRoots[scope] = nil
+					session.edits.releaseRootChange(scope)
 				}
 				// A list contradicting an accepted write isn't fresh enough to acknowledge or pick from.
 				stale = pending?.accepted == true
@@ -95,7 +101,7 @@ extension RootFolders {
 		// A missing acknowledgement isn't proof of failure. Require review of a fresh list before another change.
 		func acknowledge() {
 			guard !busy, !stale, items != nil else { return }
-			session?.edits.creatingRoots[scope] = nil
+			session?.edits.releaseRootChange(scope)
 			pending = nil
 			problem = nil
 		}
@@ -117,25 +123,42 @@ extension RootFolders {
 			await change(.remove(root.id))
 		}
 
-		private func change(_ change: Change) async {
-			guard ready, let session else { return }
-			let edits = session.edits
+		private func reserve(_ change: Change, in edits: MovieEdits) -> Bool {
 			if case .add(let path, _) = change {
 				let tree = ImportSourceReservation(downloadID: nil, paths: [path])
 				guard !edits.overlapsPhysicalMove(tree), edits.removal?.overlapsDeletion(tree) != true else {
 					problem = .invalid
-					return
+					return false
 				}
 				edits.creatingRoots[scope] = tree
+			} else if case .remove(let id) = change {
+				guard let root = items?.first(where: { $0.id == id }) else { return false }
+				let use = MovieEdits.RootUse(id: id, tree: .init(downloadID: nil, paths: [root.path]))
+				guard edits.allowsRootRemoval(use) else {
+					problem = .inUse
+					return false
+				}
+				edits.removingRoots[scope] = use
 			}
+			return true
+		}
+
+		private func change(_ change: Change) async {
+			guard ready, let session else { return }
+			let edits = session.edits
+			guard reserve(change, in: edits) else { return }
 			busy = true
 			problem = nil
 			defer {
-				if pending == nil { edits.creatingRoots[scope] = nil }
+				if pending == nil { edits.releaseRootChange(scope) }
 				busy = false
 			}
 			do {
-				let accepted: Change = try await session.withMutation { client in
+				let accepted: Change = try await session.withMutation(isCurrent: { [scope] in
+					guard case .remove = change else { return true }
+					guard let root = edits.removingRoots[scope] else { return false }
+					return edits.allowsRootRemoval(root)
+				}, { client in
 					switch change {
 					case .add(let path, _):
 						try await client.checkFolder(path: path)
@@ -145,7 +168,7 @@ extension RootFolders {
 						try await client.removeRootFolder(id: id)
 						return change
 					}
-				}
+				})
 				guard self.session != nil else { return }
 				pending = (accepted, true)
 			} catch RadarrWriteError.uncertain {
@@ -188,7 +211,7 @@ extension RootFolders.Model {
 			case .unavailable: "Check the Radarr connection and refresh."
 			case .unsupported: "Check the server version and access to this feature."
 			case .invalid: "Choose a different folder that exists and Radarr can write to."
-			case .inUse: "Radarr refused removal. Check for movies or lists using this folder."
+			case .inUse: "Check for imports, movies or lists using this folder."
 			case .uncertain: "Refresh and review the folders before making another change. Nothing was retried."
 			case .browse: "Check the server path and Radarr’s access, then browse again."
 			}

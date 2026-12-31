@@ -24,6 +24,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	// Retain unresolved additions across navigation, never across connection replacements.
 	enum Addition { case submitting, uncertain }
 	var additions = MovieReservations()
+	var libraryImports: [Data: Int] = [:]
 	var exclusions = MovieReservations()
 	private(set) var historyChanges = HistoryChanges()
 	private(set) var grabs = ReleaseGrabs()
@@ -132,6 +133,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 		updates.invalidate()
 		updates = RadarrUpdates(session: self, sleep: updateSleep)
 		additions.removeAll()
+		libraryImports.removeAll()
 		collections.invalidate()
 		collections = CollectionsScreen.Model(session: self)
 		exclusions.removeAll()

@@ -152,6 +152,22 @@ private actor DiscoverTransport: RadarrTransport {
 		#expect(model.review?.movies.map(\.id) == [4, 5])
 	}
 
+	@Test func pendingLibraryImportBlocksReviewedExclusion() async throws {
+		let model = try await loaded()
+		model.clearSelection()
+		model.toggle(try #require(model.visible.first { $0.id == 1 }))
+		model.beginReview(.exclude)
+		try #require(model.review?.movies.map(\.id) == [1])
+		model.session.libraryImports[Data("/Movies/A".utf8)] = 1
+		await model.submit(.exclude)
+		#expect(await transport.writes.isEmpty)
+		#expect(model.session.exclusions[1] == nil)
+		model.session.libraryImports.removeAll()
+		model.beginReview(.exclude)
+		await model.submit(.exclude)
+		#expect(await transport.writes == [1])
+	}
+
 	@Test func noWriteWithoutMatchingReview() async throws {
 		let model = try await loaded()
 		await model.submit(.exclude)
@@ -446,6 +462,20 @@ private actor DiscoverTransport: RadarrTransport {
 		await reopened.checkPending()
 		#expect(reopened.results[3] == .excluded)
 		#expect(await transport.writes == [1, 3])
+	}
+
+	@Test func libraryImportNeedsMatchingPathToResolveAddition() async throws {
+		let model = try await loaded()
+		let key = Data("/Films/Island".utf8)
+		model.session.libraryImports[key] = 3
+		let attempt = model.session.additions.reserve(3)
+		model.session.additions.markUncertain(3, attempt: attempt)
+		await transport.own(3)
+		let reader = Discover.Model(session: model.session)
+		await reader.checkPending()
+		#expect(reader.pending)
+		#expect(model.session.libraryImports[key] == 3)
+		#expect(model.session.additions[3] == .uncertain)
 	}
 
 	@Test func reopenedDiscoverChecksPendingAdditionEvenAfterItLeavesFeed() async throws {

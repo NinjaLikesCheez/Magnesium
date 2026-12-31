@@ -58,6 +58,11 @@ struct DeletionFolder {
 			for depth in folder.key.indices.dropFirst() { parents.insert(Array(folder.key.prefix(depth))) }
 		}
 
+		// Unlike library rows, a deletion target isn't itself indexed among pending imports.
+		func disjoint(from folder: DeletionFolder) -> Bool {
+			!folders.contains(folder.key) && isolated(folder)
+		}
+
 		func isolated(_ folder: DeletionFolder) -> Bool {
 			!shared.contains(folder.key) && !parents.contains(folder.key)
 				&& !folder.key.indices.dropFirst().contains { folders.contains(Array(folder.key.prefix($0))) }
@@ -66,6 +71,22 @@ struct DeletionFolder {
 }
 
 extension MovieSummary {
+	package static func isolatedFromImports(_ movies: [Self], paths: some Collection<Data>) -> Bool {
+		guard !paths.isEmpty, let first = movies.first else { return true }
+		guard let style = first.deletionFolder?.style else { return false }
+		var index = DeletionFolder.Index()
+		for path in paths {
+			guard let folder = DeletionFolder(String(data: path, encoding: .utf8)), folder.style == style else {
+				return false
+			}
+			index.insert(folder)
+		}
+		return movies.allSatisfy { movie in
+			guard let folder = movie.deletionFolder, folder.style == style else { return false }
+			return index.disjoint(from: folder)
+		}
+	}
+
 	static func validateDeletion(_ ids: Set<Int>, library: [MovieSummary], roots: [RootFolder]) throws {
 		let configured = try roots.map { root in
 			guard let folder = DeletionFolder(root.path) else { throw RadarrError.validation }
