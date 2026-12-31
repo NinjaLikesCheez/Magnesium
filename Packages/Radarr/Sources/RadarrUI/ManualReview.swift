@@ -206,8 +206,9 @@ import RadarrAPI
 				let fresh = try await client.importCandidates(from: source, filterExistingFiles: filter)
 				for edit in selected {
 					guard let row = fresh.first(where: { $0.id == edit.id }), row.size == review.sizes[edit.movieId],
-						row.folderName == edit.item.folderName,
-						(row.movieFileId ?? 0) == 0, row.downloadId == review.target.downloadClientId
+						row.folderName.map({ Data($0.utf8) }) == edit.item.folderName.map({ Data($0.utf8) }),
+						(row.movieFileId ?? 0) == 0,
+						row.downloadId.map({ Data($0.utf8) }) == review.target.downloadClientId.map({ Data($0.utf8) })
 					else { throw RadarrError.invalidResponse }
 				}
 				if case .download(let item) = source {

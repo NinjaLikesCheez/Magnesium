@@ -27,6 +27,35 @@ import RadarrAPI
 	var removal: MovieRemoval.Model?
 	// Root editors share this generation, including while a lost reply awaits reconciliation.
 	var creatingRoots: [UUID: ImportSourceReservation] = [:]
+	struct RootUse {
+		let id: Int
+		let tree: ImportSourceReservation
+
+		func conflicts(with other: RootUse) -> Bool {
+			id == other.id || tree.conflicts(with: other.tree)
+		}
+	}
+
+	var removingRoots: [UUID: RootUse] = [:]
+	var removedRootIDs = Set<Int>()
+	// Key by movie, not path: different reviews may race for the same folder during preflight.
+	var importingRoots: [Int: RootUse] = [:]
+
+	func allowsRootRemoval(_ root: RootUse) -> Bool {
+		guard let session, !importingRoots.values.contains(where: { root.conflicts(with: $0) }) else { return false }
+		let paths = session.libraryImports.keys.map { String(data: $0, encoding: .utf8) }
+		return !root.tree.conflicts(with: .init(downloadID: nil, paths: paths))
+	}
+
+	func allowsLibraryImport(_ root: RootUse) -> Bool {
+		!removedRootIDs.contains(root.id) && !removingRoots.values.contains { root.conflicts(with: $0) }
+	}
+
+	func releaseRootChange(_ scope: UUID) {
+		creatingRoots[scope] = nil
+		removingRoots[scope] = nil
+	}
+
 	private let lists = NSHashTable<Movies.Model>.weakObjects()
 	private let details = NSHashTable<MovieDetail.Model>.weakObjects()
 	private(set) var saving: Set<Int> = []
@@ -43,9 +72,26 @@ import RadarrAPI
 			&& pending[id] == nil && problems[id] == nil && !locationUnverified(id)
 	}
 
-	func reserveFiles(_ id: Int) -> Bool {
+	// A check from an older review must never release a newer deletion's paths.
+	private var deletingFiles: [UUID: ImportSourceReservation] = [:]
+
+	func overlapsFileDeletion(_ source: ImportSourceReservation) -> Bool {
+		deletingFiles.values.contains(where: source.conflicts)
+	}
+
+	func reserveFiles(_ id: Int, deleting paths: [String] = [], owner: UUID? = nil) -> Bool {
 		guard canManageFiles(id) else { return false }
+		if !paths.isEmpty {
+			let source = ImportSourceReservation(downloadID: nil, paths: paths)
+			guard let owner, session?.commands.sourceBusy(source) == false else { return false }
+			deletingFiles[owner] = source
+		}
 		return saving.insert(id).inserted
+	}
+
+	func retainFileDeletion(_ owner: UUID, unresolved paths: [String]) {
+		guard deletingFiles[owner] != nil else { return }
+		deletingFiles[owner] = paths.isEmpty ? nil : ImportSourceReservation(downloadID: nil, paths: paths)
 	}
 
 	func releaseFiles(_ id: Int) { saving.remove(id) }
@@ -195,9 +241,17 @@ import RadarrAPI
 		}
 	}
 
+	func overlapsPhysicalMove(_ tree: ImportSourceReservation) -> Bool {
+		pending.values.contains { entry in
+			guard entry.draft.move, let trees = reservedTrees(entry) else { return false }
+			return tree.conflicts(with: trees)
+		}
+	}
+
 	private func allowsMove(_ entry: MovieSettings.Review) -> Bool {
 		guard let trees = reservedTrees(entry) else { return true }
 		guard let session else { return false }
+		if entry.draft.move, creatingRoots.values.contains(where: { trees.conflicts(with: $0) }) { return false }
 		// The ID guard owns this entry; other IDs (including bulk siblings) still reserve their paths.
 		guard !overlapsMove(trees, excluding: entry.id) else { return false }
 		let imports = session.libraryImports.keys.map { String(data: $0, encoding: .utf8) }
