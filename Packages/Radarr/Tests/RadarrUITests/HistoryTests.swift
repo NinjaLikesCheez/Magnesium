@@ -230,6 +230,44 @@ private actor HistoryTransport: RadarrTransport {
 		return (writer, transport)
 	}
 
+	@Test(arguments: [true, false])
+	func delayedPageWithoutGrabRequiresFreshValidation(fromMovie: Bool) async throws {
+		let initial = page([grab], total: 1)
+		let other = #"{"id":11,"movieId":7,"downloadId":"B","eventType":"downloadFailed"}"#
+		let delayed = page([other, failed], total: 3)
+		let latest = page([failed, grab], total: 2)
+		let transport = HistoryTransport([delayed, initial, initial, latest, latest, latest])
+		let global = try await model(transport)
+		let movie = MovieHistory.Model(session: global.session, movieID: 7, pageSize: 2)
+		let writer = fromMovie ? movie : global
+		let sibling = fromMovie ? global : movie
+		await transport.holdNextPage()
+		let pending = Task { await sibling.load() }
+		defer { pending.cancel(); writer.session.mutationCredentialWait = nil }
+		try await transport.waitForPage()
+		await writer.load()
+		let event = try #require(writer.items?.first)
+		try #require(writer.canMark(9))
+		writer.session.mutationCredentialWait = { @MainActor in
+			writer.session.mutationCredentialWait = nil
+			#expect(await transport.validations == 1)
+			#expect(sibling.outcome(9) == .sending)
+			await transport.releasePage()
+			await pending.value
+			#expect(sibling.items?.map(\.id) == [11, 10])
+			#expect(writer.items?.map(\.id) == [9])
+			#expect(await transport.writes.isEmpty)
+		}
+		await writer.markFailed(event)
+		#expect(writer.session.mutationCredentialWait == nil)
+		#expect(await transport.writes.isEmpty)
+		#expect(writer.outcome(9) == nil)
+		#expect(!writer.canMark(9))
+		await writer.load()
+		#expect(!writer.canMark(9))
+		#expect(await transport.writes.isEmpty)
+	}
+
 	@Test func newerFailureDuringMarkFailedCredentialsPreventsPost() async throws {
 		let initial = page([grab], total: 1)
 		let latest = page([failed, grab], total: 2)
