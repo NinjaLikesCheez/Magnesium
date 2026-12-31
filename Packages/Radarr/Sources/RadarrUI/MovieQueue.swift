@@ -17,6 +17,14 @@ struct MovieQueue: View {
 
 	var body: some View {
 		List {
+			NavigationLink {
+				ImportFolders(session: model.session, name: name)
+			} label: {
+				Label("Inspect a Folder", systemImage: "folder")
+			}
+			ForEach(model.session.commands.scans) { job in
+				ScanStatus(job: job, commands: model.session.commands)
+			}
 			ForEach(model.session.commands.uncertainRemovals) { removal in
 				Section("Queue action unconfirmed") {
 					ForEach(removal.rows) { row in Text(verbatim: row.heading).privacySensitive() }
@@ -177,6 +185,11 @@ private struct QueueInspection: View {
 				QueuePoster(item: item, covers: covers)
 			}
 			Section("Status") { QueueStatusView(item: item) }
+			if item.downloadId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
+				NavigationLink("Inspect Import Candidates") {
+					ImportInspection(session: session, source: .download(item), name: name)
+				}
+			}
 			Button("Queue actions", systemImage: "checklist", action: review)
 			if !item.messages.isEmpty {
 				Section("Needs attention") {

@@ -12,6 +12,11 @@ struct ImportSourceReservation {
 		self.paths = paths.map(Self.key)
 	}
 
+	init?(_ request: CommandRequest) {
+		guard let scan = request.scan else { return nil }
+		self.init(downloadID: scan.downloadClientId, paths: [scan.path])
+	}
+
 	private static func key(_ path: String?) -> [String]? {
 		guard let path, path.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
 		let folded = path.folding(options: .caseInsensitive, locale: nil)

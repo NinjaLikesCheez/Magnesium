@@ -49,11 +49,8 @@ struct CommandJob: Identifiable, Equatable {
 	private(set) var refreshID = UUID()
 	private var wake = UUID()
 	private var reads: [UUID: UUID] = [:]
-	var searchJobs: [CommandJob] { jobs.values.filter { $0.request != .refreshCollections } }
-	var needsObservation: Bool { jobs.values.contains(where: \.needsObservation) }
-	var observationID: UUID? { needsObservation || jobs.values.contains(where: \.removedFromQueueOnly) ? wake : nil }
-
-	init(session: RadarrSession) { self.session = session }
+	var searchJobs: [CommandJob] { jobs.values.filter { $0.request != .refreshCollections && $0.request.scan == nil } }
+	var scans: [CommandJob] { jobs.values.filter { $0.request.scan != nil } }
 
 	struct QueueRemoval: Identifiable {
 		let id: UUID
@@ -71,9 +68,12 @@ struct CommandJob: Identifiable, Equatable {
 	private var removals: [UUID: QueueRemoval] = [:]
 	var uncertainRemovals: [QueueRemoval] { removals.values.filter(\.uncertain) }
 
-	func sourceBusy(_ source: ImportSourceReservation) -> Bool {
+	func sourceBusy(_ source: ImportSourceReservation, excluding owner: UUID? = nil) -> Bool {
 		if removals.values.contains(where: { $0.sources().contains(where: source.conflicts) }) { return true }
-		return false
+		return scans.contains { job in
+			guard job.id != owner, job.reservesMovies, let other = ImportSourceReservation(job.request) else { return false }
+			return source.conflicts(with: other)
+		}
 	}
 
 	func removalBusy(for event: HistoryEvent) -> Bool {
@@ -109,6 +109,18 @@ struct CommandJob: Identifiable, Equatable {
 		removals[removal.id] = nil
 	}
 
+	func scanJob(for target: DownloadScan) -> CommandJob? {
+		scans.first { job in
+			guard let scan = job.request.scan else { return false }
+			return scan.path.utf8.elementsEqual(target.path.utf8)
+				|| (scan.downloadClientId != nil && scan.downloadClientId == target.downloadClientId)
+		}
+	}
+	var needsObservation: Bool { jobs.values.contains(where: \.needsObservation) }
+	var observationID: UUID? { needsObservation || jobs.values.contains(where: \.removedFromQueueOnly) ? wake : nil }
+
+	init(session: RadarrSession) { self.session = session }
+
 	func invalidate() {
 		session = nil
 		jobs.removeAll()
@@ -116,21 +128,30 @@ struct CommandJob: Identifiable, Equatable {
 		reads.removeAll()
 	}
 
-	func submit(_ request: CommandRequest, movies: [String] = []) async {
+	func submit(_ request: CommandRequest, movies: [String] = [], activity: RadarrSession.ActivityRevision? = nil) async {
 		guard let session, session.isConfigured, !Task.isCancelled, jobs[request] == nil else { return }
 		if request == .refreshCollections && !session.collections.consumeRefreshAuthorization() { return }
+		if case .downloadedMoviesScan(let scan) = request, scan.downloadClientId != nil { return }
+		if let scan = request.scan, scanJob(for: scan) != nil { return }
+		let source = ImportSourceReservation(request)
+		if let source, sourceBusy(source) { return }
 		let job = CommandJob(request: request, movies: movies)
 		jobs[request] = job
 		do {
-			let command = try await session.withMutation { try await $0.submit(request) }
+			let command = try await session.withMutation(activity: activity, isCurrent: {
+				if let source, self.sourceBusy(source, excluding: job.id) { return false }
+				return true
+			}, { try await $0.submit(request) })
 			accept(command, for: job)
 		} catch {
 			guard jobs[request]?.id == job.id else { return }
 			if error is CancellationError {
 				// The client only emits CancellationError before dispatch.
 				jobs[request] = nil
+				return
 			} else if let problem = error as? RadarrError {
 				jobs[request]?.state = .rejected(problem)
+				return
 			} else {
 				jobs[request]?.state = .submissionUncertain
 			}
@@ -222,7 +243,8 @@ struct CommandJob: Identifiable, Equatable {
 		case .completed:
 			updated.state = .completed
 			refreshID = UUID()
-		case .failed, .aborted, .orphaned: updated.state = .failed
+		case .failed, .aborted, .orphaned:
+			updated.state = .failed
 		case .cancelled: updated.state = .cancelled
 		}
 		jobs[job.request] = updated

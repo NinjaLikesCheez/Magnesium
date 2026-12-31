@@ -1,11 +1,50 @@
 import Foundation
 
+/// Byte identity matters on remote filesystems. Queue scans require both values;
+/// Radarr cannot resolve a downloadClientId into a scan path by itself.
+package struct DownloadScan: Hashable, Sendable {
+	package let path: String
+	package let downloadClientId: String?
+
+	package static func == (lhs: Self, rhs: Self) -> Bool {
+		lhs.path.utf8.elementsEqual(rhs.path.utf8)
+			&& lhs.downloadClientId.map { Data($0.utf8) } == rhs.downloadClientId.map { Data($0.utf8) }
+	}
+
+	package func hash(into hasher: inout Hasher) {
+		hasher.combine(Data(path.utf8))
+		hasher.combine(downloadClientId.map { Data($0.utf8) })
+	}
+
+	package init?(_ source: ImportSource) {
+		switch source {
+		case .folder(let folder):
+			path = folder
+			downloadClientId = nil
+		case .download(let item):
+			guard item.status == "completed", (item.sizeleft ?? 0) == 0,
+				!["downloading", "importing", "imported"].contains(item.trackedDownloadState ?? ""),
+				let id = item.downloadId, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+				let output = item.outputPath else { return nil }
+			path = output
+			downloadClientId = id
+		}
+		guard !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+	}
+}
+
 /// Closed set: never interpret a server-provided name or an empty selection as a command.
 package enum CommandRequest: Hashable, Sendable {
 	case moviesSearch(Set<Int>)
 	case missingMoviesSearch
 	case cutoffUnmetMoviesSearch
 	case refreshCollections
+	case downloadedMoviesScan(DownloadScan)
+
+	package var scan: DownloadScan? {
+		if case .downloadedMoviesScan(let scan) = self { return scan }
+		return nil
+	}
 
 	fileprivate var name: String {
 		switch self {
@@ -13,15 +52,21 @@ package enum CommandRequest: Hashable, Sendable {
 		case .missingMoviesSearch: "MissingMoviesSearch"
 		case .cutoffUnmetMoviesSearch: "CutoffUnmetMoviesSearch"
 		case .refreshCollections: "RefreshCollections"
+		case .downloadedMoviesScan: "DownloadedMoviesScan"
 		}
 	}
 
 	fileprivate struct Payload: Encodable {
 		let name: String
 		let movieIds: [Int]?
+		var path, downloadClientId, importMode: String?
 	}
 
 	fileprivate func payload() throws -> Payload {
+		if let scan {
+			return Payload(
+				name: name, movieIds: nil, path: scan.path, downloadClientId: scan.downloadClientId, importMode: "auto")
+		}
 		if case .moviesSearch(let ids) = self {
 			guard !ids.isEmpty, ids.allSatisfy({ $0 > 0 && Int32(exactly: $0) != nil }) else {
 				throw RadarrError.validation
@@ -42,6 +87,11 @@ package struct RadarrCommand: Equatable, Sendable {
 
 	fileprivate init?(_ resource: CommandResource, matching request: CommandRequest) {
 		guard resource.id > 0, resource.name == request.name else { return nil }
+		if let scan = request.scan {
+			guard let body = resource.body, let path = body.path, path.utf8.elementsEqual(scan.path.utf8),
+				body.downloadClientId.map({ Data($0.utf8) }) == scan.downloadClientId.map({ Data($0.utf8) }),
+				body.importMode == nil || body.importMode == "auto" else { return nil }
+		}
 		if request == .refreshCollections, resource.body?.collectionIds?.isEmpty == false { return nil }
 		if case .moviesSearch(let ids) = request {
 			guard let returned = resource.body?.movieIds, Set(returned) == ids else { return nil }
@@ -52,7 +102,10 @@ package struct RadarrCommand: Equatable, Sendable {
 }
 
 private struct CommandResource: Decodable, Sendable {
-	struct Body: Decodable { let movieIds, collectionIds: [Int]? }
+	struct Body: Decodable {
+		let movieIds, collectionIds: [Int]?
+		let path, downloadClientId, importMode: String?
+	}
 	enum Result: String, Decodable { case successful, unsuccessful, unknown }
 	let id: Int32
 	let name: String
@@ -65,7 +118,7 @@ extension RadarrClient {
 	package func submit(_ request: CommandRequest) async throws -> RadarrCommand {
 		let resource: CommandResource
 		do {
-			let expectedStatus = request == .refreshCollections ? 201 : nil
+			let expectedStatus = request == .refreshCollections || request.scan != nil ? 201 : nil
 			resource = try await post("command", body: request.payload(), expectedStatus: expectedStatus)
 		} catch RadarrError.http(404) {
 			// StartCommand calls Created(id) *after* Push. A missing resource is not a rejection.
