@@ -45,6 +45,10 @@ struct ConnectionForm: View {
 						QualitySizes(session: model.session, name: name).id(model.session.generation)
 					}
 					.disabled(model.attempt != nil || !canReuse || !model.secret.isEmpty)
+					NavigationLink("Custom Formats") {
+						CustomFormats(session: model.session, name: name).id(model.session.generation)
+					}
+					.disabled(model.attempt != nil || !canReuse || !model.secret.isEmpty)
 					NavigationLink("Diagnostics") {
 						Diagnostics(session: model.session, name: name).id(model.session.generation)
 					}

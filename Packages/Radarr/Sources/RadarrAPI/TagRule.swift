@@ -27,6 +27,12 @@ private extension Dictionary where Key == String, Value == FilterValue {
 
 /// Patch only edited keys. Future specification attributes and field metadata round-trip unchanged.
 package struct TagCondition: Codable, Equatable, Sendable {
+	// Editor identity is neither wire data nor part of snapshot equality.
+	package private(set) var editorID = UUID()
+	package static func == (lhs: Self, rhs: Self) -> Bool {
+		lhs.properties == rhs.properties && lhs.fields == rhs.fields
+	}
+
 	private var properties: [String: FilterValue]
 	package var fields: [TagField]
 
@@ -50,6 +56,38 @@ package struct TagCondition: Codable, Equatable, Sendable {
 	}
 
 	package var implementation: String { properties.text("implementation") ?? "" }
+	package var validFormatCondition: Bool {
+		guard case .list = properties["fields"], case .flag = properties["negate"],
+			case .flag = properties["required"], let name = properties.text("name") else { return false }
+		let keys: Set<String> = ["id", "name", "implementation", "implementationName", "infoLink", "required", "negate"]
+		return !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !implementation.isEmpty
+			&& properties.allSatisfy { key, value in
+				key == "fields" || (key == "presets" && (value == .null || value == .list([])))
+					|| (keys.contains(key) && value.formatScalar)
+			} && fields.allSatisfy(\.validFormatField)
+	}
+
+	// The v6/v7 web exporter replaces the API field array with a name-to-value object.
+	mutating func expandImportedFields() {
+		guard case .object(let values) = properties["fields"] else { return }
+		fields = values.sorted { $0.key < $1.key }.map { key, value in
+			TagField(properties: ["name": .text(key), "value": value])
+		}
+		properties["fields"] = .list([])
+	}
+
+	func matchesFormat(_ other: Self) -> Bool {
+		name == other.name && implementation == other.implementation && required == other.required && negate == other.negate
+			&& fields.sorted { $0.key < $1.key }.elementsEqual(other.fields.sorted { $0.key < $1.key }) {
+				$0.key == $1.key && $0.hasSameValue(as: $1)
+			}
+	}
+	package var formatTemplate: Self {
+		var copy = template
+		copy.editorID = UUID()
+		copy.properties["presets"] = nil
+		return copy
+	}
 	package var title: String { properties.text("implementationName") ?? implementation }
 	package var name: String {
 		get { properties.text("name") ?? title }
@@ -70,6 +108,38 @@ package struct TagCondition: Codable, Equatable, Sendable {
 		copy.required = required
 		copy.negate = negate
 		return copy
+	}
+}
+
+private extension FilterValue {
+	var formatScalar: Bool {
+		switch self {
+		case .list, .object: false
+		default: true
+		}
+	}
+}
+
+private extension TagField {
+	// Radarr builds Field and SelectOption metadata afresh. Don't silently discard extensions.
+	var validFormatField: Bool {
+		let keys: Set<String> = [
+			"name", "order", "label", "unit", "helpText", "helpTextWarning", "helpLink", "type", "advanced",
+			"selectOptionsProviderAction", "section", "hidden", "privacy", "placeholder", "isFloat",
+		]
+		let optionKeys: Set<String> = ["value", "name", "order", "hint", "dividerAfter"]
+		return properties.allSatisfy { key, item in
+			if key == "value" {
+				if case .list(let values) = item { return values.allSatisfy(\.formatScalar) }
+				return item.formatScalar
+			}
+			guard key == "selectOptions" else { return keys.contains(key) && item.formatScalar }
+			guard case .list(let options) = item else { return item == .null }
+			return options.allSatisfy { option in
+				guard case .object(let values) = option else { return false }
+				return values.allSatisfy { optionKeys.contains($0.key) && $0.value.formatScalar }
+			}
+		}
 	}
 }
 
@@ -97,6 +167,11 @@ package struct TagField: Equatable, Sendable {
 		}
 	}
 
+	package var key: String { properties.text("name") ?? "" }
+	package var value: FilterValue? {
+		get { properties["value"] }
+		set { properties["value"] = newValue }
+	}
 	package var title: String { properties.text("label") ?? properties.text("name") ?? "Value" }
 	package var kind: String { properties.text("type")?.lowercased() ?? "" }
 	package var integer: Int {
