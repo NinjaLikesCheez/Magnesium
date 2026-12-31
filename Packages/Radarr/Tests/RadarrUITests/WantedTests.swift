@@ -10,15 +10,19 @@ private actor WantedTransport: RadarrTransport {
 	var profiles: [String?]
 	var pending: AsyncStream<CheckedContinuation<Void, Never>>.Continuation?
 	var pauseProfiles = false
+	var skipNextPage = false
 
 	init(_ pages: [String?], profiles: [String?] = []) {
 		self.pages = pages
 		self.profiles = profiles
 	}
 
-	func suspendNextRequest(profiles: Bool = false) -> AsyncStream<CheckedContinuation<Void, Never>> {
+	func suspendNextRequest(
+		profiles: Bool = false, afterNextPage: Bool = false
+	) -> AsyncStream<CheckedContinuation<Void, Never>> {
 		let (stream, continuation) = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
 		pauseProfiles = profiles
+		skipNextPage = afterNextPage
 		pending = continuation
 		return stream
 	}
@@ -39,7 +43,9 @@ private actor WantedTransport: RadarrTransport {
 			try #require(!pages.isEmpty)
 			body = pages.removeFirst()
 		}
-		if let pending, pauseProfiles == isProfile {
+		if !isProfile, skipNextPage {
+			skipNextPage = false
+		} else if let pending, pauseProfiles == isProfile {
 			self.pending = nil
 			await withCheckedContinuation { continuation in
 				pending.yield(continuation)
@@ -119,8 +125,63 @@ private actor WantedTransport: RadarrTransport {
 	private let shifted = #"{"page":1,"pageSize":2,"totalRecords":5,"records":[{"id":2},{"id":3}]}"#
 	private let rewind = #"{"page":2,"pageSize":2,"totalRecords":5,"records":[{"id":4},{"id":5}]}"#
 
+	private let five = #"{"page":1,"pageSize":2,"totalRecords":5,"records":[{"id":1},{"id":2}]}"#
+	private let remaining = #"{"page":1,"pageSize":2,"totalRecords":4,"records":[{"id":2},{"id":3}]}"#
+	private let lastFour = #"{"page":2,"pageSize":2,"totalRecords":4,"records":[{"id":4},{"id":5}]}"#
+
+	@Test func shrinkingTotalWithoutRewindRebuildsThroughRequestedPage() async throws {
+		let transport = WantedTransport([five, lastFour, remaining, lastFour])
+		let wanted = try await model(transport)
+		await wanted.load()
+		wanted.toggleSelection(1)
+		wanted.destination = 1
+		try #require(wanted.selectionScope == .movies([1]))
+		await wanted.load(page: 2)
+		#expect(wanted.movies?.map(\.id) == [2, 3, 4, 5])
+		#expect(wanted.selection.isEmpty)
+		#expect(wanted.selectionScope == nil)
+		#expect(wanted.destination == 1)
+		#expect(wanted.nextPage == nil)
+		#expect(wanted.problem == nil)
+		#expect(await transport.requestedPages == [1, 2, 1, 2])
+	}
+
+	@Test func secondShrinkDuringRebuildOffersRetryInsteadOfMixingPages() async throws {
+		let shorter = #"{"page":2,"pageSize":2,"totalRecords":3,"records":[{"id":5}]}"#
+		let transport = WantedTransport([five, lastFour, remaining, shorter])
+		let wanted = try await model(transport)
+		await wanted.load()
+		wanted.toggleSelection(1)
+		await wanted.load(page: 2)
+		#expect(wanted.movies?.map(\.id) == [1, 2])
+		#expect(wanted.selectionScope == .movies([1]))
+		#expect(wanted.failedPage == 1)
+		#expect(await transport.requestedPages == [1, 2, 1, 2])
+	}
+
+	@Test(.timeLimit(.minutes(1)), arguments: [false, true])
+	func interruptedRebuildNeverPublishesPartialRows(refresh: Bool) async throws {
+		let transport = WantedTransport([five, lastFour, remaining, empty])
+		let wanted = try await model(transport)
+		await wanted.load()
+		wanted.toggleSelection(1)
+		var pending = await transport.suspendNextRequest(afterNextPage: true).makeAsyncIterator()
+		let load = Task { await wanted.load(page: 2) }
+		let response = try #require(await pending.next())
+		#expect(wanted.movies?.map(\.id) == [1, 2])
+		if refresh { await wanted.load() } else { load.cancel() }
+		response.resume()
+		await load.value
+		#expect(wanted.movies?.map(\.id) == (refresh ? [] : [1, 2]))
+		#expect(wanted.selection == (refresh ? [] : [1]))
+		#expect(wanted.nextPage == (refresh ? nil : 2))
+		#expect(wanted.problem == nil)
+		#expect(!wanted.loading)
+		#expect(await transport.requestedPages == (refresh ? [1, 2, 1, 1] : [1, 2, 1]))
+	}
+
 	@Test func rewindReplacesStalePrefixAndKeepsOnlySurvivingSelection() async throws {
-		let transport = WantedTransport([original, second, rewind, shifted, rewind])
+		let transport = WantedTransport([original, second, lastFour, remaining, lastFour])
 		let wanted = try await model(transport)
 		await wanted.load()
 		await wanted.load(page: 2)
@@ -136,11 +197,23 @@ private actor WantedTransport: RadarrTransport {
 		#expect(await transport.requestedPages == [1, 2, 3, 1, 2])
 	}
 
+	@Test func rewindWithKnownMoreLeavesTheNextPageReachable() async throws {
+		let tail = #"{"page":3,"pageSize":2,"totalRecords":5,"records":[{"id":6}]}"#
+		let transport = WantedTransport([original, second, rewind, shifted, rewind, tail])
+		let wanted = try await model(transport)
+		for page in 1...3 { await wanted.load(page: page) }
+		#expect(wanted.nextPage == 3)
+		await wanted.load(page: 3)
+		#expect(wanted.movies?.map(\.id) == [2, 3, 4, 5, 6])
+		#expect(wanted.nextPage == nil)
+		#expect(await transport.requestedPages == [1, 2, 3, 1, 2, 3])
+	}
+
 	@Test(arguments: [false, true])
 	func rebuildAcceptsShortTailOrRepeatedFullLastPage(exactMultiple: Bool) async throws {
 		let third = #"{"page":3,"pageSize":2,"totalRecords":7,"records":[{"id":5},{"id":6}]}"#
 		let tail = #"{"page":3,"pageSize":2,"totalRecords":5,"records":[{"id":6}]}"#
-		let transport = WantedTransport([original, second, third, rewind, shifted, rewind, exactMultiple ? rewind : tail])
+		let transport = WantedTransport([original, second, third, rewind, shifted, rewind, exactMultiple ? lastFour : tail])
 		let wanted = try await model(transport)
 		for page in 1...4 { await wanted.load(page: page) }
 		let expected = exactMultiple ? [2, 3, 4, 5] : [2, 3, 4, 5, 6]

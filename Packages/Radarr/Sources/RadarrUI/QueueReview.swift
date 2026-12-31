@@ -51,6 +51,7 @@ extension QueueItem {
 	let queue: MovieQueue.Model
 	let rows: [QueueItem]
 	private var cancelled = false
+	private let reservationID = UUID()
 	private var submitted: Set<Int> = []
 	private(set) var collateral: [QueueItem] = []
 	private(set) var busy = false
@@ -125,17 +126,14 @@ extension QueueItem {
 		for row in chosen { results[row.id] = row.supports(action) ? .notSent : .ineligible }
 		guard results.values.contains(.notSent) else { return }
 		let commands = queue.session.commands
-		let removal = CommandJobs.QueueRemoval(rows: chosen.filter { !$0.pendingRelease && results[$0.id] == .notSent })
+		let removal = CommandJobs.QueueRemoval(id: reservationID, rows: chosen.filter { results[$0.id] == .notSent })
 		guard commands.reserve(removal) else {
 			for row in chosen where results[row.id] == .notSent { results[row.id] = .busy }
 			return
 		}
 		defer {
-			let unverified = reply == .accepted && removal.rows.contains {
-				submitted.contains($0.id) && results[$0.id] != .absent
-			}
 			let affected: Set<Int> = reply == .accepted || reply == .uncertain ? submitted : []
-			commands.finish(removal, submitted: affected, uncertain: reply == .uncertain || unverified)
+			commands.finish(removal, submitted: affected, unresolved: affected.filter { results[$0] != .absent })
 		}
 		await withReview { await submit(action, chosen: chosen, selection: selection) }
 	}
@@ -186,6 +184,7 @@ extension QueueItem {
 	func recheck() async {
 		guard !cancelled, queue.current, !busy, !queue.reviewing, !queue.loading, !results.isEmpty else { return }
 		await withReview { await reconcile() }
+		queue.session.commands.retainUnresolved(reservationID, ids: submitted.filter { results[$0] != .absent })
 	}
 
 	private func withReview(_ operation: () async -> Void) async {
