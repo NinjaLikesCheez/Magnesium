@@ -6,12 +6,14 @@ enum RadarrTab: String, CaseIterable {
 	case movies
 	case calendar
 	case queue
+	case wanted
 
 	var icon: String {
 		switch self {
 		case .movies: "film"
 		case .calendar: "calendar"
 		case .queue: "tray.and.arrow.down"
+		case .wanted: "list.bullet.rectangle"
 		}
 	}
 }
@@ -111,6 +113,7 @@ struct RadarrTabs<Content: View>: View {
 						case .movies: movies()
 						case .calendar: ReleaseCalendar(session: session)
 						case .queue: MovieQueue(session: session)
+						case .wanted: WantedMovies(session: session)
 						}
 					}
 				}
