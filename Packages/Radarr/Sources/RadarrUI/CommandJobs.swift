@@ -135,6 +135,15 @@ struct CommandJob: Identifiable, Equatable {
 		return true
 	}
 
+	func didRemove(_ id: UUID, submitted: Set<Int>, before: RadarrSession.ActivityRevision) {
+		guard let session, let removal = removals[id] else { return }
+		let sources = removal.sources(for: submitted)
+		guard !sources.isEmpty, sources.count == submitted.count else { return }
+		for review in reviews.allObjects {
+			review.didRemove(sources, before: before, after: session.activityRevision)
+		}
+	}
+
 	func finish(_ removal: QueueRemoval, submitted: Set<Int>, unresolved: Set<Int>) {
 		// A local DELETE can finish between two preflight reads without a socket event.
 		let sources = removal.sources(for: submitted)
