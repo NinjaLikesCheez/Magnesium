@@ -12,7 +12,7 @@ struct CollectionEditor: View {
 	@State private var problem: CollectionsScreen.Model.Problem?
 	@State private var optionsFailed = false
 	@State private var retry = UUID()
-	@State private var reviewing = false
+	@State private var review: CollectionsScreen.Model.Review?
 	@State private var operation: Task<Void, Never>?
 
 	init(session: RadarrSession, name: String, items: [MovieCollection]) {
@@ -39,19 +39,21 @@ struct CollectionEditor: View {
 				Button("Retry Loading Options") { retry = UUID() }
 			} else if let options, let snapshot = store.snapshot {
 				Group {
-					settings(options).disabled(reviewing)
-					if reviewing {
+					settings(options).disabled(review != nil)
+					if let review {
 						Section("Review Changes") {
-							CollectionEffects(name: name, snapshot: snapshot, plan: plan)
-							Button("Save Policy") { save(store) }
-							Button("Keep Editing") { reviewing = false }
+							CollectionEffects(name: name, snapshot: review.snapshot, plan: review.plan)
+							Button("Save Policy") { save(review, to: store) }
+							Button("Keep Editing") { self.review = nil }
 						}
 					} else {
 						if !options.permits(plan) && !bulk {
 							Text("Choose a reachable folder, profile, availability and monitoring settings.")
 						}
-						Button("Review Changes") { reviewing = true }
-							.disabled(!options.permits(plan) || plan.matches(snapshot, targets: plan.targets(in: snapshot)))
+						let targets = plan.targets(in: snapshot)
+						if !targets.complete { Text(CollectionsScreen.Model.Problem.incomplete.subtitle) }
+						Button("Review Changes") { review = store.review(plan, in: snapshot) }
+							.disabled(!targets.complete || !options.permits(plan) || plan.matches(snapshot, targets: targets))
 					}
 				}.disabled(!store.canChangeCollections)
 			} else {
@@ -79,20 +81,18 @@ struct CollectionEditor: View {
 		.onDisappear { operation?.cancel() }
 	}
 
-	private func save(_ store: CollectionsScreen.Model) {
-		guard operation == nil, let snapshot = store.snapshot else { return }
-		let proposal = plan
-		let targets = proposal.targets(in: snapshot)
+	private func save(_ approval: CollectionsScreen.Model.Review, to store: CollectionsScreen.Model) {
+		guard operation == nil else { return }
 		operation = Task {
-			await store.save(proposal)
+			await store.save(approval)
 			operation = nil
 			guard !Task.isCancelled else { return }
 			if store.problem == nil && (store.pending != nil || store.snapshot.map({
-				proposal.matches($0, targets: targets)
+				approval.plan.matches($0, targets: approval.targets)
 			}) == true) {
 				dismiss()
 			} else {
-				reviewing = false
+				review = nil
 			}
 		}
 	}
