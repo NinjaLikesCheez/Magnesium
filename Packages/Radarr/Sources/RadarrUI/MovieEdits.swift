@@ -56,7 +56,9 @@ import RadarrAPI
 		defer { saving.remove(id) }
 		problems[id] = nil
 		do {
-			let result = try await session.withMutation { try await $0.updateMovie(id, change: change) }
+			let result = try await session.withMutation(activity: session.activityRevision) {
+				try await $0.updateMovie(id, change: change)
+			}
 			guard session.edits === self else { return }
 			apply(result)
 		} catch let conflict as MovieEditConflict {

@@ -125,9 +125,9 @@ extension WantedMovies {
 						if result.page != 1 { continue }
 					} else if shifted {
 						// An exact multiple can repeat the last full page. Never restart a rebuild.
-						guard result.page == page - 1, result.records.map(\.id) == lastRebuiltIDs else {
-							throw RadarrError.invalidResponse
-						}
+						guard result.page == page - 1, result.records.map(\.id) == lastRebuiltIDs,
+							total == result.page * pageSize, rows.count == total
+						else { throw RadarrError.invalidResponse }
 						more = false
 						break
 					}
@@ -139,11 +139,12 @@ extension WantedMovies {
 					lastRebuiltIDs = result.records.map(\.id)
 					page += 1
 				}
+				// A shifted prefix can leave hidden IDs blocking the surviving selection.
+				if rebuilding || total < totalRecords || !more { selection.formIntersection(indices.keys) }
 				totalRecords = total
 				movies = rows
 				if page == 1 { searchRevision = revision }
 				nextPage = more ? page + window : nil
-				if !more { selection.formIntersection(indices.keys) }
 				failedPage = nil
 				problem = nil
 				if page == 1 || rebuilding { targets = nil }

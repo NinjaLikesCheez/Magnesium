@@ -236,3 +236,35 @@ actor ImportSpy: RadarrTransport {
 		#expect(queries.map { $0.last?.value } == ["true", "false", "false"])
 	}
 }
+
+extension ImportInspectionTests {
+	@Test(arguments: [RadarrEvent.queue, .movie], [true, false])
+	func activityInvalidatesInspection(_ event: RadarrEvent, duringLoad: Bool) async throws {
+		let spy = ImportSpy([(200, rejected), (200, rejected)])
+		let session = try await configured(spy)
+		let model = ImportInspection.Model(session: session, source: .folder("/Inbox"))
+		if duringLoad {
+			let tick = ManualTick()
+			await spy.suspendNext("GET manualimport", tick: tick)
+			let task = Task {
+				defer { tick.ticks.continuation.finish() }
+				await model.load()
+			}
+			let response = try await tick.next()
+			session.recordActivity(event)
+			response.resume()
+			await task.value
+		} else {
+			await model.load()
+			let approval = try #require(model.scan)
+			session.recordActivity(event)
+			await model.confirm(approval)
+		}
+		#expect(model.stale)
+		#expect(model.scan == nil)
+		#expect(ManualReview(model) == nil)
+		await model.load()
+		#expect(model.scan != nil)
+		#expect(await spy.calls == ["GET manualimport", "GET manualimport"])
+	}
+}
