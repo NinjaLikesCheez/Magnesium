@@ -17,6 +17,7 @@ let package = Package(
 			dependencies: [
 				"MagnesiumModule", "RadarrAPI", "Common",
 				.product(name: "CommonUI", package: "Common"),
+				.product(name: "CommonArrUI", package: "Common"),
 			],
 			resources: [.process("Resources")]
 		),

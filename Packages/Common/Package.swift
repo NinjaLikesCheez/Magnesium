@@ -5,6 +5,7 @@ let package = Package(
 	name: "Common",
 	platforms: [.iOS(.v26), .macOS(.v26), .tvOS(.v26), .visionOS(.v26)],
 	products: [
+		.library(name: "CommonArrUI", targets: ["CommonArrUI"]),
 		.library(
 			name: "Common",
 			targets: ["Common"]
@@ -16,6 +17,8 @@ let package = Package(
 	],
 	dependencies: [],
 	targets: [
+		.target(name: "CommonArrUI"),
+		.testTarget(name: "CommonArrUITests", dependencies: ["CommonArrUI"]),
 		.target(
 			name: "Common",
 		),

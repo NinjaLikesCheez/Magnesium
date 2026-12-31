@@ -18,6 +18,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	private let transport: (any RadarrTransport)?
 	private var connection: Connection?
 	private(set) var generation = UUID()
+	private(set) var covers: MovieCovers?
 	private enum Storage { case ready, locked, malformed, removalFailed, removed }
 	private var storage = Storage.locked
 	var locked: Bool { storage == .locked || storage == .removalFailed }
@@ -54,6 +55,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 				connection = record
 				// A failed removal must never reauthorize clients from the previous generation.
 				if storage != .removalFailed { generation = record.generation }
+				covers = MovieCovers(session: self)
 			}
 			storage = .ready
 		} catch { return }  // Keep the retry state, including any previous removal failure.
@@ -83,6 +85,8 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 		cancellations.removeAll()
 		connection = record
 		generation = record?.generation ?? UUID()
+		if let cache = covers?.cache { Task { await cache.removeAll() } }
+		covers = record == nil ? nil : MovieCovers(session: self)
 	}
 
 	/// Only reuse a saved key at its original endpoint. Never copy it into editable form state.
