@@ -93,7 +93,7 @@ public struct MovieExtra: Decodable, Sendable {
 }
 
 public struct MovieFile: Decodable, Sendable {
-	public struct Named: Decodable, Sendable {
+	public struct Named: Decodable, Equatable, Sendable {
 		public let name: String?
 	}
 
