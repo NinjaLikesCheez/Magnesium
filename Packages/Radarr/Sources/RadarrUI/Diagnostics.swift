@@ -31,8 +31,9 @@ struct Diagnostics: View {
 				}
 				section("Storage", model.storage) { disks in
 					if disks.isEmpty { Text("No volumes reported") }
+					let titles = Self.volumeTitles(disks)
 					ForEach(Array(disks.enumerated()), id: \.offset) { index, disk in
-						volume(disk, number: index + 1)
+						volume(disk, title: titles[index])
 					}
 					Text("Radarr may omit inaccessible volumes.").font(.footnote).foregroundStyle(.secondary)
 					NavigationLink("Check Root Folder Access") { folders }
@@ -88,10 +89,19 @@ struct Diagnostics: View {
 		}.accessibilityElement(children: .combine)
 	}
 
-	private func volume(_ disk: DiskSpace, number: Int) -> some View {
+	static func volumeTitles(_ disks: [DiskSpace]) -> [String] {
+		let groups = Dictionary(grouping: disks, by: \.label)
+		return disks.enumerated().map { index, disk in
+			let path = disk.path.flatMap { $0.isEmpty ? nil : $0 }
+			guard let label = disk.label, !label.isEmpty else { return path ?? "Volume \(index + 1)" }
+			guard let path, path != label, groups[label, default: []].count > 1 else { return label }
+			return "\(label)\n\(path)"
+		}
+	}
+
+	private func volume(_ disk: DiskSpace, title: String) -> some View {
 		VStack(alignment: .leading, spacing: 6) {
-			let title = [disk.label, disk.path].compactMap { $0 }.first { !$0.isEmpty }
-			Text(verbatim: title ?? "Volume \(number)")
+			Text(verbatim: title)
 				.font(.headline).privacySensitive()
 			if disk.hasCapacity, let free = disk.freeSpace, let total = disk.totalSpace {
 				Text("\(free, format: .byteCount(style: .file)) free of \(total, format: .byteCount(style: .file))")
