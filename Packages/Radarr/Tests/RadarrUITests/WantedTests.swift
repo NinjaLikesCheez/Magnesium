@@ -179,10 +179,15 @@ private actor WantedTransport: RadarrTransport {
 	}
 
 	@Test func rewindWithKnownMoreLeavesTheNextPageReachable() async throws {
-		let tail = #"{"page":3,"pageSize":2,"totalRecords":5,"records":[{"id":6}]}"#
 		let transport = WantedTransport([original, second, rewind, shifted, rewind, tail])
 		let wanted = try await model(transport)
-		for page in 1...3 { await wanted.load(page: page) }
+		await wanted.load()
+		await wanted.load(page: 2)
+		wanted.toggleSelection(1)
+		wanted.toggleSelection(3)
+		await wanted.load(page: 3)
+		#expect(wanted.selection == [3])
+		#expect(wanted.selectionScope == .movies([3]))
 		#expect(wanted.nextPage == 3)
 		await wanted.load(page: 3)
 		#expect(wanted.movies?.map(\.id) == [2, 3, 4, 5, 6])
@@ -190,10 +195,38 @@ private actor WantedTransport: RadarrTransport {
 		#expect(await transport.requestedPages == [1, 2, 3, 1, 2, 3])
 	}
 
+	private let third = #"{"page":3,"pageSize":2,"totalRecords":7,"records":[{"id":5},{"id":6}]}"#
+	private let tail = #"{"page":3,"pageSize":2,"totalRecords":5,"records":[{"id":6}]}"#
+
+	@Test func repeatedBoundaryWithOutstandingRecordsOffersBoundedRetry() async throws {
+		let transport = WantedTransport([original, second, third, rewind, shifted, rewind, rewind, shifted, rewind, tail])
+		let wanted = try await model(transport)
+		for page in 1...3 { await wanted.load(page: page) }
+		wanted.toggleSelection(1)
+		wanted.toggleSelection(3)
+		await wanted.load(page: 4)
+		#expect(await transport.requestedPages == [1, 2, 3, 4, 1, 2, 3])
+		#expect(wanted.movies?.map(\.id) == [1, 2, 3, 4, 5, 6])
+		#expect(wanted.selectionScope == .movies([1, 3]))
+		#expect(wanted.problem != nil)
+		let retry = try #require(wanted.failedPage)
+		#expect(retry == 1)
+		await wanted.load(page: retry)
+		#expect(wanted.selectionScope == .movies([3]))
+		for _ in 0..<2 {
+			let page = try #require(wanted.nextPage)
+			await wanted.load(page: page)
+		}
+		#expect(wanted.movies?.map(\.id) == [2, 3, 4, 5, 6])
+		#expect(wanted.selectionScope == .movies([3]))
+		#expect(wanted.nextPage == nil)
+		#expect(wanted.failedPage == nil)
+		#expect(wanted.problem == nil)
+		#expect(await transport.requestedPages == [1, 2, 3, 4, 1, 2, 3, 1, 2, 3])
+	}
+
 	@Test(arguments: [false, true])
 	func rebuildAcceptsShortTailOrRepeatedFullLastPage(exactMultiple: Bool) async throws {
-		let third = #"{"page":3,"pageSize":2,"totalRecords":7,"records":[{"id":5},{"id":6}]}"#
-		let tail = #"{"page":3,"pageSize":2,"totalRecords":5,"records":[{"id":6}]}"#
 		let transport = WantedTransport([original, second, third, rewind, shifted, rewind, exactMultiple ? lastFour : tail])
 		let wanted = try await model(transport)
 		for page in 1...4 { await wanted.load(page: page) }
