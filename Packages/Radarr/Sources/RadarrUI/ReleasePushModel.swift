@@ -148,9 +148,7 @@ extension ReleasePush {
 					fresh.quality == selection.quality else { throw RadarrError.validation }
 				let decision = try await session.withMutation(activity: activity, isCurrent: {
 					self.current && self.token == revision && self.attempt === claim
-				}) {
-					try await $0.push(release, expectedMovieID: selection.movieID)
-				}
+				}, { try await $0.push(release, expectedMovieID: selection.movieID) })
 				switch decision {
 				case .approved: claim.state = .approved
 				case .delayed: claim.state = .delayed

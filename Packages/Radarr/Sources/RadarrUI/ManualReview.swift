@@ -29,7 +29,7 @@ import RadarrAPI
 	}
 	private var replacementPaths: [String] {
 		selected.compactMap { edit in
-			previous[edit.movieId]?.path.map { String(decoding: $0, as: UTF8.self) }
+			previous[edit.movieId]?.path.flatMap { String(bytes: $0, encoding: .utf8) }
 		}
 	}
 	private var reservation: ImportSourceReservation {
