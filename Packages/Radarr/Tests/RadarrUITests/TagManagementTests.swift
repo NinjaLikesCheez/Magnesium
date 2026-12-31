@@ -8,6 +8,28 @@ private actor TagServer: RadarrTransport {
 	private var indexers = "[]"
 	private var label = "harbor"
 	private var rules = "[]"
+	private var persistThen404 = false
+	private var createdTag: String?
+	func loseCreateReply() { persistThen404 = true }
+
+	func seedTitleRule(_ term: String) {
+		rules = #"""
+			[{"id":12,"name":"Original","tags":[7],"removeTagsAutomatically":false,"specifications":[
+			{"implementation":"TitleSpecification","name":"Title","required":false,"negate":false,
+			"fields":[{"name":"value","type":"tag","value":["\#(term)"]}]}]}]
+			"""#
+	}
+
+	private func updatedRule(_ request: URLRequest) throws -> String {
+		let data = try #require(request.httpBody)
+		var rule = try JSONDecoder().decode(TagRule.self, from: data)
+		let term = try #require(rule.specifications.first?.fields.first?.terms.first)
+		#expect(term.utf8.elementsEqual("^caf\u{E9}$".utf8))
+		rule.specifications[0].fields[0].terms = ["^cafe\u{301}$"]
+		let encoded = try JSONEncoder().encode([rule])
+		rules = try #require(String(data: encoded, encoding: .utf8))
+		return try #require(String(data: data, encoding: .utf8))
+	}
 	private(set) var writes: [String] = []
 	let version: String
 	init(_ version: String = "7.1.2.11103") { self.version = version }
@@ -24,7 +46,8 @@ private actor TagServer: RadarrTransport {
 		if request.httpMethod != "GET" { writes.append(route) }
 		switch route {
 		case "GET /movies/api/v3/tag":
-			body = #"[{"id":7,"label":"\#(label)"}]"#
+			let extra = createdTag.map { "," + $0 } ?? ""
+			body = #"[{"id":7,"label":"\#(label)"}\#(extra)]"#
 			if !writes.isEmpty, let action = onReadback {
 				onReadback = nil
 				await action()
@@ -44,9 +67,20 @@ private actor TagServer: RadarrTransport {
 			#expect(rule.specifications.first?.name == "Monitored")
 			rule.id = 19
 			let encoded = try JSONEncoder().encode(rule)
-			body = try #require(String(data: encoded, encoding: .utf8))
-			rules = "[\(body)]"
-			status = 201
+			let saved = try #require(String(data: encoded, encoding: .utf8))
+			rules = "[\(saved)]"
+			body = persistThen404 ? "" : saved
+			status = persistThen404 ? 404 : 201
+		case "PUT /movies/api/v3/autotagging/12":
+			body = try updatedRule(request)
+			status = 202
+		case "POST /movies/api/v3/tag" where persistThen404:
+			let data = try #require(request.httpBody)
+			let payload = try JSONDecoder().decode([String: String].self, from: data)
+			#expect(payload == ["label": "night"])
+			createdTag = #"{"id":11,"label":"night"}"#
+			body = ""
+			status = 404
 		case "POST /movies/api/v3/tag": throw URLError(.timedOut)
 		case "DELETE /movies/api/v3/tag/7":
 			occupy()
@@ -80,6 +114,58 @@ private actor TagServer: RadarrTransport {
 		try #require(setup.save())
 		await session.tagManager.refresh()
 		return session
+	}
+
+	@Test(arguments: [false, true])
+	func persistedCreateAfter404ReconcilesOnce(isRule: Bool) async throws {
+		let server = TagServer()
+		let session = try await load(server)
+		let model = session.tagManager
+		let before = try #require(model.snapshot)
+		var rule = TagRule()
+		rule.name = "Weekend"
+		rule.tags = [7]
+		rule.removeTagsAutomatically = true
+		rule.specifications = [try #require(before.schema.first).template]
+		let change: TagChange = isRule ? .rule(rule) : .tag(nil, "night")
+		await server.loseCreateReply()
+		#expect(await model.submit(change, from: before))
+		#expect(model.problem == nil)
+		#expect(!model.uncertain)
+		let after = try #require(model.snapshot)
+		if isRule {
+			#expect(after.rules.filter { $0.name == "Weekend" }.map(\.id) == [19])
+			#expect(!before.rules.contains { $0.id == 19 })
+		} else {
+			#expect(after.tags.filter { $0.label == "night" }.map(\.id) == [11])
+			#expect(!before.tags.contains { $0.id == 11 })
+		}
+		#expect(await !model.submit(change, from: before))
+		let endpoint = isRule ? "autotagging" : "tag"
+		#expect(await server.writes == ["POST /movies/api/v3/\(endpoint)"])
+	}
+
+	@Test(arguments: [false, true])
+	func ruleRegexBytesMustMatch(atPreflight: Bool) async throws {
+		let server = TagServer()
+		await server.seedTitleRule("^caf\u{E9}$")
+		let session = try await load(server)
+		let model = session.tagManager
+		let before = try #require(model.snapshot)
+		var rule = try #require(before.rules.first)
+		rule.name = "Updated"
+		try #require(model.canSubmit(.rule(rule), from: before))
+		if atPreflight { await server.seedTitleRule("^cafe\u{301}$") }
+		#expect(await !model.submit(.rule(rule), from: before))
+		if atPreflight {
+			#expect(model.problem == .changed)
+			#expect(await server.writes.isEmpty)
+		} else {
+			#expect(model.problem == .uncertain)
+			#expect(model.uncertain)
+			#expect(await !model.submit(.rule(rule), from: before))
+			#expect(await server.writes == ["PUT /movies/api/v3/autotagging/12"])
+		}
 	}
 
 	@Test func collisionAndNewIndexerBlockWrites() async throws {

@@ -125,6 +125,8 @@ extension TagManager {
 			do {
 				returnedID = try await session.withMutation(
 					isCurrent: { session.tagRevision == revision }, { try await $0.changeTag(change) })
+			} catch RadarrError.http(404) where change.isCreation {
+				// The POST may have persisted before the server failed to return the new resource.
 			} catch RadarrWriteError.uncertain {
 				// Only a read can establish the outcome. Never retry a mutation.
 			} catch {

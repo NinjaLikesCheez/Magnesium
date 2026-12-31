@@ -1,5 +1,6 @@
 import Foundation
 import RadarrAPI
+import SwiftUI
 import Testing
 
 @testable import RadarrUI
@@ -82,6 +83,30 @@ private actor SizeServer: RadarrTransport, RadarrEventTransport {
 }
 
 @Suite @MainActor struct QualitySizesTests {
+	@Test func delayedRowSetterCannotRestoreDiscardedSizes() async throws {
+		let server = SizeServer()
+		let session = try await load(server)
+		let model = session.qualitySizes
+		let row = try #require(model.snapshot?.rows.first { $0.id == 9 })
+		let review = model.review
+		let old = model.draftBinding(for: row, review: review)
+		let clean = model.drafts
+		old.minimum.wrappedValue = "2"
+		try #require(model.canSave)
+
+		await model.refresh()
+		try #require(model.review != review && model.editable && model.drafts == clean)
+		old.minimum.wrappedValue = "3"
+		#expect(model.drafts == clean)
+		#expect(!model.dirty && !model.canSave)
+		await model.save()
+		#expect(await server.writes.isEmpty)
+
+		let fresh = model.draftBinding(for: row, review: model.review)
+		fresh.minimum.wrappedValue = "4"
+		#expect(model.drafts[9]?.minimum == "4" && model.canSave)
+	}
+
 	private func load(_ transport: SizeServer, clock: UpdateClock = UpdateClock()) async throws -> RadarrSession {
 		let session = RadarrSession(installationID: UUID(), store: VaultDouble(), transport: transport,
 			updateSleep: { try await clock.sleep($0) })
