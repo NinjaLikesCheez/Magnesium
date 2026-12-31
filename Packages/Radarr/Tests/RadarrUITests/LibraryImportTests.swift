@@ -12,6 +12,8 @@ actor LibraryServer: RadarrTransport {
 	private var removalGate: ManualTick?
 	private var scanGate: ManualTick?
 	func gateScan(_ gate: ManualTick) { scanGate = gate }
+	private var inventoryGate: ManualTick?
+	func gateInventory(_ gate: ManualTick) { inventoryGate = gate }
 	private var deleting = false
 	func gateRemoval(_ gate: ManualTick) { removalGate = gate }
 	func set(_ mode: Mode) { self.mode = mode }
@@ -51,6 +53,10 @@ actor LibraryServer: RadarrTransport {
 			let folder = removalGate == nil ? "/Other/C" : "/Films/a/Disc"
 			let existing = #"{"id":13,"tmdbId":3,"path":"\#(folder)"}"#
 			body = "[" + ([existing] + (added ? [first] : []) + (both ? [second] : [])).joined(separator: ",") + "]"
+			if let gate = inventoryGate {
+				inventoryGate = nil
+				await gate.wait()
+			}
 		case ("DELETE", "13"):
 			await removalGate?.wait()
 			deleting = true
@@ -123,7 +129,7 @@ actor LibraryServer: RadarrTransport {
 		try await revokeDuringCredential(model.session, event: .movie) { await model.submit() }
 		#expect(await server.writes == 0)
 		#expect(model.pendingCount == 0)
-		#expect(model.session.additions.isEmpty)
+		#expect(model.session.additions.attempts.isEmpty)
 	}
 
 	@Test func wrongFolderCannotUnlockImportThroughLookupAddDiscoverOrRemoval() async throws {
@@ -163,7 +169,7 @@ actor LibraryServer: RadarrTransport {
 		#expect(add.savedID == 11)
 		#expect(model.pendingCount == 1 && session.additions[1] == nil)
 		await model.scan()
-		#expect(model.pendingCount == 0 && session.additions.isEmpty)
+		#expect(model.pendingCount == 0 && session.additions.attempts.isEmpty)
 		removal.review()
 		#expect(removal.pending != nil)
 		#expect(await server.writes == 1)
@@ -235,12 +241,73 @@ actor LibraryServer: RadarrTransport {
 	@Test(arguments: [RadarrSession.Addition.submitting, .uncertain])
 	func discoverExclusionBlocksReviewedImport(_ state: RadarrSession.Addition) async throws {
 		let model = try await review()
-		model.session.exclusions[1] = state
+		let attempt = model.session.exclusions.reserve(1)
+		if state == .uncertain { model.session.exclusions.markUncertain(1, attempt: attempt) }
 		#expect(!model.canSubmit)
 		await model.submit()
 		#expect(await server.writes == 0)
-		model.session.exclusions[1] = nil
+		model.session.exclusions.release(1, attempt: attempt, confirmation: .excluded)
 		#expect(model.canSubmit)
+	}
+
+	@Test func staleInventoryCannotReleaseReplacementAtSamePath() async throws {
+		let writer = try await review()
+		let session = writer.session
+		let row = try #require(writer.rows.first)
+		let movie = try #require(writer.selected[row.id])
+		await server.set(.lost)
+		await writer.submit()
+		let reader = LibraryImport.Model(session: session)
+		let gate = ManualTick()
+		await server.set(.success)
+		await server.gateInventory(gate)
+		let old = Task {
+			defer { gate.ticks.continuation.finish() }
+			await reader.scan()
+		}
+		let held = try await gate.next()
+		do {
+			defer { held.resume() }
+			let add = MovieAdd.Model(session: session, movie: movie)
+			await add.checkLibrary()
+			try #require(add.savedID == 11)
+			await server.set(.lost)
+			await writer.scan()
+			writer.choose(movie, for: row)
+			try #require(writer.canSubmit)
+			await writer.submit()
+			try #require(writer.pendingCount == 2)
+		}
+		await old.value
+		#expect(!reader.stale)
+		#expect(session.libraryImports[row.id] == movie.id)
+		#expect(session.additions[movie.id] == .uncertain)
+		#expect(session.additions[2] == nil)
+		#expect(writer.pendingCount == 1)
+		await server.set(.success)
+		await reader.scan()
+		#expect(writer.pendingCount == 0)
+		#expect(await server.writes == 2)
+	}
+
+	@Test func inventoryConfirmationReachesOpenAddAndDiscover() async throws {
+		let writer = try await review()
+		let row = try #require(writer.rows.first)
+		let movie = try #require(writer.selected[row.id])
+		await server.set(.lost)
+		await writer.submit()
+		let add = MovieAdd.Model(session: writer.session, movie: movie)
+		let discover = Discover.Model(session: writer.session)
+		await server.set(.success)
+		await writer.scan()
+		await server.set(.lost)
+		#expect(!add.canAdd)
+		await add.checkLibrary()
+		await discover.checkPending()
+		#expect(add.savedID == 11)
+		#expect(discover.results[1] == .owned)
+		#expect(discover.results[2] == .owned)
+		#expect(await server.writes == 1)
 	}
 
 	@Test func lostReplyLocksBothFolderAndMovieAcrossNavigation() async throws {
