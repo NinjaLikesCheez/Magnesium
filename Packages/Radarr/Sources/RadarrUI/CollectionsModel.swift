@@ -9,6 +9,19 @@ struct CollectionOptions: Sendable {
 	let profiles: [CollectionOption<MovieAddChoices.Profile>]
 	let tags: [CollectionOption<MovieAddChoices.Tag>]
 
+	struct Inherited: Equatable, Sendable {
+		let profiles: [Int: CollectionOption<MovieAddChoices.Profile>]
+		let tags: [Int: CollectionOption<MovieAddChoices.Tag>]
+	}
+
+	func inherited(_ scope: CollectionSnapshot.RefreshScope) -> Inherited? {
+		let selectedProfiles = profiles.filter { scope.profiles.contains($0.id) }
+		let selectedTags = tags.filter { scope.tags.contains($0.id) }
+		guard selectedProfiles.count == scope.profiles.count, selectedTags.count == scope.tags.count else { return nil }
+		return Inherited(profiles: Dictionary(uniqueKeysWithValues: selectedProfiles.map { ($0.id, $0) }),
+			tags: Dictionary(uniqueKeysWithValues: selectedTags.map { ($0.id, $0) }))
+	}
+
 	static func read(_ client: RadarrClient) async throws -> Self {
 		async let roots = client.rootFolders()
 		async let profiles = client.collectionProfiles()
@@ -16,20 +29,20 @@ struct CollectionOptions: Sendable {
 		return try await Self(roots: roots.filter(\.accessible), profiles: profiles, tags: tags)
 	}
 
-	func matches(_ reviewed: Self?, for plan: CollectionPlan) -> Bool {
+	func matches(_ reviewed: Self, for plan: CollectionPlan) -> Bool {
 		guard permits(plan) else { return false }
 		let changes = plan.changes
 		if let path = changes.rootFolderPath {
 			let root = roots.first { $0.path.utf8.elementsEqual(path.utf8) }
-			guard root?.id == reviewed?.roots.first(where: { $0.path.utf8.elementsEqual(path.utf8) })?.id else { return false }
+			guard root?.id == reviewed.roots.first(where: { $0.path.utf8.elementsEqual(path.utf8) })?.id else { return false }
 		}
 		if let id = changes.qualityProfileId,
-			profiles.first(where: { $0.id == id }) != reviewed?.profiles.first(where: { $0.id == id }) { return false }
+			profiles.first(where: { $0.id == id }) != reviewed.profiles.first(where: { $0.id == id }) { return false }
 		if let selected = changes.tags {
 			let affected = selected.union(plan.items.first?.tags ?? [])
 			for id in affected {
 				guard let tag = tags.first(where: { $0.id == id }),
-					tag == reviewed?.tags.first(where: { $0.id == id }) else { return false }
+					tag == reviewed.tags.first(where: { $0.id == id }) else { return false }
 			}
 		}
 		return true
@@ -83,7 +96,7 @@ extension CollectionsScreen {
 			do {
 				let value = try await session.withClient { try await CollectionSnapshot.read($0) }
 				guard read == token, !Task.isCancelled else { return }
-				if snapshot?.items != value.items || !value.refreshScopeKnown { refreshReviewID = nil }
+				if snapshot?.items != value.items || value.refreshScope() == nil { refreshReviewID = nil }
 				snapshot = value
 				stale = false
 				problem = nil
@@ -116,7 +129,8 @@ extension CollectionsScreen {
 
 		struct Review: Sendable {
 			let plan: CollectionPlan
-			let options: CollectionOptions?
+			let options: CollectionOptions
+			let inherited: CollectionOptions.Inherited?
 			let snapshot: CollectionSnapshot
 			let targets: CollectionPlan.Targets
 			var existingMovies: [String] {
@@ -137,9 +151,10 @@ extension CollectionsScreen {
 			return try await session.withClient { try await CollectionOptions.read($0) }
 		}
 
-		func review(_ plan: CollectionPlan, in snapshot: CollectionSnapshot, options: CollectionOptions? = nil) -> Review {
-			Review(plan: plan, options: options, snapshot: snapshot, targets: plan.targets(in: snapshot),
-				generation: session?.generation, activity: session?.collectionActivity)
+		func review(_ plan: CollectionPlan, in snapshot: CollectionSnapshot, options: CollectionOptions) -> Review {
+			let inherited = snapshot.refreshScope(after: plan).flatMap { options.inherited($0) }
+			return Review(plan: plan, options: options, inherited: inherited, snapshot: snapshot,
+				targets: plan.targets(in: snapshot), generation: session?.generation, activity: session?.collectionActivity)
 		}
 
 		func save(_ review: Review) async {
@@ -153,6 +168,8 @@ extension CollectionsScreen {
 			let plan = review.plan
 			let reviewed = review.targets
 			guard reviewed.complete else { problem = .incomplete; return }
+			guard review.snapshot.refreshScope(after: plan) != nil, snapshot.refreshScope(after: plan) != nil
+			else { problem = .refreshChanged; return }
 			guard review.generation == session.generation, let activity = review.activity,
 				activity == session.collectionActivity, plan.targets(in: snapshot) == reviewed,
 				plan.items.allSatisfy({ snapshot.collection($0.tmdbId) == $0 })
@@ -180,7 +197,11 @@ extension CollectionsScreen {
 				guard self.session != nil, !Task.isCancelled else { return }
 				guard activity == session.collectionActivity else { problem = .changed; return }
 				self.snapshot = current
-				guard options.matches(review.options, for: plan) else { problem = .optionsChanged; return }
+				guard let scope = current.refreshScope(after: plan),
+					plan.items.count == 1 || current.items == review.snapshot.items
+				else { problem = .refreshChanged; return }
+				guard options.matches(review.options, for: plan), let inherited = options.inherited(scope),
+					inherited == review.inherited else { problem = .optionsChanged; return }
 				guard plan.items.allSatisfy({ current.collection($0.tmdbId) == $0 }),
 					plan.targets(in: current) == reviewed, current.candidates(plan) == review.snapshot.candidates(plan)
 				else { problem = .changed; return }
@@ -208,15 +229,30 @@ extension CollectionsScreen.Model {
 		fileprivate let id = UUID()
 		let activity: RadarrSession.CollectionActivity
 		let snapshot: CollectionSnapshot
+		let inherited: CollectionOptions.Inherited
 	}
 
-	func reviewRefresh() -> RefreshReview? {
-		guard canChangeCollections, let session, let snapshot else { return nil }
-		guard snapshot.refreshScopeKnown else { problem = .refreshChanged; return nil }
-		let review = RefreshReview(activity: session.collectionActivity, snapshot: snapshot)
-		refreshReviewID = review.id
-		problem = nil
-		return review
+	func reviewRefresh() async -> RefreshReview? {
+		guard canChangeCollections, let snapshot, let activity = session?.collectionActivity,
+			!Task.isCancelled else { return nil }
+		refreshReviewID = nil
+		guard let scope = snapshot.refreshScope() else { problem = .refreshChanged; return nil }
+		checkingRefresh = true
+		read = nil
+		defer { checkingRefresh = false }
+		do {
+			let options = try await loadOptions()
+			guard session != nil, !Task.isCancelled else { return nil }
+			guard activity == session?.collectionActivity, let inherited = options.inherited(scope)
+			else { problem = .refreshChanged; return nil }
+			let review = RefreshReview(activity: activity, snapshot: snapshot, inherited: inherited)
+			refreshReviewID = review.id
+			problem = nil
+			return review
+		} catch {
+			if session != nil, !Task.isCancelled { problem = Problem(error) }
+			return nil
+		}
 	}
 
 	func refresh(_ review: RefreshReview) async {
@@ -231,11 +267,16 @@ extension CollectionsScreen.Model {
 			refreshAuthorized = false
 		}
 		do {
-			let current = try await session.withClient { try await CollectionSnapshot.read($0) }
+			let (current, options) = try await session.withClient { client in
+				async let current = CollectionSnapshot.read(client)
+				async let options = CollectionOptions.read(client)
+				return try await (current, options)
+			}
 			guard self.session != nil, !Task.isCancelled else { return }
 			guard review.activity == session.collectionActivity else { problem = .refreshChanged; return }
 			snapshot = current
-			guard current.refreshScopeKnown, current.items == review.snapshot.items,
+			guard let scope = current.refreshScope(), options.inherited(scope) == review.inherited,
+				current.items == review.snapshot.items,
 				current.candidates() == review.snapshot.candidates() else { problem = .refreshChanged; return }
 			refreshAuthorized = true
 			await session.commands.submit(.refreshCollections)
