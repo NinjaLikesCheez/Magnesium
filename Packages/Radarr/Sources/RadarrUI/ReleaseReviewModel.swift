@@ -17,6 +17,7 @@ import RadarrAPI
 	}
 
 	var attempts: [ReleaseResult.ID: Attempt] = [:]
+	var pushes: [ExternalRelease.Identity: ReleasePush.Attempt] = [:]
 	var epoch = UUID()
 	private var searches = 0
 

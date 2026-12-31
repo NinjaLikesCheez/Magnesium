@@ -1,0 +1,156 @@
+import Foundation
+import RadarrAPI
+import Testing
+
+@testable import RadarrUI
+
+private actor PushTransport: RadarrTransport {
+	enum Reply: Sendable { case approved, delayed, rejected, conflict, lost, malformed }
+	let reply: Reply
+	let match: Int?
+	private(set) var writes = 0
+	private(set) var reads: [String] = []
+
+	init(_ reply: Reply = .approved, match: Int? = 7) {
+		self.reply = reply
+		self.match = match
+	}
+
+	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+		let url = try #require(request.url)
+		#expect(url.host == "server.invalid")
+		if url.lastPathComponent == "status" { return try await Probe().send(request) }
+		let body: String
+		var status = 200
+		switch (request.httpMethod, url.path) {
+		case ("GET", "/movies/api/v3/parse"):
+			reads.append("parse")
+			#expect(url.query == "title=Orbit.HD")
+			body = match.map { id in
+				"""
+				{"title":"Orbit.HD","movie":{"id":\(id),"title":"Orbit","year":2026},
+				 "parsedMovieInfo":{"quality":{"quality":{"id":4,"name":"HD"}}}}
+				"""
+			} ?? #"{"title":"Orbit.HD"}"#
+		case ("POST", "/movies/api/v3/release/push"):
+			writes += 1
+			if reply == .lost { throw URLError(.timedOut) }
+			if reply == .conflict { status = 409 }
+			body = reply == .malformed ? "[]" : """
+				[{"title":"Orbit.HD","protocol":"torrent","downloadUrl":"https://source.invalid/item",
+				 "mappedMovieId":7,"approved":\(reply == .approved),"rejected":\(reply == .rejected),
+				 "temporarilyRejected":\(reply == .delayed)}]
+				"""
+		case ("GET", "/movies/api/v3/queue"), ("GET", "/movies/api/v3/history"):
+			reads.append(url.lastPathComponent)
+			if url.lastPathComponent == "history" { #expect(url.query?.contains("movieIds=7") == true) }
+			body = #"{"page":1,"pageSize":50,"totalRecords":0,"records":[]}"#
+		default: throw URLError(.unsupportedURL)
+		}
+		let response = try #require(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil))
+		return (Data(body.utf8), response)
+	}
+}
+
+@Suite @MainActor struct ReleasePushTests {
+	private func session(_ spy: PushTransport) async throws -> RadarrSession {
+		let session = RadarrSession(installationID: UUID(), store: VaultDouble(), transport: spy)
+		let editor = ConnectionForm.Model(session: session)
+		editor.address = "https://server.invalid/movies"
+		editor.secret = UUID().uuidString
+		await editor.test()
+		try #require(editor.save())
+		return session
+	}
+
+	private func form(_ session: RadarrSession) throws -> ReleasePush.Model {
+		let movie = try JSONDecoder().decode(MovieSummary.self, from: Data(#"{"id":7,"title":"Orbit","year":2026}"#.utf8))
+		let model = ReleasePush.Model(session: session, movie: movie)
+		model.title = "Orbit.HD"
+		model.link = "https://source.invalid/item"
+		return model
+	}
+
+	@Test(arguments: [nil, 8] as [Int?]) func unknownOrDifferentMovieCannotPush(_ match: Int?) async throws {
+		let spy = PushTransport(match: match)
+		let model = try form(await session(spy))
+		await model.parse()
+		#expect(model.preview != nil)
+		#expect(model.blocker != nil)
+		#expect(model.confirmation == nil)
+		#expect(await spy.reads == ["parse"])
+		#expect(await spy.writes == 0)
+	}
+
+	@Test func pastedLinksNeverEnterTheParseQuery() async throws {
+		let spy = PushTransport()
+		let model = try form(await session(spy))
+		model.title = model.link
+		await model.parse()
+		#expect(await spy.reads.isEmpty)
+		#expect(model.confirmation == nil)
+	}
+
+	@Test func editsAndConnectionChangesInvalidateConsent() async throws {
+		let spy = PushTransport()
+		let connection = try await session(spy)
+		let model = try form(connection)
+		await model.parse()
+		let original = try #require(model.confirmation)
+		model.link = "not a link"
+		#expect(model.confirmation == nil)
+		model.link = "https://source.invalid/item"
+		await model.submit(original)
+		let refreshed = try #require(model.confirmation)
+		model.title = "Another"
+		#expect(model.preview == nil)
+		await model.submit(refreshed)
+		model.title = "Orbit.HD"
+		await model.parse()
+		let current = try #require(model.confirmation)
+		connection.invalidateForRemoval(removed: true)
+		await model.submit(current)
+		#expect(await spy.writes == 0)
+	}
+
+	@Test(arguments: [PushTransport.Reply.approved, .lost, .malformed, .delayed])
+	private func emptyActivityIsNotFailureOrPermissionToReplay(_ reply: PushTransport.Reply) async throws {
+		let spy = PushTransport(reply)
+		let connection = try await session(spy)
+		let model = try form(connection)
+		let duplicate = try form(connection)
+		await model.parse()
+		await duplicate.parse()
+		let selection = try #require(model.confirmation)
+		let second = try #require(duplicate.confirmation)
+		await model.submit(selection)
+		await duplicate.submit(second)
+		await model.submit(selection)
+		let attempt = try #require(model.attempt)
+		#expect(attempt.state == (reply == .approved ? .approved : reply == .delayed ? .delayed : .uncertain))
+		#expect(attempt.queueMatch == false)
+		#expect(attempt.historyMatch == false)
+		let reopened = try form(connection)
+		#expect(reopened.confirmation == nil)
+		#expect(reopened.attempt === attempt)
+		await reopened.checkActivity()
+		#expect(await spy.writes == 1)
+		#expect(await spy.reads.filter { $0 == "queue" }.count == 2)
+		let separate = try form(await session(spy))
+		await separate.parse()
+		#expect(separate.confirmation != nil)
+	}
+
+	@Test(arguments: [PushTransport.Reply.rejected, .conflict])
+	private func refusalNeedsNewReview(_ reply: PushTransport.Reply) async throws {
+		let spy = PushTransport(reply)
+		let model = try form(await session(spy))
+		await model.parse()
+		let choice = try #require(model.confirmation)
+		await model.submit(choice)
+		#expect(model.problem == (reply == .conflict ? .conflict : .rejected))
+		#expect(model.confirmation == nil)
+		await model.submit(choice)
+		#expect(await spy.writes == 1)
+	}
+}
