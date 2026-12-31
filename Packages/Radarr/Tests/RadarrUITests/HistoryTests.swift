@@ -15,6 +15,27 @@ private actor HistoryTransport: RadarrTransport {
 		self.status = status
 	}
 
+	private var holdNext = false
+	private var held = false
+
+	func holdNextPage() { holdNext = true }
+	func releasePage() { held = false }
+
+	func waitForPage() async throws {
+		let deadline = ContinuousClock.now + .seconds(3)
+		while !held && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+		try #require(held)
+	}
+
+	private func pausePageIfNeeded() async throws {
+		guard holdNext else { return }
+		holdNext = false
+		held = true
+		let deadline = ContinuousClock.now + .seconds(5)
+		while held && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+		try #require(!held)
+	}
+
 	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
 		let url = try #require(request.url)
 		let body: String
@@ -30,6 +51,7 @@ private actor HistoryTransport: RadarrTransport {
 				validations += 1
 			}
 			guard !pages.isEmpty, let page = pages.removeFirst() else { throw URLError(.timedOut) }
+			try await pausePageIfNeeded()
 			body = page
 		case "queue":
 			#expect(request.httpMethod == "GET")
@@ -145,6 +167,67 @@ private actor HistoryTransport: RadarrTransport {
 			#expect(await transport.writes == ["9"])
 			#expect(writer.outcome(9) == .accepted)
 		}
+	}
+
+	@Test(arguments: [true, false])
+	func delayedPredecessorDuringCredentials(fromMovie: Bool) async throws {
+		let (writer, transport) = try await deliverPredecessor(fromMovie: fromMovie, status: 200)
+		#expect(await transport.writes == ["9"])
+		#expect(writer.outcome(9) == .accepted)
+	}
+
+	@Test(arguments: [true, false])
+	func delayedPredecessorRecovery(fromMovie: Bool) async throws {
+		let (writer, transport) = try await deliverPredecessor(fromMovie: fromMovie, status: 403)
+		let sent = await transport.writes
+		#expect(sent.isEmpty || sent == ["9"])
+		if !sent.isEmpty { #expect(writer.problem == .key) }
+		#expect(writer.outcome(9) == nil)
+		await writer.load()
+		try #require(!writer.stale)
+		try #require(writer.items?.map(\.id) == [9, 8])
+		#expect(await transport.writes == sent)
+		try #require(writer.canMark(9))
+		let event = try #require(writer.items?.first)
+		await writer.markFailed(event)
+		#expect(await transport.validations == 2)
+		#expect(await transport.writes == sent + ["9"])
+		#expect(writer.problem == .key)
+		#expect(writer.canMark(9))
+	}
+
+	private func deliverPredecessor(fromMovie: Bool, status: Int) async throws -> (MovieHistory.Model, HistoryTransport) {
+		let older = #"{"id":8,"movieId":7,"downloadId":"A","eventType":"downloadFailed"}"#
+		let current = page([grab, older], total: 2)
+		let transport = HistoryTransport([page([older], total: 1), current, current, current, current], status: status)
+		let global = try await model(transport)
+		let movie = MovieHistory.Model(session: global.session, movieID: 7, pageSize: 2)
+		let writer = fromMovie ? movie : global
+		let sibling = fromMovie ? global : movie
+		await transport.holdNextPage()
+		let pending = Task { await sibling.load() }
+		defer { pending.cancel(); writer.session.mutationCredentialWait = nil }
+		try await transport.waitForPage()
+		await writer.load()
+		try #require(writer.items?.map(\.id) == [9, 8])
+		let event = try #require(writer.items?.first)
+		try #require(writer.canMark(9))
+		writer.session.mutationCredentialWait = { @MainActor in
+			writer.session.mutationCredentialWait = nil
+			#expect(await transport.validations == 1)
+			#expect(await transport.writes.isEmpty)
+			#expect(sibling.outcome(9) == .sending)
+			#expect(sibling.loading)
+			await transport.releasePage()
+			await pending.value
+			#expect(sibling.items?.map(\.id) == [8])
+			#expect(writer.items?.map(\.id) == [9, 8])
+			#expect(await transport.writes.isEmpty)
+		}
+		await writer.markFailed(event)
+		try #require(writer.session.mutationCredentialWait == nil)
+		#expect(await transport.validations == 1)
+		return (writer, transport)
 	}
 
 	@Test func newerFailureDuringMarkFailedCredentialsPreventsPost() async throws {
