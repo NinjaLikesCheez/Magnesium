@@ -111,6 +111,42 @@ private actor HistoryTransport: RadarrTransport {
 		#expect(!stale.canMark(9))
 	}
 
+	@Test(arguments: [true, false], [true, false])
+	func siblingRefreshDuringCredentials(fromMovie: Bool, sameDownload: Bool) async throws {
+		let initial = page([grab], total: 1)
+		let unrelated = #"{"id":11,"movieId":7,"downloadId":"B","eventType":"downloadFailed"}"#
+		let latest = page([sameDownload ? failed : unrelated, grab], total: 2)
+		let transport = HistoryTransport([initial, initial, latest, latest])
+		let global = try await model(transport)
+		let movie = MovieHistory.Model(session: global.session, movieID: 7, pageSize: 2)
+		let writer = fromMovie ? movie : global
+		let sibling = fromMovie ? global : movie
+		await writer.load()
+		let event = try #require(writer.items?.first)
+		try #require(writer.canMark(9))
+		writer.session.mutationCredentialWait = { @MainActor in
+			writer.session.mutationCredentialWait = nil
+			#expect(await transport.validations == 1)
+			#expect(await transport.writes.isEmpty)
+			#expect(sibling.outcome(9) == .sending)
+			await sibling.load()
+			#expect(sibling.items?.map(\.id) == [sameDownload ? 10 : 11, 9])
+			#expect(writer.items?.map(\.id) == [9])
+		}
+		defer { writer.session.mutationCredentialWait = nil }
+		await writer.markFailed(event)
+		#expect(writer.session.mutationCredentialWait == nil)
+		#expect(await transport.validations == 1)
+		if sameDownload {
+			#expect(await transport.writes.isEmpty)
+			#expect(writer.outcome(9) == nil)
+			#expect(!writer.canMark(9))
+		} else {
+			#expect(await transport.writes == ["9"])
+			#expect(writer.outcome(9) == .accepted)
+		}
+	}
+
 	@Test func newerFailureDuringMarkFailedCredentialsPreventsPost() async throws {
 		let initial = page([grab], total: 1)
 		let latest = page([failed, grab], total: 2)
