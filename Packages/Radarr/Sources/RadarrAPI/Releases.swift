@@ -33,16 +33,13 @@ extension RadarrClient {
 		}
 		let rows: [ReleaseRow] = try await get("release", query: query)
 		// Radarr caches the last report per key. A POST echo cannot prove which movie it used.
-		// Keep priority order only when the movie match and review decision agree for the entire key.
+		// Keep the first position only if every decoded report for the key agrees.
 		var firstIndex: [ReleaseResult.ID: Int] = [:]
 		var conflicts = Set<ReleaseResult.ID>()
 		var reports: [ReleaseResult] = []
 		for report in rows.compactMap(\.result) {
 			if let index = firstIndex[report.id] {
-				let first = reports[index]
-				if first.mappedMovieId != report.mappedMovieId || first.approved != report.approved
-					|| first.rejected != report.rejected || first.temporarilyRejected != report.temporarilyRejected
-					|| first.rejections != report.rejections || first.downloadAllowed != report.downloadAllowed {
+				if reports[index] != report {
 					conflicts.insert(report.id)
 				}
 			} else {
@@ -71,7 +68,7 @@ private struct ReleaseRow: Decodable, Sendable {
 	}
 }
 
-public struct ReleaseResult: Identifiable, Decodable, Sendable, CustomStringConvertible {
+public struct ReleaseResult: Identifiable, Decodable, Equatable, Sendable, CustomStringConvertible {
 	/// ReleaseController keys its cache by indexer and GUID. GUIDs can contain private URLs.
 	public struct Identity: Hashable, Sendable, CustomStringConvertible {
 		fileprivate let indexer: Int
