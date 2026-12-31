@@ -26,6 +26,32 @@ def rows(name):
 
 
 class ContractShapes:
+    def test_administration(self):
+        paths = json.loads(self.spec.read_bytes())["paths"]
+
+        def require(route, *methods):
+            with self.subTest(route=route):
+                self.assertTrue(set(methods).issubset(paths["/api/v3/" + route]))
+
+        providers = ("downloadclient", "indexer", "importlist", "metadata", "notification")
+        for kind in providers:
+            require(kind + "/schema", "get")
+            require(kind + "/test", "post")
+        for kind in (*providers, "qualityprofile", "delayprofile", "releaseprofile", "remotepathmapping"):
+            require(kind, "get", "post")
+            require(kind + "/{id}", "put", "delete")
+        for kind in ("host", "naming", "mediamanagement", "ui", "indexer", "downloadclient", "metadata", "importlist"):
+            require("config/" + kind, "get")
+            require("config/" + kind + "/{id}", "put")
+        for path in ("config/naming/examples", "system/backup", "system/task", "log", "log/file", "log/file/update", "update"):
+            require(path, "get")
+        for path in ("system/backup/restore/{id}", "system/backup/restore/upload", "system/restart", "system/shutdown"):
+            require(path, "post")
+        for kind in ("indexer", "downloadclient"):
+            require(kind + "/bulk", "delete", "put")
+        require("system/backup/{id}", "delete")
+        require("delayprofile/reorder/{id}", "put")
+
     def test_custom_formats(self):
         spec = json.loads(self.spec.read_bytes())
         root = '/api/v3/customformat'

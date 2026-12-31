@@ -23,6 +23,9 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	private(set) var covers: MovieCovers?
 	// Retain unresolved additions across navigation, never across connection replacements.
 	enum Addition { case submitting, uncertain }
+	var adminWrite: UUID?
+	@ObservationIgnored private(set) lazy var backupRecovery = BackupRecovery.Model(session: self)
+	@ObservationIgnored private(set) lazy var mappings = MappingModel(session: self)
 	var additions = MovieReservations()
 	var libraryImports: [Data: Int] = [:]
 	var exclusions = MovieReservations()
@@ -141,6 +144,8 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	private func apply(_ record: Connection?, storage: Storage = .ready) {
 		updates.invalidate()
 		updates = RadarrUpdates(session: self, sleep: updateSleep)
+		adminWrite = nil
+		mappings = MappingModel(session: self)
 		additions.removeAll()
 		libraryImports.removeAll()
 		collections.invalidate()
@@ -159,6 +164,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 		cancellations.removeAll()
 		connection = record
 		generation = record?.generation ?? UUID()
+		backupRecovery = BackupRecovery.Model(session: self)
 		tagManager = TagManager.Model(session: self)
 		qualitySizes = QualitySizes.Model(session: self)
 		customFormats = CustomFormats.Model(session: self)

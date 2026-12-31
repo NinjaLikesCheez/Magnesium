@@ -5,6 +5,7 @@ struct ProviderField: CustomStringConvertible {
 	var description: String { "ProviderField(redacted)" }
 	let row: FilterValue
 	let selection: UUID
+	var notification = false
 	var name: String { row["name"].string }
 	var title: String { row["label"].string.isEmpty ? name : row["label"].string }
 	var kind: String { row["type"].string.lowercased() }
@@ -47,6 +48,7 @@ struct ProviderField: CustomStringConvertible {
 	}
 
 	var sensitive: Bool {
+		if notification && (kind == "url" || key.contains("url") || key.contains("webhook")) { return true }
 		let privateKeys = ["password", "key", "token", "secret", "cookie", "credential", "auth", "header", "username"]
 		if compound || ![.null, .text("normal"), .integer(0)].contains(row["privacy"])
 			|| ["password", "oauth", "keyvaluelist"].contains(kind) || privateKeys.contains(where: key.contains)

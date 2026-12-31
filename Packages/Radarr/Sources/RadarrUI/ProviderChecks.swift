@@ -25,7 +25,6 @@ struct ProviderChecks: View {
 	}
 
 	private struct Editor: View {
-		@Environment(\.openURL) private var openURL
 		@State private var model: Model
 		let name: String
 
@@ -60,7 +59,6 @@ struct ProviderChecks: View {
 		}
 
 		@ViewBuilder private var controls: some View {
-			@Bindable var model = model
 			Section {
 				Picker("Provider", selection: Binding(get: { model.original?.id }, set: { model.select($0) })) {
 					Text("Choose a provider").tag(nil as Int?)
@@ -69,15 +67,13 @@ struct ProviderChecks: View {
 					}
 				}.privacySensitive()
 				Button("Test All Enabled Providers") { Task { await model.run(.all) } }
+					.disabled(model.session.adminWrite != nil)
 			} footer: {
 				Text("Test All uses saved settings. Tests can send notifications. Switching providers discards edits.")
 			}
 			if let draft = model.draft {
 				Section("Test Configuration") {
-					Toggle("Advanced", isOn: $model.advanced)
-					ForEach(model.visible, id: \.name) { field in
-						input(field, draft: draft)
-					}
+					Fields(model: model, draft: draft, name: name)
 				}.id(model.selection)
 				Section {
 					Button("Test Without Saving") { Task { await model.run(.test) } }.disabled(!model.canTest)
@@ -89,8 +85,22 @@ struct ProviderChecks: View {
 			}
 		}
 
+	}
+
+	struct Fields: View {
+		@Environment(\.openURL) private var openURL
+		@Bindable var model: Model
+		let draft: ProviderResource
+		let name: String
+
+		var body: some View {
+			Toggle("Advanced", isOn: $model.advanced)
+			ForEach(model.visible, id: \.name) { field in
+				input(field, draft: draft)
+			}
+		}
+
 		@ViewBuilder private func input(_ field: ProviderField, draft: ProviderResource) -> some View {
-			@Bindable var model = model
 			let value = draft.fields.first { $0["name"] == .text(field.name) }?["value"] ?? .null
 			if field.kind == "oauth" {
 				Button("Authorize in Radarr") { model.authorizing = true }
@@ -132,6 +142,15 @@ struct ProviderChecks: View {
 			let dynamic = draft.supportsCategories && field.name == "categories" && model.kind == .indexer
 			if dynamic {
 				Button("Load Categories") { Task { await model.run(.categories) } }.disabled(!model.canTest)
+				let unavailable = value.items.filter { id in !model.options.contains { $0["value"] == id } }
+				if !unavailable.isEmpty {
+					Text("Selected IDs outside loaded choices: \(unavailable.map(\.string).joined(separator: ", "))")
+					if !model.options.isEmpty {
+						Button("Remove Unlisted Categories") {
+							model.set(field, .list(value.items.filter { !unavailable.contains($0) }))
+						}
+					}
+				}
 			}
 			let rows = model.choices(for: field)
 			let chosen = rows.indices.filter { rows[$0]["value"] == value || value.items.contains(rows[$0]["value"]) }
@@ -142,7 +161,7 @@ struct ProviderChecks: View {
 	}
 }
 
-private extension ProviderKind {
+extension ProviderKind {
 	var title: String {
 		switch self {
 		case .indexer: "Indexers"
