@@ -7,6 +7,8 @@ import RadarrAPI
 	enum Outcome { case sending, accepted, uncertain }
 	var outcomes: [Int: Outcome] = [:]
 	private var pending: [UUID: HistoryEvent] = [:]
+	private var predecessors: [UUID: Set<Int>] = [:]
+	private(set) var ambiguous = Set<UUID>()
 	private(set) var superseded = Set<Int>()
 	var revision = UUID()
 	@ObservationIgnored weak var queue: MovieQueue.Model?
@@ -23,25 +25,32 @@ import RadarrAPI
 	}
 
 	func authorizes(_ attempt: UUID, for event: HistoryEvent) -> Bool {
-		pending[attempt]?.matchesGrab(event) == true && !superseded.contains(event.id)
+		pending[attempt]?.matchesGrab(event) == true && !superseded.contains(event.id) && !ambiguous.contains(attempt)
 	}
 
 	func finish(_ attempt: UUID) {
 		guard let event = pending.removeValue(forKey: attempt) else { return }
+		predecessors[attempt] = nil
+		ambiguous.remove(attempt)
 		if outcomes[event.id] == .sending { outcomes[event.id] = nil }
 	}
 
-	var pendingAttempts: Set<UUID> { Set(pending.keys) }
+	func validated(_ records: [HistoryEvent], for attempt: UUID) {
+		// Only the scoped, newest-first preflight can identify known predecessors.
+		predecessors[attempt] = Set(records.dropFirst().map(\.id))
+	}
 
-	func observe(_ rows: [HistoryEvent], startedWith attempts: Set<UUID>) {
-		// Timelines are newest first. A sibling may see the successor without listing the grab.
+	func observe(_ rows: [HistoryEvent]) {
 		for (attempt, grab) in pending {
 			guard let latest = rows.first(where: { $0.id == grab.id || $0.sameDownload(as: grab) }),
 				!latest.matchesGrab(grab) else { continue }
-			// A read started before reservation may contain only a predecessor. Without
-			// the grab in that response, it cannot establish ordering for this attempt.
-			guard attempts.contains(attempt) || rows.contains(where: { $0.id == grab.id }) else { continue }
-			superseded.insert(grab.id)
+			if rows.contains(where: { $0.id == grab.id }) {
+				superseded.insert(grab.id)
+			} else if predecessors[attempt]?.contains(latest.id) != true {
+				// Request start time cannot tell us when the server processed this page.
+				// Revoke this attempt only, not the grab for the rest of the session.
+				ambiguous.insert(attempt)
+			}
 		}
 	}
 }
@@ -80,7 +89,6 @@ extension MovieHistory {
 			guard !Task.isCancelled, generation == session.generation, page == 1 || page == nextPage else { return }
 			let request = UUID()
 			let version = session.historyChanges.revision
-			let attempts = session.historyChanges.pendingAttempts
 			token = request
 			loadingRevision = version
 			defer { if token == request { token = nil } }
@@ -99,7 +107,7 @@ extension MovieHistory {
 					return
 				}
 				rows.append(contentsOf: result.records.filter { ids.insert($0.id).inserted })
-				session.historyChanges.observe(rows, startedWith: attempts)
+				session.historyChanges.observe(rows)
 				items = rows
 				if let selected, let current = rows.first(where: { $0.id == selected }) {
 					snapshot = current
@@ -168,6 +176,7 @@ extension MovieHistory {
 					await load()
 					return
 				}
+				changes.validated(latest.records, for: attempt)
 			} catch {
 				guard generation == session.generation, !Task.isCancelled else { return }
 				problem = Self.problem(for: error)
@@ -185,7 +194,15 @@ extension MovieHistory {
 				// A later failure with the same download ID isn't proof this POST succeeded.
 				changes.outcomes[event.id] = .uncertain
 			} catch {
-				guard generation == session.generation, !(error is CancellationError) else { return }
+				guard generation == session.generation else { return }
+				if error is CancellationError {
+					if changes.ambiguous.contains(attempt) {
+						// No dispatch. Refresh the timeline; another confirmation requires a new scoped preflight.
+						revision = nil
+						await load()
+					}
+					return
+				}
 				problem = Self.problem(for: error)
 				return
 			}
