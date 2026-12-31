@@ -100,17 +100,24 @@ import RadarrAPI
 		guard let session, session.edits === self, !Task.isCancelled, canEdit(id) else { return }
 		saving.insert(id)
 		defer { saving.remove(id) }
+		guard problems[id] != .uncertain else { return }
 		problems[id] = nil
+		let activity = session.activityRevision
 		do {
-			let result = try await session.withMutation(activity: session.activityRevision) {
+			let result = try await session.withMutation(activity: activity) {
 				try await $0.updateMovie(id, change: change)
 			}
 			guard session.edits === self else { return }
+			guard activity == session.activityRevision, !Task.isCancelled else {
+				problems[id] = .uncertain
+				return
+			}
 			apply(result)
 		} catch let conflict as MovieEditConflict {
 			guard session.edits === self else { return }
-			apply(conflict.current)
 			problems[id] = .conflict
+			guard activity == session.activityRevision, !Task.isCancelled else { return }
+			apply(conflict.current)
 		} catch {
 			guard session.edits === self else { return }
 			let uncertain = error is RadarrWriteError
@@ -120,7 +127,9 @@ import RadarrAPI
 			default: problems[id] = uncertain ? .uncertain : .unavailable
 			}
 			// A failed or lost response permits only a read, never another PUT.
-			if let fresh = try? await session.withClient({ try await $0.movie(id) }), session.edits === self {
+			guard activity == session.activityRevision, !Task.isCancelled else { return }
+			if let fresh = try? await session.withClient({ try await $0.movie(id) }),
+				session.edits === self, activity == session.activityRevision, !Task.isCancelled {
 				apply(fresh)
 				if uncertain && change.matches(fresh.summary) { problems[id] = nil }
 			}
@@ -136,8 +145,9 @@ import RadarrAPI
 			return
 		}
 		do {
+			let activity = session.activityRevision
 			let result = try await session.withClient { try await $0.movie(id) }
-			guard session.edits === self else { return }
+			guard session.edits === self, activity == session.activityRevision, !Task.isCancelled else { return }
 			apply(result)
 			problems[id] = nil
 		} catch {
@@ -147,8 +157,13 @@ import RadarrAPI
 
 	// Reserve both trees before the first suspension and through uncertain readback.
 	func overlapsMove(_ source: ImportSourceReservation) -> Bool {
+		overlapsMove(source, excluding: nil)
+	}
+
+	private func overlapsMove(_ source: ImportSourceReservation, excluding owner: Int?) -> Bool {
 		pending.values.contains { entry in
-			entry.draft.move && source.conflicts(with: .init(downloadID: nil, paths: [entry.original.path, entry.path]))
+			entry.id != owner && entry.draft.move
+				&& source.conflicts(with: .init(downloadID: nil, paths: [entry.original.path, entry.path]))
 		}
 	}
 
@@ -156,6 +171,8 @@ import RadarrAPI
 		guard entry.draft.move else { return true }
 		guard let session else { return false }
 		let trees = ImportSourceReservation(downloadID: nil, paths: [entry.original.path, entry.path])
+		// The ID guard owns this entry; other IDs (including bulk siblings) still reserve both trees.
+		guard !overlapsMove(trees, excluding: entry.id) else { return false }
 		if removal?.overlapsDeletion(trees) == true { return false }
 		return !session.commands.importSourceBusy(trees)
 	}
@@ -197,7 +214,8 @@ import RadarrAPI
 		let result = BulkResult()
 		let ids = Set(review.entries.map(\.id))
 		guard let session, session.edits === self, session.generation == review.context.generation,
-			!Task.isCancelled, !ids.isEmpty, review.entries.allSatisfy({ allowsMove($0) }),
+			!Task.isCancelled, !ids.isEmpty, ids.count == review.entries.count,
+			review.entries.allSatisfy({ allowsMove($0) }),
 			ids.allSatisfy({ canEdit($0) && pending[$0] == nil && problems[$0] == nil })
 		else { return result }
 		saving.formUnion(ids)
