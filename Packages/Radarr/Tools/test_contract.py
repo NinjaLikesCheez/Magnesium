@@ -58,6 +58,21 @@ class ContractTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn(directory, result.stdout + result.stderr)
 
+    def test_movie_add_contract(self):
+        spec = json.loads(SPEC.read_bytes())
+        schemas = spec["components"]["schemas"]
+        for route, resource in (("qualityprofile", "QualityProfile"), ("tag", "Tag"), ("rootfolder", "RootFolder")):
+            reply = spec["paths"]["/api/v3/" + route]["get"]["responses"]["200"]
+            items = reply["content"]["application/json"]["schema"]["items"]
+            self.assertEqual(items["$ref"], f"#/components/schemas/{resource}Resource")
+        post = spec["paths"]["/api/v3/movie"]["post"]
+        for message in (post["requestBody"], post["responses"]["201"]):
+            self.assertEqual(message["content"]["application/json"]["schema"]["$ref"], "#/components/schemas/MovieResource")
+        self.assertEqual(schemas["MonitorTypes"]["enum"], ["movieOnly", "movieAndCollection", "none"])
+        options = schemas["AddMovieOptions"]["properties"]
+        self.assertEqual(options["monitor"]["$ref"], "#/components/schemas/MonitorTypes")
+        self.assertEqual(options["searchForMovie"]["type"], "boolean")
+
     def test_v3_read_contract(self):
         spec = json.loads(SPEC.read_bytes())
         self.assertEqual(spec["info"]["title"], "Radarr")
