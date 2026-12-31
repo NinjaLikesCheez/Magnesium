@@ -6,12 +6,33 @@ import SwiftUINavigation
 
 struct CollectionOptions: Sendable {
 	let roots: [RootFolder]
-	let choices: MovieAddChoices
+	let profiles: [CollectionOption<MovieAddChoices.Profile>]
+	let tags: [CollectionOption<MovieAddChoices.Tag>]
 
 	static func read(_ client: RadarrClient) async throws -> Self {
 		async let roots = client.rootFolders()
-		async let choices = client.movieAddChoices()
-		return try await Self(roots: roots.filter(\.accessible), choices: choices)
+		async let profiles = client.collectionProfiles()
+		async let tags = client.collectionTags()
+		return try await Self(roots: roots.filter(\.accessible), profiles: profiles, tags: tags)
+	}
+
+	func matches(_ reviewed: Self?, for plan: CollectionPlan) -> Bool {
+		guard permits(plan) else { return false }
+		let changes = plan.changes
+		if let path = changes.rootFolderPath {
+			let root = roots.first { $0.path.utf8.elementsEqual(path.utf8) }
+			guard root?.id == reviewed?.roots.first(where: { $0.path.utf8.elementsEqual(path.utf8) })?.id else { return false }
+		}
+		if let id = changes.qualityProfileId,
+			profiles.first(where: { $0.id == id }) != reviewed?.profiles.first(where: { $0.id == id }) { return false }
+		if let selected = changes.tags {
+			let affected = selected.union(plan.items.first?.tags ?? [])
+			for id in affected {
+				guard let tag = tags.first(where: { $0.id == id }),
+					tag == reviewed?.tags.first(where: { $0.id == id }) else { return false }
+			}
+		}
+		return true
 	}
 
 	func permits(_ plan: CollectionPlan) -> Bool {
@@ -19,8 +40,8 @@ struct CollectionOptions: Sendable {
 		if let path = changes.rootFolderPath, !roots.contains(where: { $0.path.utf8.elementsEqual(path.utf8) }) {
 			return false
 		}
-		if let profile = changes.qualityProfileId, !choices.profiles.contains(where: { $0.id == profile }) { return false }
-		if let tags = changes.tags, !tags.isSubset(of: choices.tags.map(\.id)) { return false }
+		if let profile = changes.qualityProfileId, !profiles.contains(where: { $0.id == profile }) { return false }
+		if let selected = changes.tags, !selected.isSubset(of: tags.map(\.id)) { return false }
 		if plan.items.count == 1 {
 			return changes.monitored != nil && changes.searchOnAdd != nil && changes.minimumAvailability != nil
 				&& changes.qualityProfileId != nil && changes.rootFolderPath != nil && changes.tags != nil
@@ -36,6 +57,9 @@ extension CollectionsScreen {
 		private(set) var pending: CollectionPlan?
 		private var targets = CollectionPlan.Targets()
 		private(set) var saving = false
+		private(set) var checkingRefresh = false
+		private var refreshReviewID: UUID?
+		private var refreshAuthorized = false
 		var bulkRefreshNotice = false
 		private(set) var stale = false
 		private var read: UUID?
@@ -51,12 +75,13 @@ extension CollectionsScreen {
 		}
 
 		func reload() async {
-			guard let session, !saving, !Task.isCancelled else { return }
+			guard let session, !saving, !checkingRefresh, !Task.isCancelled else { return }
 			let token = UUID()
 			read = token
 			do {
 				let value = try await session.withClient { try await CollectionSnapshot.read($0) }
 				guard read == token, !Task.isCancelled else { return }
+				if snapshot?.items != value.items || !value.refreshScopeKnown { refreshReviewID = nil }
 				snapshot = value
 				stale = false
 				problem = nil
@@ -67,6 +92,7 @@ extension CollectionsScreen {
 			} catch {
 				guard read == token, !Task.isCancelled else { return }
 				stale = true
+				refreshReviewID = nil
 				problem = Problem(error)
 			}
 		}
@@ -81,23 +107,36 @@ extension CollectionsScreen {
 
 		// Reserve either operation on the main actor before its first suspension.
 		var canChangeCollections: Bool {
-			guard let session, !saving, pending == nil, !stale else { return false }
+			guard let session, !saving, !checkingRefresh, pending == nil, !stale else { return false }
 			guard let refresh = session.commands.jobs[.refreshCollections] else { return true }
-			switch refresh.state {
-			case .completed, .failed, .cancelled, .rejected: return true
-			default: return false
-			}
+			return !refresh.reservesMovies
 		}
 
 		struct Review: Sendable {
 			let plan: CollectionPlan
+			let options: CollectionOptions?
 			let snapshot: CollectionSnapshot
 			let targets: CollectionPlan.Targets
+			var existingMovies: [String] {
+				var remaining = targets.movieIDs
+				return plan.items.flatMap { item in
+					snapshot.rows(item).compactMap { row -> String? in
+						guard let id = remaining.removeValue(forKey: row.id) else { return nil }
+						return "\(row.title) · TMDB \(row.id) · Radarr \(id)"
+					}
+				}
+			}
 			let generation: UUID?
 		}
 
-		func review(_ plan: CollectionPlan, in snapshot: CollectionSnapshot) -> Review {
-			Review(plan: plan, snapshot: snapshot, targets: plan.targets(in: snapshot), generation: session?.generation)
+		func loadOptions() async throws -> CollectionOptions {
+			guard let session else { throw CancellationError() }
+			return try await session.withClient { try await CollectionOptions.read($0) }
+		}
+
+		func review(_ plan: CollectionPlan, in snapshot: CollectionSnapshot, options: CollectionOptions? = nil) -> Review {
+			Review(plan: plan, options: options, snapshot: snapshot, targets: plan.targets(in: snapshot),
+				generation: session?.generation)
 		}
 
 		func save(_ review: Review) async {
@@ -120,6 +159,7 @@ extension CollectionsScreen {
 				return
 			}
 			targets = reviewed
+			refreshReviewID = nil
 			read = nil
 			saving = true
 			problem = nil
@@ -135,7 +175,8 @@ extension CollectionsScreen {
 				}
 				guard self.session != nil, !Task.isCancelled else { return }
 				self.snapshot = current
-				guard plan.items.allSatisfy({ current.collection($0.tmdbId) == $0 }), options.permits(plan),
+				guard options.matches(review.options, for: plan) else { problem = .optionsChanged; return }
+				guard plan.items.allSatisfy({ current.collection($0.tmdbId) == $0 }),
 					plan.targets(in: current) == reviewed, current.candidates(plan) == review.snapshot.candidates(plan)
 				else { problem = .changed; return }
 				pending = plan
@@ -153,13 +194,63 @@ extension CollectionsScreen {
 }
 
 extension CollectionsScreen.Model {
+	struct RefreshReview {
+		fileprivate let id = UUID()
+		let snapshot: CollectionSnapshot
+	}
+
+	func reviewRefresh() -> RefreshReview? {
+		guard canChangeCollections, let snapshot else { return nil }
+		guard snapshot.refreshScopeKnown else { problem = .refreshChanged; return nil }
+		let review = RefreshReview(snapshot: snapshot)
+		refreshReviewID = review.id
+		problem = nil
+		return review
+	}
+
+	func refresh(_ review: RefreshReview) async {
+		guard let session, canChangeCollections, !Task.isCancelled else { return }
+		guard review.id == refreshReviewID else { problem = .refreshChanged; return }
+		refreshReviewID = nil
+		checkingRefresh = true
+		read = nil
+		defer {
+			checkingRefresh = false
+			refreshAuthorized = false
+		}
+		do {
+			let current = try await session.withClient { try await CollectionSnapshot.read($0) }
+			guard self.session != nil, !Task.isCancelled else { return }
+			snapshot = current
+			guard current.refreshScopeKnown, current.items == review.snapshot.items,
+				current.candidates() == review.snapshot.candidates() else { problem = .refreshChanged; return }
+			refreshAuthorized = true
+			await session.commands.submit(.refreshCollections)
+		} catch {
+			guard self.session != nil, !Task.isCancelled else { return }
+			stale = true
+			problem = Problem(error)
+		}
+	}
+
+	// CommandJobs consumes this on the main actor before its first suspension.
+	func consumeRefreshAuthorization() -> Bool {
+		defer { refreshAuthorized = false }
+		return refreshAuthorized
+	}
+}
+
+extension CollectionsScreen.Model {
 	@CasePathable enum Problem: VisualError, Identifiable {
+		case refreshChanged, optionsChanged
 		case changed, unavailable, unsupported, rejected, metadata, busy, incomplete
 		var id: Self { self }
 		var title: String { "Radarr Collections" }
 		var systemName: String { "exclamationmark.triangle" }
 		var subtitle: String {
 			switch self {
+			case .refreshChanged: "Refresh details changed or are incomplete. Reload collections and review again."
+			case .optionsChanged: "Collection options changed. Your draft is still here. Review the updated choices."
 			case .incomplete: "Reload collections to verify existing movies, or leave movie monitoring unchanged."
 			case .busy: "A movie edit is still pending. Check its status before saving the collection policy."
 			case .changed: "Collections or options changed. Reopen the policy and review the new values."

@@ -14,7 +14,18 @@ struct CommandJob: Identifiable, Equatable {
 	fileprivate(set) var command: RadarrCommand?
 	fileprivate(set) var state: State = .submitting
 	fileprivate(set) var cancellationAttempted = false
+	fileprivate(set) var cancellationUnconfirmed = false
 	var canCancel: Bool { state == .queued && !cancellationAttempted }
+	// DELETE removes the in-memory entry, but Radarr can restore the queued row on restart.
+	// Only a command resource with terminal status settles the reservation without dismissal.
+	var removedFromQueueOnly: Bool { state == .cancelled && command?.status == .queued }
+	var reservesMovies: Bool {
+		switch state {
+		case .rejected, .completed, .failed: false
+		case .cancelled: removedFromQueueOnly
+		default: true
+		}
+	}
 	var canDismiss: Bool {
 		switch state {
 		case .rejected, .submissionUncertain, .cancellationUncertain, .vanished, .completed, .failed, .cancelled: true
@@ -37,7 +48,7 @@ struct CommandJob: Identifiable, Equatable {
 	private var wake = UUID()
 	private var reads: [UUID: UUID] = [:]
 	var needsObservation: Bool { jobs.values.contains(where: \.needsObservation) }
-	var observationID: UUID? { needsObservation ? wake : nil }
+	var observationID: UUID? { needsObservation || jobs.values.contains(where: \.removedFromQueueOnly) ? wake : nil }
 
 	init(session: RadarrSession) { self.session = session }
 
@@ -49,7 +60,7 @@ struct CommandJob: Identifiable, Equatable {
 
 	func submit(_ request: CommandRequest) async {
 		guard let session, session.isConfigured, !Task.isCancelled, jobs[request] == nil else { return }
-		if request == .refreshCollections && !session.collections.canChangeCollections { return }
+		if request == .refreshCollections && !session.collections.consumeRefreshAuthorization() { return }
 		let job = CommandJob(request: request)
 		jobs[request] = job
 		do {
@@ -95,6 +106,7 @@ struct CommandJob: Identifiable, Equatable {
 			}
 			// A conflict can race a start or removal. A stale queued row cannot resolve it.
 			let uncertain = error is RadarrWriteError || (error as? RadarrError) == .http(409)
+			jobs[job.request]?.cancellationUnconfirmed = uncertain
 			jobs[job.request]?.state = uncertain ? .cancellationUncertain : .unavailable
 			if let current = jobs[job.request] { await reconcile(current) }
 			wake = UUID()
@@ -103,10 +115,13 @@ struct CommandJob: Identifiable, Equatable {
 
 	/// The active root owns this task. Cancelling it stops only GETs, never the server job.
 	func observe(sleep: @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(3)) }) async {
-		while !Task.isCancelled && needsObservation {
-			for job in jobs.values where job.needsObservation {
+		// Probe removed IDs on entry, never on the repeating timer for other jobs.
+		var resuming = true
+		while !Task.isCancelled {
+			for job in jobs.values where job.needsObservation || (resuming && job.removedFromQueueOnly) {
 				await reconcile(job)
 			}
+			resuming = false
 			guard !Task.isCancelled, needsObservation else { return }
 			do { try await sleep() } catch { return }
 		}
@@ -114,7 +129,8 @@ struct CommandJob: Identifiable, Equatable {
 
 	func reconcile(_ job: CommandJob) async {
 		guard let session, !Task.isCancelled, jobs[job.request] == job,
-			job.needsObservation || job.state == .vanished, let id = job.command?.id else { return }
+			job.needsObservation || job.state == .vanished || job.removedFromQueueOnly,
+			let id = job.command?.id else { return }
 		let token = UUID()
 		reads[job.id] = token
 		defer { if reads[job.id] == token { reads[job.id] = nil } }
@@ -124,10 +140,11 @@ struct CommandJob: Identifiable, Equatable {
 			accept(command, for: job)
 		} catch {
 			guard !Task.isCancelled, reads[job.id] == token, jobs[job.request] == job else { return }
+			guard !job.removedFromQueueOnly else { return }
 			if error as? RadarrError == .http(404) {
 				jobs[job.request]?.state = .vanished
-			} else if job.state != .cancellationUncertain {
-				jobs[job.request]?.state = .unavailable
+			} else {
+				jobs[job.request]?.state = job.cancellationUnconfirmed ? .cancellationUncertain : .unavailable
 			}
 		}
 	}
@@ -138,8 +155,11 @@ struct CommandJob: Identifiable, Equatable {
 		updated.command = command
 		switch command.status {
 		case .queued:
-			if job.state != .cancellationUncertain { updated.state = .queued }
-		case .started: updated.state = .running
+			guard !job.removedFromQueueOnly else { return }
+			updated.state = job.cancellationUnconfirmed ? .cancellationUncertain : .queued
+		case .started:
+			updated.cancellationUnconfirmed = false
+			updated.state = .running
 		case .completed:
 			updated.state = .completed
 			refreshID = UUID()
