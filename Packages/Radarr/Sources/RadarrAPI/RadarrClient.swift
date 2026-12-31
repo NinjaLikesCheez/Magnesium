@@ -203,6 +203,25 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 		}
 	}
 
+	// v6 returns the literal {} (sometimes JSON string encoded); v7 returns NoContent.
+	package func testProvider(_ resource: ProviderResource, kind: ProviderKind) async throws {
+		let url = try endpoint(kind.rawValue + "/test", query: [])
+		guard let body = try? JSONEncoder().encode(resource) else { throw RadarrError.validation }
+		_ = try await request(url, accept: "application/json", method: .post,
+			body: body, expectedStatuses: [200, 204], providerReply: .single)
+	}
+
+	package func testAllProviders(_ kind: ProviderKind) async throws -> [ProviderResult] {
+		let url = try endpoint(kind.rawValue + "/testall", query: [])
+		let reply = try await request(url, accept: "application/json", method: .post,
+			expectedStatuses: [200, 400], providerReply: .all)
+		guard let rows = try? JSONDecoder().decode([ProviderResult].self, from: reply),
+			Set(rows.map(\.id)).count == rows.count, rows.allSatisfy({ validID($0.id) }) else {
+			throw RadarrWriteError.uncertain
+		}
+		return rows
+	}
+
 	private enum Method: String { case get = "GET", post = "POST", put = "PUT", delete = "DELETE" }
 
 	private func write<Body: Encodable, Value: Decodable>(
@@ -247,7 +266,7 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 
 	private func request(
 		_ url: URL, accept: String, limit: Int? = nil, method: Method = .get, body: Data? = nil,
-		expectedStatuses: Set<Int>? = nil
+		expectedStatuses: Set<Int>? = nil, providerReply: ProviderReply? = nil
 	) async throws -> Data {
 		let key = try await credential()
 		var request = URLRequest(url: url)
@@ -265,6 +284,12 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 			(data, response) = try await dispatchWrite(request)
 			// Preserve an authoritative reply even if the caller cancelled after dispatch.
 			do {
+				if let providerReply, let http = response as? HTTPURLResponse, http.url == url,
+					expectedStatuses?.contains(http.statusCode) == true {
+					try providerReply.check(data, response: http)
+					// Only a typed mixed test result can make a 400 useful to the caller.
+					if http.statusCode == 400 { return data }
+				}
 				let validated = try Self.validate(data, response: response, url: url, binary: false)
 				if let expectedStatuses, let http = response as? HTTPURLResponse, !expectedStatuses.contains(http.statusCode) {
 					throw RadarrWriteError.uncertain

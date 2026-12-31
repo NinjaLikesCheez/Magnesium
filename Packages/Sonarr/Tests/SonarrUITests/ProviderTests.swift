@@ -34,6 +34,15 @@ private func fixtureProvider() throws -> Provider {
 		})
 	try await client.submitProvider(item, type: .indexer, operation: .test)
 }
+@Test func explicitClearIsDistinctFromCancellingReplacement() throws {
+	var draft = try fixtureProvider()
+	let original = draft.value("key")
+	draft.editSecret("key", original: original, edit: .clear)
+	#expect(draft.value("key") == .text(""))
+	draft.editSecret("key", original: original, edit: .unchanged)
+	#expect(draft.value("key") == .text("********"))
+}
+
 @MainActor @Test func staleOptionsAndMixedTestResults() async throws {
 	let options = FieldOptions()
 	await options.load {

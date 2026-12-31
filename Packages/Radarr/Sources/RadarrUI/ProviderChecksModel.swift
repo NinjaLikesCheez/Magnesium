@@ -1,0 +1,161 @@
+import Common
+import CommonArrUI
+import Foundation
+import Observation
+import RadarrAPI
+
+extension ProviderChecks {
+	enum Operation: Sendable { case test, all, categories }
+	enum Problem: VisualError {
+		case unavailable, stale, invalid, uncertain
+		var systemName: String { "exclamationmark.triangle" }
+		var title: String {
+			switch self {
+			case .unavailable: "Providers unavailable"
+			case .stale: "Review providers again"
+			case .invalid: "Check the provider settings"
+			case .uncertain: "Result not confirmed"
+			}
+		}
+		var subtitle: String {
+			switch self {
+			case .uncertain: "Radarr may have contacted the service. Nothing was retried. Refresh before another test."
+			case .invalid: "Radarr rejected the configuration. Check required fields and credentials."
+			default: "Refresh the list before testing. Refreshing discards local changes."
+			}
+		}
+	}
+
+	@Observable @MainActor final class Model {
+		let session: RadarrSession
+		let kind: ProviderKind
+		let generation: UUID
+		private var activity: RadarrSession.ActivityRevision?
+		private(set) var rows: [ProviderResource] = []
+		private(set) var original: ProviderResource?
+		private(set) var draft: ProviderResource?
+		private(set) var options: [FilterValue] = []
+		private(set) var edits: [String: ProviderSecret] = [:]
+		private(set) var busy = false
+		private(set) var problem: Problem?
+		private(set) var result: String?
+		private var token = UUID()
+		var advanced = false
+		var authorizing = false
+
+		init(session: RadarrSession, kind: ProviderKind) {
+			self.session = session
+			self.kind = kind
+			generation = session.generation
+		}
+
+		var current: Bool { generation == session.generation && activity == session.activityRevision }
+		var visible: [ProviderField] {
+			(original?.fields ?? []).map { ProviderField(row: $0) }
+				.filter { $0.shown && (advanced || $0.row["advanced"] != .flag(true)) }
+				.sorted { (Int($0.row["order"].string) ?? 0) < (Int($1.row["order"].string) ?? 0) }
+		}
+		var ready: Bool { current && !busy && (problem == nil || problem == .invalid) }
+		var canTest: Bool {
+			guard ready, let draft, let original, draft.fields.allSatisfy({ ProviderField(row: $0).valid }),
+				!edits.values.contains(.replace("********")) else { return false }
+			// Do not forward saved secrets to a newly entered endpoint, proxy or script.
+			let stored = original.fields.map { ProviderField(row: $0) }.contains {
+				$0.sensitive && $0.populated && edits[$0.name] == nil && $0.kind != "oauth"
+			}
+			return !stored || !zip(original.fields, draft.fields).contains { before, after in
+				let field = ProviderField(row: before)
+				return !field.sensitive && before != after && field.name != "categories"
+			}
+		}
+		var authorizationURL: URL? {
+			guard authorizing, ready, visible.contains(where: { $0.kind == "oauth" }),
+				let root = URL(string: session.address, encodingInvalidCharacters: false) else { return nil }
+			let path = kind == .notification ? "connect" : kind.rawValue + "s"
+			return root.appending(path: "settings/" + path)
+		}
+
+		func select(_ id: Int?) {
+			guard !busy else { return }
+			original = rows.first { $0.id == id }
+			draft = original
+			advanced = false
+			authorizing = false
+			edits = [:]
+			options = []
+			result = nil
+			if problem == .invalid { problem = nil }
+		}
+
+		func edit(_ field: ProviderField, secret: ProviderSecret) {
+			guard ready else { return }
+			edits[field.name] = secret == .unchanged ? nil : secret
+			set(field.name, secret == .unchanged ? field.value : .text(secret.input))
+		}
+
+		func set(_ name: String, _ value: FilterValue) {
+			guard ready else { return }
+			draft?.set(name, value)
+			if name != "categories" { options = [] }
+			result = nil
+			problem = nil
+		}
+
+		func invalidate() { token = UUID(); authorizing = false; activity = nil }
+
+		func load() async {
+			guard !busy, generation == session.generation else { return }
+			select(nil)
+			busy = true
+			defer { busy = false }
+			let revision = session.activityRevision
+			activity = nil
+			problem = nil
+			do {
+				let fresh = try await session.withClient { [kind] in try await $0.providers(kind) }
+				guard generation == session.generation, revision == session.activityRevision else { problem = .stale; return }
+				rows = fresh
+				activity = revision
+			} catch { problem = .unavailable }
+		}
+
+		func run(_ operation: Operation) async {
+			guard ready, operation == .all || canTest else { return }
+			let reviewed = rows
+			let ticket = token
+			let item = draft
+			busy = true
+			result = nil
+			problem = nil
+			defer { busy = false }
+			do {
+				let fresh = try await session.withClient { [kind] in try await $0.providers(kind) }
+				guard reviewed == fresh, current, ticket == token else { problem = .stale; return }
+				let outcome: (String, [FilterValue]) = try await session.withMutation(
+					activity: activity, isCurrent: { self.token == ticket && self.current },
+					{ [kind] client in
+					if operation == .all {
+						let results = try await client.testAllProviders(kind)
+						guard results.allSatisfy({ row in reviewed.contains { $0.id == row.id } }) else {
+							throw RadarrWriteError.uncertain
+						}
+						let passed = results.filter(\.isValid).count
+						return (results.isEmpty ? "No eligible providers" : "\(passed) of \(results.count) tests passed", [])
+					}
+					guard let item else { throw RadarrError.validation }
+					if operation == .categories {
+						let choices = try await client.providerCategories(item, kind: kind)
+						return (choices.isEmpty ? "No categories available" : "Categories loaded", choices)
+					}
+					try await client.testProvider(item, kind: kind)
+					return ("Test passed", [])
+				})
+				guard current, ticket == token else { problem = .uncertain; return }
+				result = outcome.0
+				if operation == .categories { options = outcome.1 }
+			} catch is RadarrWriteError { problem = .uncertain } catch RadarrError.validation {
+				problem = .invalid
+			} catch { problem = current ? .unavailable : .stale }
+		}
+	}
+}

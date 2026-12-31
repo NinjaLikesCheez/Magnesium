@@ -2,10 +2,11 @@ import Foundation
 
 /// Radarr's CustomFilterResource.filters contains open-ended ExpandoObjects.
 /// Retain the entire object, including unrecognized predicates and nested values.
-enum FilterValue: Codable, Equatable, Sendable {
+package enum FilterValue: Codable, Equatable, Sendable, CustomStringConvertible {
+	package var description: String { "Radarr value (redacted)" }
 	case text(String), flag(Bool), integer(Int), number(Decimal), object([String: FilterValue]), list([FilterValue]), null
 
-	init(from decoder: Decoder) throws {
+	package init(from decoder: Decoder) throws {
 		let box = try decoder.singleValueContainer()
 		if box.decodeNil() {
 			self = .null
@@ -24,7 +25,7 @@ enum FilterValue: Codable, Equatable, Sendable {
 		}
 	}
 
-	func encode(to encoder: Encoder) throws {
+	package func encode(to encoder: Encoder) throws {
 		var box = encoder.singleValueContainer()
 		switch self {
 		case .text(let value): try box.encode(value)

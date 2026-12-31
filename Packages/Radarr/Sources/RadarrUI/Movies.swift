@@ -116,6 +116,7 @@ struct Movies: View {
 				NavigationLink("Collections") { CollectionsScreen(session: model.session, name: name) }
 				NavigationLink("Root Folders") { RootFolders(model: model.session.rootFolders, name: name) }
 				NavigationLink("Tags") { TagManager(session: model.session, name: name) }
+				NavigationLink("Provider Tests") { ProviderChecks(session: model.session, name: name) }
 				NavigationLink("Import Library") { LibraryImport(session: model.session, name: name) }
 				NavigationLink("Recent RSS Releases") { ReleaseBrowser(session: model.session, scope: .rss) }
 				NavigationLink("Connection Settings") { ConnectionForm(session: model.session, name: name) }

@@ -46,6 +46,26 @@ class ContractShapes:
         for row in definitions:
             self.assertEqual(row.keys(), fields.keys())
 
+    def test_provider_fields(self):
+        spec = json.loads(self.spec.read_bytes())
+        for route, resource in (("indexer", "IndexerResource"), ("downloadclient", "DownloadClientResource"),
+                                ("notification", "NotificationResource")):
+            base = "/api/v3/" + route
+            for suffix in ("", "/schema"):
+                self.assertIn("get", spec["paths"][base + suffix])
+            for suffix in ("/test", "/action/{name}"):
+                post = spec["paths"][base + suffix]["post"]
+                self.assertEqual(post["requestBody"]["content"]["application/json"]["schema"], ref(resource))
+            self.assertIn("204" if self.spec == SPEC else "200", spec["paths"][base + "/test"]["post"]["responses"])
+            self.assertNotIn("requestBody", spec["paths"][base + "/testall"]["post"])
+        fixture = TOOLS.parent / "Sources/RadarrUI/ProviderCapture.swift"
+        self.assertTrue(fixture.exists(), "missing synthetic provider capture")
+        fields = json.loads(fixture.read_text().split('let providers = #"""')[1].split('"""#')[0])[0]["fields"]
+        for field in fields:
+            self.assertLessEqual(field.keys(), spec["components"]["schemas"]["Field"]["properties"].keys())
+        self.assertEqual([f["value"] for f in fields if f.get("privacy") == "apiKey"], ["********"])
+        self.assertTrue(any(f.get("selectOptionsProviderAction") == "newznabCategories" for f in fields))
+
     def test_tag_management(self):
         spec = json.loads(self.spec.read_bytes())
         for route, name in (("tag", "TagResource"), ("autotagging", "AutoTaggingResource")):
