@@ -33,10 +33,12 @@ import Testing
 		func suspend(_ gate: Gate, fail: Bool = false) { self.gate = gate; self.fail = fail }
 		var webhookField: String?
 		func webhook(_ field: String) { webhookField = field }
+		var requests = 0
 		var writes = 0
 		var required = false
 		func requireUnknown() { required = true }
 		func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+			requests += 1
 			if request.url?.lastPathComponent == "status" { return try await Probe().send(request) }
 			if request.httpMethod == "POST" {
 				writes += 1
@@ -120,6 +122,55 @@ import Testing
 		model.set("url", .text("https://replacement.invalid"))
 		#expect(!model.canTest)
 		await model.run(.test)
+		#expect(await fixture.writes == 0)
+	}
+
+	@Test(arguments: [false, true])
+	func byteDistinctDestinationStopsBeforePreflight(nested: Bool) async throws {
+		let fixture = Fixture()
+		let saved = "https://original.invalid/caf\u{E9}"
+		let edited = "https://original.invalid/cafe\u{301}"
+		let initial = nested ? #"{"paths":["\#(saved)"]}"# : #""\#(saved)""#
+		await fixture.webhook(#"""
+			{"name":"apiKey","type":"password","value":"********"},
+			{"name":"endpoint","type":"url","value":\#(initial)}
+			"""#)
+		let model = try await model(fixture)
+		let field = try #require(model.visible.first { $0.name == "endpoint" })
+		let requests = await fixture.requests
+		#expect(model.canTest)
+		if nested {
+			model.set(field.name, .object(["paths": .list([.text(edited)])]))
+		} else {
+			model.edit(field, secret: .replace(edited))
+		}
+		let draft = try #require(model.draft)
+		let data = try JSONEncoder().encode(draft)
+		let payload = try JSONDecoder().decode(ProviderResource.self, from: data)
+		let value = try #require(payload.fields.last?["value"])
+		let sent = nested ? value["paths"].items.first?.string : value.string
+		#expect(sent?.utf8.elementsEqual(edited.utf8) == true)
+		#expect(!model.canTest)
+		await model.run(.test)
+		#expect(await fixture.requests == requests)
+		model.set(field.name, field.value)
+		#expect(model.canTest)
+	}
+
+	@Test func byteDistinctDestinationDuringPreflightStopsWrite() async throws {
+		let fixture = Fixture()
+		func fields(_ path: String) -> String {
+			#"""
+			{"name":"apiKey","type":"password","value":"********"},
+			{"name":"endpoint","type":"url","value":"https://original.invalid/\#(path)"}
+			"""#
+		}
+		await fixture.webhook(fields("caf\u{E9}"))
+		let model = try await model(fixture)
+		#expect(model.canTest)
+		await fixture.webhook(fields("cafe\u{301}"))
+		await model.run(.test)
+		#expect(model.problem == .stale)
 		#expect(await fixture.writes == 0)
 	}
 

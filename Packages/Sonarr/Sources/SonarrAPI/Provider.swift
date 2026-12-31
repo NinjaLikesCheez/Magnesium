@@ -47,6 +47,24 @@ public enum Wire: Codable, Sendable, Equatable {
 	public static func int(_ id: Int) -> Wire { .number(Decimal(id)) }
 }
 
+private extension Wire {
+	// Canonically equivalent strings can route to different paths on the receiving server.
+	func matchesDestination(_ other: Wire) -> Bool {
+		switch (self, other) {
+		case let (.text(left), .text(right)):
+			return left.utf8.elementsEqual(right.utf8)
+		case let (.list(left), .list(right)):
+			return left.elementsEqual(right) { $0.matchesDestination($1) }
+		case let (.map(left), .map(right)):
+			return left.count == right.count && left.allSatisfy { key, value in
+				guard let index = right.index(forKey: key) else { return false }
+				return key.utf8.elementsEqual(right[index].key.utf8) && value.matchesDestination(right[index].value)
+			}
+		default: return self == other
+		}
+	}
+}
+
 public enum ProviderType: String, CaseIterable, Sendable {
 	case indexer, downloadclient, importlist, notification, metadata
 	public var title: String {
@@ -84,7 +102,8 @@ public struct Provider: Identifiable, Sendable, Equatable {
 	}
 	public var changedHeaderDestination: Bool {
 		guard let savedHeaderDestination else { return false }
-		return Self.destination(resource["fields"].items) != savedHeaderDestination
+		let current = Self.destination(resource["fields"].items)
+		return !current.elementsEqual(savedHeaderDestination, by: { $0.matchesDestination($1) })
 	}
 	public var serverID: Int? { resource["id"].integer.flatMap { $0 > 0 ? $0 : nil } }
 	public var title: String {

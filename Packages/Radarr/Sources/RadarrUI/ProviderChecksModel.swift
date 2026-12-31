@@ -4,6 +4,24 @@ import Foundation
 import Observation
 import RadarrAPI
 
+private extension FilterValue {
+	// Preserve JSON types and compare the actual UTF-8 spelling, including nested keys.
+	func matchesProviderValue(_ other: FilterValue) -> Bool {
+		switch (self, other) {
+		case let (.text(left), .text(right)):
+			return left.utf8.elementsEqual(right.utf8)
+		case let (.list(left), .list(right)):
+			return left.elementsEqual(right) { $0.matchesProviderValue($1) }
+		case let (.object(left), .object(right)):
+			return left.count == right.count && left.allSatisfy { key, value in
+				guard let index = right.index(forKey: key) else { return false }
+				return key.utf8.elementsEqual(right[index].key.utf8) && value.matchesProviderValue(right[index].value)
+			}
+		default: return self == other
+		}
+	}
+}
+
 extension ProviderChecks {
 	enum Operation: Sendable { case test, all, categories }
 	enum Problem: VisualError {
@@ -65,11 +83,11 @@ extension ProviderChecks {
 				let field = ProviderField(row: before)
 				guard field.sensitive, field.populated else { return false }
 				guard let edit = edits[field.name] else { return true }
-				return before == after || after["value"] != .text(edit.input)
+				return before.matchesProviderValue(after) || !after["value"].matchesProviderValue(.text(edit.input))
 			}
 			return !stored || !fields.contains { before, after in
 				let field = ProviderField(row: before)
-				guard before != after else { return false }
+				guard !before.matchesProviderValue(after) else { return false }
 				if field.credentialOnly && edits[field.name] != nil { return false }
 				return kind != .indexer || !original.supportsCategories || field.name != "categories"
 					|| field.sensitive || ProviderField(row: after).sensitive
@@ -167,7 +185,9 @@ extension ProviderChecks {
 			do {
 				let fresh = try await session.withClient { [kind] in try await $0.providers(kind) }
 				guard ticket == token, generation == session.generation, !Task.isCancelled else { return }
-				guard reviewed == fresh, current else { problem = .stale; return }
+				guard current, reviewed.elementsEqual(fresh, by: { saved, latest in
+					saved == latest && FilterValue.list(saved.fields).matchesProviderValue(.list(latest.fields))
+				}) else { problem = .stale; return }
 				let outcome: (String, [FilterValue]) = try await session.withMutation(
 					activity: activity, isCurrent: { self.token == ticket && self.current },
 					{ [kind] client in
