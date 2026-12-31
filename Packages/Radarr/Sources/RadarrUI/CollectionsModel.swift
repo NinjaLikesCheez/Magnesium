@@ -2,6 +2,7 @@ import Common
 import Foundation
 import Observation
 import RadarrAPI
+import SwiftUINavigation
 
 struct CollectionOptions: Sendable {
 	let roots: [RootFolder]
@@ -33,6 +34,7 @@ extension CollectionsScreen {
 		private weak var session: RadarrSession?
 		private(set) var snapshot: CollectionSnapshot?
 		private(set) var pending: CollectionPlan?
+		private var targets = CollectionPlan.Targets()
 		private(set) var saving = false
 		var bulkRefreshNotice = false
 		private(set) var stale = false
@@ -42,9 +44,9 @@ extension CollectionsScreen {
 		init(session: RadarrSession) { self.session = session }
 
 		func invalidate() {
+			finishEdit()
 			session = nil
 			read = nil
-			pending = nil
 			snapshot = nil
 		}
 
@@ -58,9 +60,9 @@ extension CollectionsScreen {
 				snapshot = value
 				stale = false
 				problem = nil
-				if let pending, pending.matches(value) {
+				if let pending, pending.matches(value, targets: targets) {
 					bulkRefreshNotice = pending.items.count > 1
-					self.pending = nil
+					finishEdit()
 				}
 			} catch {
 				guard read == token, !Task.isCancelled else { return }
@@ -69,7 +71,13 @@ extension CollectionsScreen {
 			}
 		}
 
-		func dismissPending() { if !saving { pending = nil } }
+		func dismissPending() { if !saving { finishEdit() } }
+
+		private func finishEdit() {
+			session?.edits.releaseCollectionMovies(Set(targets.movieIDs.values))
+			targets = .init()
+			pending = nil
+		}
 
 		// Reserve either operation on the main actor before its first suspension.
 		var canChangeCollections: Bool {
@@ -82,12 +90,27 @@ extension CollectionsScreen {
 		}
 
 		func save(_ plan: CollectionPlan) async {
-			guard let session, !Task.isCancelled, canChangeCollections, let snapshot,
-				!plan.matches(snapshot) else { return }
+			guard canChangeCollections else { return }
+			await submit(plan)
+			if pending != nil { await reload() }
+		}
+
+		private func submit(_ plan: CollectionPlan) async {
+			guard let session, !Task.isCancelled, let snapshot else { return }
+			let reviewed = plan.targets(in: snapshot)
+			guard !plan.matches(snapshot, targets: reviewed) else { return }
+			guard session.edits.reserveCollectionMovies(Set(reviewed.movieIDs.values)) else {
+				problem = .busy
+				return
+			}
+			targets = reviewed
 			read = nil
 			saving = true
 			problem = nil
-			defer { saving = false }
+			defer {
+				saving = false
+				if pending == nil { finishEdit() }
+			}
 			do {
 				let (current, options) = try await session.withClient { client in
 					async let current = CollectionSnapshot.read(client)
@@ -97,7 +120,7 @@ extension CollectionsScreen {
 				guard self.session != nil, !Task.isCancelled else { return }
 				self.snapshot = current
 				guard plan.items.allSatisfy({ current.collection($0.tmdbId) == $0 }), options.permits(plan),
-					current.candidates(plan) == snapshot.candidates(plan)
+					plan.targets(in: current) == reviewed, current.candidates(plan) == snapshot.candidates(plan)
 				else { problem = .changed; return }
 				pending = plan
 				try await session.withMutation { try await $0.updateCollections(plan.items, changes: plan.changes) }
@@ -109,21 +132,19 @@ extension CollectionsScreen {
 					return
 				}
 			}
-			guard self.session != nil else { return }
-			saving = false
-			await reload()
 		}
 	}
 }
 
 extension CollectionsScreen.Model {
-	enum Problem: VisualError, Identifiable {
-		case changed, unavailable, unsupported, rejected, metadata
+	@CasePathable enum Problem: VisualError, Identifiable {
+		case changed, unavailable, unsupported, rejected, metadata, busy
 		var id: Self { self }
 		var title: String { "Radarr Collections" }
 		var systemName: String { "exclamationmark.triangle" }
 		var subtitle: String {
 			switch self {
+			case .busy: "A movie edit is still pending. Check its status before saving the collection policy."
 			case .changed: "Collections or options changed. Reopen the policy and review the new values."
 			case .unavailable: "Couldn’t load data. Check your connection and try again."
 			case .unsupported: "Collections aren’t available on this server."
