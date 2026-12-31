@@ -81,6 +81,17 @@ extension QualitySizes {
 			}
 		}
 
+		func refreshVisible() async {
+			guard dirty else { return await refresh() }
+			guard current, stale, !busy, pending == nil, job == nil, let session, let snapshot else { return }
+			busy = true
+			defer { busy = false }
+			let start = session.qualityRevision
+			guard await preflight(session, snapshot, revision: start) else { return }
+			revision = start
+			problem = nil
+		}
+
 		func refresh() async {
 			guard current, !busy, let session else { return }
 			busy = true
@@ -113,13 +124,13 @@ extension QualitySizes {
 			problem = .changed
 		}
 
-		private func preflight(_ session: RadarrSession, _ original: QualitySizesSnapshot) async -> Bool {
+		private func preflight(_ session: RadarrSession, _ original: QualitySizesSnapshot, revision: UUID?) async -> Bool {
 			// UpdateMany does not clear Radarr's five-second definition cache.
 			do {
 				try await waitForCache()
-				guard current, !stale else { throw CancellationError() }
+				guard current, revision == session.qualityRevision else { throw CancellationError() }
 				let fresh = try await session.withClient { try await $0.qualitySizes() }
-				guard current, !stale, fresh == original else { throw CancellationError() }
+				guard current, revision == session.qualityRevision, fresh == original else { throw CancellationError() }
 				return true
 			} catch {
 				problem = .changed
@@ -131,7 +142,7 @@ extension QualitySizes {
 			guard canSave, let session, let snapshot, let edited else { return }
 			busy = true
 			defer { busy = false }
-			guard await preflight(session, snapshot) else { return }
+			guard await preflight(session, snapshot, revision: revision) else { return }
 			do {
 				try await session.withMutation(isCurrent: {
 					self.current && !self.stale && self.job == nil && self.edited == edited
@@ -155,7 +166,7 @@ extension QualitySizes {
 			guard token == review, canReset, let session, let snapshot else { return }
 			busy = true
 			defer { busy = false; resetToken = nil }
-			guard await preflight(session, snapshot) else { return }
+			guard await preflight(session, snapshot, revision: revision) else { return }
 			resetToken = token
 			review = UUID()
 			await session.commands.submit(.resetQualityDefinitions, qualityReview: token)
