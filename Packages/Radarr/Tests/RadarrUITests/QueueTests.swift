@@ -248,7 +248,11 @@ private actor QueueTransport: RadarrTransport {
 		await queue.load()
 		queue.selected = 1
 		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		let original = queue.session.activityRevision
 		await review.confirm(.grab, selection: [1, 3])
+		#expect(queue.session.activityRevision != original)
+		#expect(queue.activityItems == nil)
+		#expect(await transport.requests.count == 4)
 		#expect(review.results == [1: .unknown, 3: .ineligible])
 		#expect(review.reply == .uncertain)
 		#expect(review.problem != nil)

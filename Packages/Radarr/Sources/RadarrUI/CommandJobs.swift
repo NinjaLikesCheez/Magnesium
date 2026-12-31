@@ -157,7 +157,6 @@ struct CommandJob: Identifiable, Equatable {
 		guard jobs[job.request] == job, job.canDismiss else { return }
 		reads[job.id] = nil
 		jobs[job.request] = nil
-		outcomes[job.id] = nil
 	}
 
 	func cancel(_ job: CommandJob) async {
