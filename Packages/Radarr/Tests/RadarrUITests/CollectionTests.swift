@@ -12,9 +12,14 @@ private actor FranchiseTransport: RadarrTransport {
 	func setOffline(_ value: Bool) { offline = value }
 	private var lost = false
 	private var monitored = false
+	private var policyTags: [Int] = []
 	private var added = false
 	private var emptyMembersKnown: Bool?
 	private var bulkUpdated = false
+	private var thirdMembers: String?
+	func includeThirdCollection(known: Bool, empty: Bool = false) {
+		thirdMembers = known ? (empty ? "[]" : thirdMovie) : "null"
+	}
 	private var memberID = 81
 	func replaceMember() { memberID = 91 }
 	private var delayed = false
@@ -45,22 +50,42 @@ private actor FranchiseTransport: RadarrTransport {
 		let members = #"[{"tmdbId":\#(candidate),"status":"released","isExcluded":false,"isExisting":false}]"#
 		refreshFixture = #"""
 			[{"id":9,"tmdbId":42,"monitored":true,"searchOnAdd":\#(search),"movies":\#(known ? members : "null"),
-			"qualityProfileId":2,"rootFolderPath":"/Films","minimumAvailability":"released","tags":[],
+			"qualityProfileId":2,"rootFolderPath":"/Films","minimumAvailability":"released","tags":[5],
 			"missingMovies":\#(missing)}]
 			"""#
 	}
 
-	private func bulkResponse(_ request: URLRequest, known: Bool) -> String {
+	private var bulkSearch = false
+	private func bulkResponse(_ request: URLRequest, known: Bool) throws -> String {
 		if request.httpMethod == "PUT" {
 			writes += 1
+			let data = try #require(request.httpBody)
+			let payload = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+			#expect(payload["collectionIds"] as? [Int] == [81, 82])
+			bulkSearch = payload["searchOnAdd"] as? Bool ?? false
 			bulkUpdated = !delayed
 			added = adding
 		}
-		let members = adding ? #"[{"tmdbId":3,"isExisting":\#(added)}]"# : (known ? "[]" : "null")
-		return #"""
-			[{"id":82,"tmdbId":81,"movies":[{"tmdbId":1,"title":"Orbit","year":2024,"isExisting":true}]},
-			{"id":81,"tmdbId":82,"movies":\#(members)}]
+		let members = adding ? thirdMovie : (known ? "[]" : "null")
+		let policy = #"""
+			"monitored":\#(adding),"searchOnAdd":\#(bulkSearch),"qualityProfileId":2,"tags":[],
+			"rootFolderPath":"/Films","minimumAvailability":"released"
 			"""#
+		var third = ""
+		if let thirdMembers, request.httpMethod == "GET" {
+			third = #"""
+				,{"id":83,"tmdbId":83,"monitored":true,"searchOnAdd":false,"qualityProfileId":2,"tags":[5],
+				"rootFolderPath":"/Films","minimumAvailability":"released","movies":\#(thirdMembers)}
+				"""#
+		}
+		return #"""
+			[{"id":82,"tmdbId":81,\#(policy),"movies":[{"tmdbId":1,"title":"Orbit","year":2024,"isExisting":true}]},
+			{"id":81,"tmdbId":82,\#(policy),"movies":\#(members)}\#(third)]
+			"""#
+	}
+
+	private var thirdMovie: String {
+		#"[{"tmdbId":3,"isExisting":\#(added),"isExcluded":false,"status":"released"}]"#
 	}
 
 	private func edit(_ request: URLRequest) async throws -> String {
@@ -76,7 +101,7 @@ private actor FranchiseTransport: RadarrTransport {
 
 	private var item: String {
 		#"""
-			{"id":9,"tmdbId":42,"monitored":\#(monitored),"searchOnAdd":true,"tags":[],
+			{"id":9,"tmdbId":42,"monitored":\#(monitored),"searchOnAdd":true,"tags":\#(policyTags),
 			"qualityProfileId":2,"rootFolderPath":"/Films","minimumAvailability":"released","movies":[
 			{"title":"Orbit","tmdbId":1,"isExisting":true},
 			{"title":"Orbit","tmdbId":2,"isExisting":true},
@@ -98,7 +123,7 @@ private actor FranchiseTransport: RadarrTransport {
 		case "collection":
 			if offline { throw URLError(.notConnectedToInternet) }
 			if let emptyMembersKnown {
-				body = bulkResponse(request, known: emptyMembersKnown)
+				body = try bulkResponse(request, known: emptyMembersKnown)
 			} else {
 				body = refreshFixture ?? "[\(item),{\"id\":10,\"tmdbId\":43}]"
 			}
@@ -139,7 +164,11 @@ private actor FranchiseTransport: RadarrTransport {
 			#expect(request.httpMethod == "PUT")
 			writes += 1
 			if lost { throw URLError(.timedOut) }
-			monitored = true
+			let data = try #require(request.httpBody)
+			let payload = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+			policyTags = try #require(payload["tags"] as? [Int])
+			monitored = try #require(payload["monitored"] as? Bool)
+			refreshFixture = nil
 			status = 202
 			body = #"{"id":9,"tmdbId":42}"#
 		default: throw RadarrError.invalidURL
@@ -152,7 +181,7 @@ private actor FranchiseTransport: RadarrTransport {
 private extension CollectionsScreen.Model {
 	func save(_ plan: CollectionPlan) async {
 		guard let snapshot else { Issue.record("Missing review snapshot"); return }
-		let options = plan.items.count == 1 ? try? await loadOptions() : nil
+		guard let options = try? await loadOptions() else { Issue.record("Missing review options"); return }
 		await save(review(plan, in: snapshot, options: options))
 	}
 }
@@ -198,7 +227,7 @@ private extension CollectionsScreen.Model {
 		let jobs = session.commands
 		await transport.useRefreshFixture()
 		await store.reload()
-		let approval = try #require(store.reviewRefresh())
+		let approval = try #require(await store.reviewRefresh())
 		await store.refresh(approval)
 		await transport.restorePolicyFixture()
 		await store.reload()
@@ -219,7 +248,7 @@ private extension CollectionsScreen.Model {
 		var changes = CollectionChanges(item)
 		changes.monitored = false
 		let store = session.collections
-		let refresh = try #require(store.reviewRefresh())
+		let refresh = try #require(await store.reviewRefresh())
 		let plan = CollectionPlan(items: [item], changes: changes)
 		let options = try await store.loadOptions()
 		let review = store.review(plan, in: try #require(store.snapshot), options: options)
@@ -227,6 +256,7 @@ private extension CollectionsScreen.Model {
 		await store.save(review)
 		#expect(await transport.commands == 0)
 		#expect(await transport.writes == 1)
+		#expect(store.pending == nil)
 	}
 
 	@Test func staleDataAndReplacedSessionBlockEdits() async throws {
@@ -281,7 +311,7 @@ private extension CollectionsScreen.Model {
 		let before = jobs.refreshID
 		await transport.useRefreshFixture()
 		await store.reload()
-		let approval = try #require(store.reviewRefresh())
+		let approval = try #require(await store.reviewRefresh())
 		await store.refresh(approval)
 		await store.refresh(approval)
 		await transport.restorePolicyFixture()
@@ -314,12 +344,68 @@ private extension CollectionsScreen.Model {
 }
 
 extension CollectionTests {
+	@Test(arguments: ["items", "category"])
+	func refreshRechecksInheritedMetadata(_ field: String) async throws {
+		await transport.useRefreshFixture()
+		let session = try await connected()
+		let store = session.collections
+		let approval = try #require(await store.reviewRefresh())
+		await transport.changeOption(field)
+		await store.refresh(approval)
+		#expect(store.problem == .refreshChanged)
+		#expect(await transport.commands == 0)
+		let fresh = try #require(await store.reviewRefresh())
+		await store.refresh(fresh)
+		#expect(await transport.commands == 1)
+	}
+
+	@Test(arguments: ["items", "category"])
+	func bulkRechecksUnselectedInheritedMetadata(_ field: String) async throws {
+		await transport.useBulkFixture(known: true)
+		await transport.includeThirdCollection(known: true)
+		let session = try await connected()
+		let store = session.collections
+		let snapshot = try #require(store.snapshot)
+		let plan = CollectionPlan(items: Array(snapshot.items.prefix(2)), changes: .init(searchOnAdd: true))
+		let options = try await store.loadOptions()
+		let review = store.review(plan, in: snapshot, options: options)
+		await transport.changeOption(field)
+		await store.save(review)
+		#expect(store.problem == .optionsChanged)
+		#expect(await transport.writes == 0)
+		#expect(store.pending == nil)
+		let updated = try await store.loadOptions()
+		await store.save(store.review(review.plan, in: snapshot, options: updated))
+		#expect(await transport.writes == 1)
+		#expect(store.pending == nil)
+		#expect(store.bulkRefreshNotice)
+		#expect(store.snapshot?.items.map(\.searchOnAdd) == [true, true, false])
+	}
+
+	@Test(arguments: ["selected", "unselected", "preflight"])
+	func bulkRequiresCompletePostEditScope(_ unknown: String) async throws {
+		await transport.useBulkFixture(known: unknown != "selected")
+		await transport.includeThirdCollection(known: unknown != "unselected", empty: true)
+		let session = try await connected()
+		let store = session.collections
+		let snapshot = try #require(store.snapshot)
+		let changes = CollectionChanges(monitored: true, searchOnAdd: true)
+		let plan = CollectionPlan(items: Array(snapshot.items.prefix(2)), changes: changes)
+		let options = try await store.loadOptions()
+		let review = store.review(plan, in: snapshot, options: options)
+		if unknown == "preflight" { await transport.includeThirdCollection(known: false) }
+		await store.save(review)
+		#expect(store.problem == .refreshChanged)
+		#expect(await transport.writes == 0)
+		#expect(store.pending == nil)
+	}
+
 	@Test(arguments: ["search", "candidate", "unknown members", "unknown search", "unknown partial"])
 	func refreshRequiresFreshApproval(_ change: String) async throws {
 		await transport.useRefreshFixture(search: "false")
 		let session = try await connected()
 		let store = session.collections
-		let approval = try #require(store.reviewRefresh())
+		let approval = try #require(await store.reviewRefresh())
 		#expect(approval.snapshot.candidates().first?.search == false)
 		switch change {
 		case "search": await transport.useRefreshFixture()
@@ -331,13 +417,13 @@ extension CollectionTests {
 		await store.refresh(approval)
 		#expect(store.problem == .refreshChanged)
 		#expect(session.commands.jobs[.refreshCollections] == nil)
-		if change.hasPrefix("unknown") { #expect(store.reviewRefresh() == nil) }
+		if change.hasPrefix("unknown") { #expect(await store.reviewRefresh() == nil) }
 		await transport.useRefreshFixture(search: "false")
 		await store.reload()
 		await store.refresh(approval)
 		await session.commands.submit(.refreshCollections)
 		#expect(await transport.commands == 0)
-		let fresh = try #require(store.reviewRefresh())
+		let fresh = try #require(await store.reviewRefresh())
 		await store.refresh(fresh)
 		#expect(await transport.commands == 1)
 	}
@@ -349,7 +435,7 @@ extension CollectionTests {
 		let store = session.collections
 		let snapshot = try #require(store.snapshot)
 		let plan = CollectionPlan(items: snapshot.items, changes: .init(monitorMovies: true))
-		let review = store.review(plan, in: snapshot)
+		let review = store.review(plan, in: snapshot, options: try await store.loadOptions())
 		#expect(review.existingMovies == ["Orbit (2024) · TMDB 1 · Radarr 81"])
 		await store.save(review)
 		#expect(store.pending != nil)
@@ -368,7 +454,7 @@ extension CollectionTests {
 		let store = session.collections
 		let snapshot = try #require(store.snapshot)
 		let plan = CollectionPlan(items: snapshot.items, changes: .init(monitorMovies: true))
-		let review = store.review(plan, in: snapshot)
+		let review = store.review(plan, in: snapshot, options: try await store.loadOptions())
 		await transport.replaceMember()
 		if reload { await store.reload() }
 		await store.save(review)
@@ -404,6 +490,8 @@ extension CollectionTests {
 		let plan = CollectionPlan(items: items, changes: .init(monitorMovies: true))
 		let otherItems = try #require(second.collections.snapshot?.items)
 		let otherPlan = CollectionPlan(items: otherItems, changes: .init(monitorMovies: true))
+		let options = try await session.collections.loadOptions()
+		let review = session.collections.review(plan, in: try #require(session.collections.snapshot), options: options)
 		let first = transport
 		await transport.onPreflight {
 			await session.edits.save(81, change: .monitored(true))
@@ -412,7 +500,7 @@ extension CollectionTests {
 			#expect(await first.writes == 0)
 			#expect(await other.writes == 1)
 		}
-		await session.collections.save(plan)
+		await session.collections.save(review)
 		#expect(await transport.movieWrites == [82])
 		#expect(await transport.writes == 1)
 		#expect(await other.writes == 1)
@@ -464,6 +552,8 @@ extension CollectionTests {
 		let updated = try await store.loadOptions()
 		await store.save(store.review(review.plan, in: snapshot, options: updated))
 		#expect(await transport.writes == 1)
+		#expect(store.pending == nil)
+		#expect(store.snapshot?.collection(42)?.tags == [5])
 	}
 
 	@Test func bulkPreviewIncludesOtherMonitoredCollectionsAndKeepsTheirSearchSetting() async throws {
