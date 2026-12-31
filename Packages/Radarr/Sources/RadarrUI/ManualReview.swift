@@ -21,16 +21,27 @@ import RadarrAPI
 	var problem: ConnectionForm.Model.Problem?
 	var mode = ReviewedImport.Mode.copy
 	var edits: [ImportEdit] { didSet { invalidate() } }
-	var current: Bool { preview.confirmation(during: confirmingActivity) == snapshot }
+	// A refreshed draft never renews the original folder scan or another sheet's consent.
+	private var refreshedActivity: RadarrSession.ActivityRevision?
+	var current: Bool { preview.confirmation(during: confirmingActivity ?? refreshedActivity) == snapshot }
+	var canRefresh: Bool {
+		!busy && !current && preview.confirmation(during: preview.session.activityRevision) == snapshot
+	}
 	var selected: [ImportEdit] { edits.filter(\.included) }
 	var duplicateMovie: Bool {
 		let ids = selected.map(\.movieId).filter { $0 > 0 }
 		return Set(ids).count != ids.count
 	}
+	private var replacementPaths: [String] {
+		selected.compactMap { edit in
+			previous[edit.movieId]?.path.map { String(decoding: $0, as: UTF8.self) }
+		}
+	}
 	private var reservation: ImportSourceReservation {
 		let target = snapshot.target
 		return ImportSourceReservation(
-			downloadID: target.downloadClientId, paths: [target.path] + selected.map { $0.item.path })
+			downloadID: target.downloadClientId,
+			paths: [target.path] + selected.map { $0.item.path } + replacementPaths)
 	}
 	private var distinctSources: Bool {
 		var seen: [ImportSourceReservation] = []
@@ -50,7 +61,7 @@ import RadarrAPI
 		guard canCheck, reviewedDisk == currentDisk else { return nil }
 		return ReviewedImport(
 			revision: revision, target: snapshot.target, mode: mode, edits: selected,
-			rows: results, previous: previous.mapValues(\.id))
+			rows: results, previous: previous.mapValues(\.id), replacementPaths: replacementPaths)
 	}
 
 	init?(_ preview: ImportInspection.Model) {
@@ -78,6 +89,44 @@ import RadarrAPI
 		results = []
 		previous = [:]
 		reviewedDisk = []
+	}
+
+	// A fallback poll can mask a missed event. Keep choices, not authorization.
+	func refreshDraft() async {
+		guard canRefresh, !Task.isCancelled else { return }
+		invalidate()
+		let token = revision
+		let activity = preview.session.activityRevision
+		let source = preview.source
+		let filter = preview.filterExistingFiles
+		busy = true
+		problem = nil
+		defer { busy = false }
+		do {
+			let choices = try await preview.session.withClient { [edits, target = snapshot.target] client in
+				let rows = try await client.importCandidates(from: source, filterExistingFiles: filter)
+				let fresh = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+				guard rows.count == edits.count else { throw RadarrError.invalidResponse }
+				for edit in edits {
+					guard let row = fresh[edit.id], row == edit.item,
+						row.folderName.map({ Data($0.utf8) }) == edit.item.folderName.map({ Data($0.utf8) }),
+						row.downloadId.map({ Data($0.utf8) }) == edit.item.downloadId.map({ Data($0.utf8) })
+					else { throw RadarrError.invalidResponse }
+				}
+				if case .download(let item) = source {
+					let queue = try await client.queueSnapshot()
+					guard let row = queue.first(where: { $0.sameEntry(as: item) }),
+						DownloadScan(.download(row)) == target else { throw RadarrError.invalidResponse }
+				}
+				return try await client.importOptions()
+			}
+			guard !Task.isCancelled, revision == token, preview.confirmation(during: activity) == snapshot else { return }
+			options = choices
+			refreshedActivity = activity
+		} catch {
+			guard preview.current, revision == token, !Task.isCancelled else { return }
+			problem = ConnectionForm.Model.Problem(error)
+		}
 	}
 
 	func load() async {
@@ -148,7 +197,7 @@ import RadarrAPI
 		busy = true
 		defer { busy = false }
 		let token = revision
-		confirmingActivity = snapshot.activity
+		confirmingActivity = refreshedActivity ?? snapshot.activity
 		defer { confirmingActivity = nil }
 		do {
 			let source = preview.source

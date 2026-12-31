@@ -142,7 +142,8 @@ private actor BulkTransport: RadarrTransport {
 		edit.included = true
 		let target = try #require(DownloadScan(.folder("/Inbox")))
 		let review = try #require(ReviewedImport(
-			revision: UUID(), target: target, mode: .move, edits: [edit], rows: [row], previous: [2: 2]))
+			revision: UUID(), target: target, mode: .move, edits: [edit], rows: [row],
+			previous: [2: 2], replacementPaths: ["/movies/2/old.mkv"]))
 		return .manualImport(review)
 	}
 
