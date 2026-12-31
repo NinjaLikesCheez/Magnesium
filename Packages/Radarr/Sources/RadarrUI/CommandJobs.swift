@@ -112,6 +112,11 @@ struct CommandJob: Identifiable, Equatable {
 	func track(_ review: ManualReview) { reviews.add(review) }
 
 	func sourceBusy(_ source: ImportSourceReservation, excluding owner: UUID? = nil) -> Bool {
+		guard let session else { return true }
+		return session.edits.overlapsMove(source) || importSourceBusy(source, excluding: owner)
+	}
+
+	func importSourceBusy(_ source: ImportSourceReservation, excluding owner: UUID? = nil) -> Bool {
 		if removals.values.contains(where: { $0.sources().contains(where: source.conflicts) }) { return true }
 		return scans.contains { job in
 			guard job.id != owner, job.reservesMovies, let other = ImportSourceReservation(job.request) else { return false }

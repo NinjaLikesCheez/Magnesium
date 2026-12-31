@@ -26,8 +26,18 @@ private actor BulkTransport: RadarrTransport {
 
 	func removeMovie() { removed = true }
 
+	private var invalidateRead: (@MainActor @Sendable () -> Void)?
+
+	func onReadback(_ action: @escaping @MainActor @Sendable () -> Void) {
+		invalidateRead = action
+	}
+
 	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
 		let url = try #require(request.url)
+		if !writes.isEmpty, url.lastPathComponent == "moviefile", let invalidateRead {
+			self.invalidateRead = nil
+			await invalidateRead()
+		}
 		if url.lastPathComponent == "status" { return try await Probe().send(request) }
 		if let method = request.httpMethod, method != "GET" { mutations.append(method) }
 		if url.lastPathComponent == "command" {
@@ -122,9 +132,9 @@ private actor BulkTransport: RadarrTransport {
 		return list
 	}
 
-	private func manualImport() throws -> CommandRequest {
+	private func manualImport(path: String = "/Inbox/B") throws -> CommandRequest {
 		let json = #"""
-		{"path":"/Inbox/B","size":12,"movieId":2,"movie":{"id":2},"indexerFlags":0,
+		{"path":"\#(path)","size":12,"movieId":2,"movie":{"id":2},"indexerFlags":0,
 		"quality":{"quality":{"id":7,"name":"HD"}},"languages":[{"id":1,"name":"English"}],"rejections":[]}
 		"""#
 		let row = try JSONDecoder().decode(ImportCandidate.self, from: Data(json.utf8))
@@ -195,6 +205,39 @@ private actor BulkTransport: RadarrTransport {
 		read.resume()
 		await task.value
 		#expect(await server.mutations.isEmpty)
+	}
+
+	@Test func staleBulkReadbackNeedsFreshCheck() async throws {
+		let server = BulkTransport()
+		let list = try await library(server)
+		let review = try await moveReview(list)
+		await server.onReadback { list.session.recordActivity(.movie) }
+		let result = await list.edits.submitBulk(review)
+		#expect(result.outcomes[1] == .pending)
+		#expect(list.edits.locationUnverified(1))
+		await list.edits.check(1)
+		#expect(result.outcomes[1] == .confirmed)
+		#expect(await server.writes.count == 1)
+	}
+
+	@Test(arguments: ["/old/F1/a.mkv", "/New/F1/child/a.mkv", "/New/F10/a.mkv"], [false, true])
+	func bulkMoveAndOtherMovieImport(path: String, importFirst: Bool) async throws {
+		let server = BulkTransport(importStatus: "timeout")
+		let list = try await library(server)
+		list.bulkSelection[2] = nil
+		let review = try await moveReview(list)
+		let request = try manualImport(path: path)
+		let sibling = path == "/New/F10/a.mkv"
+		if importFirst { await list.session.commands.submit(request) }
+		await server.onReadback { list.session.recordActivity(.movie) }
+		let result = await list.edits.submitBulk(review)
+		#expect(result.submitted == (!importFirst || sibling))
+		let presented = BulkMovieEditor.accept(result, library: list)
+		#expect((presented != nil) == result.submitted)
+		#expect(list.bulkSelection.isEmpty == result.submitted)
+		if !importFirst { await list.session.commands.submit(request) }
+		#expect((list.session.commands.jobs[request] != nil) == (importFirst || sibling))
+		#expect(await server.mutations.count == (sibling ? 2 : 1))
 	}
 
 	@Test func scopeDoesNotFollowFiltersOrSilentlyShrink() async throws {

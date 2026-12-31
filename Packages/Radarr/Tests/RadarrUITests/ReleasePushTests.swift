@@ -53,6 +53,7 @@ private actor PushTransport: RadarrTransport {
 				 "temporarilyRejected":\(reply == .delayed)}]
 				"""
 		case ("GET", "/movies/api/v3/queue"), ("GET", "/movies/api/v3/history"):
+			if url.lastPathComponent == "queue" { await cancellation.fireQueue() }
 			reads.append(url.lastPathComponent)
 			if url.lastPathComponent == "history" {
 				await cancellation.fire()
@@ -117,6 +118,36 @@ private actor PushTransport: RadarrTransport {
 		await model.submit(selection)
 		#expect(model.attempt?.state == .uncertain)
 		#expect(model.attempt?.queueMatch == (status == "downloading"))
+	}
+
+	@Test(.timeLimit(.minutes(1)), arguments: [false, true])
+	func supersededQueueReadIsNotEvidence(cancelReplacement: Bool) async throws {
+		let spy = PushTransport(.lost, queueStatus: "downloading", grabbed: true)
+		let connection = try await session(spy)
+		let model = try form(connection)
+		await model.parse()
+		let queue = MovieQueue.Model(session: connection)
+		await queue.load()
+		let selection = try #require(model.confirmation)
+		await model.submit(selection)
+		let attempt = try #require(model.attempt)
+		try #require(attempt.queueMatch == true)
+		// Complete a newer load inside the recheck GET, before its response can commit.
+		spy.cancellation.onQueue = {
+			let replacement = Task { await queue.load() }
+			if cancelReplacement {
+				spy.cancellation.onQueue = { replacement.cancel() }
+			}
+			await replacement.value
+			#expect(replacement.isCancelled == cancelReplacement)
+		}
+		await model.checkActivity()
+		#expect(spy.cancellation.onQueue == nil)
+		#expect(queue.activityItems?.count == 1)
+		#expect(attempt.queueMatch == nil)
+		#expect(attempt.historyMatch == true)
+		#expect(attempt.state == .uncertain)
+		#expect(await spy.writes == 1)
 	}
 
 	@Test(.timeLimit(.minutes(1))) func cancelledRecheckClearsPushEvidence() async throws {

@@ -47,9 +47,27 @@ private actor SettingsServer: RadarrTransport {
 		"""
 	}
 
+	private var invalidateRead: (@MainActor @Sendable () -> Void)?
+
+	func onReadback(_ action: @escaping @MainActor @Sendable () -> Void) {
+		invalidateRead = action
+	}
+
 	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
 		let url = try #require(request.url)
+		if writes > 0, url.lastPathComponent == "moviefile", let invalidateRead {
+			self.invalidateRead = nil
+			await invalidateRead()
+		}
+		if url.lastPathComponent == "command", let body = request.httpBody,
+			String(data: body, encoding: .utf8)?.contains("DownloadedMoviesScan") == true {
+			throw URLError(.timedOut)
+		}
 		if url.lastPathComponent == "status" { return try await Probe(basePath: "").send(request) }
+		return try response(request, url: url)
+	}
+
+	private func response(_ request: URLRequest, url: URL) throws -> (Data, URLResponse) {
 		let body: String
 		var status = 200
 		switch (request.httpMethod, url.lastPathComponent) {
@@ -209,6 +227,40 @@ private actor SettingsServer: RadarrTransport {
 		#expect(detail.fileSnapshot.rows == nil)
 		#expect(await server.writes == 1)
 		#expect(await server.flag == "moveFiles=false")
+	}
+
+	@Test(arguments: [false, true])
+	func moveReadbackMustStillBeCurrent(_ disk: Bool) async throws {
+		let server = SettingsServer()
+		let (detail, move) = try await setup(server, move: true)
+		let edits = detail.edits
+		await edits.submit(move)
+		try #require(edits.pending[7] != nil)
+		await server.finish(success: true)
+		await server.onReadback {
+			if disk { edits.invalidateDisk(7) } else { edits.session?.recordActivity(.movie) }
+		}
+		await edits.check(7)
+		#expect(edits.pending[7] != nil)
+		#expect(edits.locationUnverified(7))
+		await edits.check(7)
+		#expect(edits.pending[7] == nil)
+		#expect(await server.writes == 1)
+	}
+
+	@Test(arguments: ["/Films/Harbor/in", "/archive", "/Archive/Harbor2"], [false, true])
+	func scanAndMoveRespectSubtrees(path: String, scanFirst: Bool) async throws {
+		let server = SettingsServer()
+		let (detail, move) = try await setup(server, move: true)
+		let session = try #require(detail.edits.session)
+		let scan = try #require(DownloadScan(.folder(path)))
+		let request = CommandRequest.downloadedMoviesScan(scan)
+		let sibling = path == "/Archive/Harbor2"
+		if scanFirst { await session.commands.submit(request) }
+		await detail.edits.submit(move)
+		if !scanFirst { await session.commands.submit(request) }
+		#expect((session.commands.jobs[request] != nil) == (scanFirst || sibling))
+		#expect(await server.writes == (scanFirst && !sibling ? 0 : 1))
 	}
 
 	@Test(arguments: ["Cache", "rEcOvErY", "@eaDir", ".Trashes"])
