@@ -160,6 +160,7 @@ extension ReleaseReview {
 			guard let attempt, attempt.state != .sending, !attempt.checking, !Task.isCancelled else { return }
 			attempt.checking = true
 			attempt.queueMatch = nil
+			attempt.historyMatch = nil
 			defer { attempt.checking = false }
 			let movieID = attempt.selection.movieID
 			let queue = session.historyChanges.queue ?? MovieQueue.Model(session: session)

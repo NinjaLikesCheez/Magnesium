@@ -588,3 +588,65 @@ private actor QueueTransport: RadarrTransport {
 		#expect(queue.nextPage == nil)
 	}
 }
+
+extension QueueTests {
+	@Test(arguments: [QueueAction.grab, .remove(.init())]) @MainActor
+	func competingModelsReservePendingMovieBeforePreflight(action: QueueAction) async throws {
+		let start = page(pending, related)
+		let transport = QueueTransport([start, start, start, "", page()])
+		let queue = try await model(transport)
+		let sibling = MovieQueue.Model(session: queue.session, pageSize: 2)
+		await queue.load()
+		await sibling.load()
+		let first = QueueReview(queue: queue, rows: try #require(queue.items))
+		let rows = try #require(sibling.items)
+		var gate = await transport.suspendNextResponse().makeAsyncIterator()
+		let task = Task { await first.confirm(action, selection: [1]) }
+		let resume = try #require(await gate.next())
+		for competing in [QueueAction.grab, .remove(.init())] {
+			for id in [1, 4] {
+				let rival = QueueReview(queue: sibling, rows: rows)
+				await rival.confirm(competing, selection: [id])
+				#expect(rival.results == [id: .busy])
+			}
+		}
+		#expect(await transport.requests.count == 3)
+		resume.resume()
+		await task.value
+		#expect(first.results == [1: .absent, 4: .absent])
+		#expect(await transport.writes.count == 1)
+		#expect(queue.session.commands.uncertainRemovals.isEmpty)
+	}
+
+	@Test @MainActor func lostReplyReservesOnlySubmittedRowsUntilAbsence() async throws {
+		let transport = QueueTransport([page(active, pending), page(pending), nil, nil, page()])
+		let queue = try await model(transport)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		await review.confirm(.remove(.init()), selection: [1, 3])
+		#expect(review.reply == .uncertain)
+		#expect(review.results == [1: .unknown, 3: .stale])
+		let commands = queue.session.commands
+		#expect(commands.uncertainRemovals.flatMap(\.rows).map(\.id) == [1])
+		#expect(!commands.sourceBusy(ImportSourceReservation(downloadID: "sample", paths: ["/Inbox"])))
+		await review.recheck()
+		#expect(review.results == [1: .absent, 3: .stale])
+		#expect(commands.uncertainRemovals.isEmpty)
+		#expect(await transport.writes.count == 1)
+	}
+
+	@Test(arguments: [false, true]) @MainActor
+	func readbackReleasesAbsentRowsEvenAfterLostReply(lost: Bool) async throws {
+		let start = page(active, other)
+		let transport = QueueTransport([start, start, lost ? nil : "{}", page(active)])
+		let queue = try await model(transport)
+		await queue.load()
+		let review = QueueReview(queue: queue, rows: try #require(queue.items))
+		await review.confirm(.remove(.init()), selection: [2, 3])
+		#expect(review.results == [2: .absent, 3: .present])
+		let commands = queue.session.commands
+		#expect(commands.uncertainRemovals.flatMap(\.rows).map(\.id) == [3])
+		#expect(commands.sourceBusy(ImportSourceReservation(downloadID: "sample", paths: ["/Inbox"])))
+		#expect(await transport.writes.count == 1)
+	}
+}

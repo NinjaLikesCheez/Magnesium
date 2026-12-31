@@ -55,7 +55,7 @@ extension ReleasePush {
 		let movie: MovieSummary
 		var title = "" {
 			didSet {
-				guard title != oldValue else { return }
+				guard !title.utf8.elementsEqual(oldValue.utf8) else { return }
 				link = ""
 				invalidatePreview()
 			}
@@ -168,6 +168,7 @@ extension ReleasePush {
 			guard let attempt, attempt.state != .sending, !attempt.checking, !Task.isCancelled else { return }
 			attempt.checking = true
 			attempt.queueMatch = nil
+			attempt.historyMatch = nil
 			defer { attempt.checking = false }
 			let selection = attempt.selection
 			let queue = session.historyChanges.queue ?? MovieQueue.Model(session: session)
