@@ -34,6 +34,42 @@ private func client(_ spy: Spy) throws -> RadarrClient {
 		apiKey: { "synthetic" }, transport: spy)
 }
 
+@Suite struct RootClientTests {
+	@Test(arguments: [#"\\archive\A + B\"#, #"X:\Media\"#, "/media/A + B/#?&%/"])
+	func preservesOpaquePaths(_ path: String) async throws {
+		let body = #"{"parent":"","directories":[{"type":"drive","path":"X:\\"},{"type":"file","path":"x"}]}"#
+		let spy = Spy(Data(body.utf8))
+		let listing = try await client(spy).folders(at: path)
+		#expect(listing.parent == "")
+		#expect(listing.directories.map(\.path) == [#"X:\"#])
+		let url = try #require(await spy.requests.first?.url)
+		#expect(url.path.hasSuffix("/radarr/api/v3/filesystem"))
+		let items = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+		#expect(items.contains(URLQueryItem(name: "path", value: path)))
+		#expect(items.contains(URLQueryItem(name: "allowFoldersWithoutTrailingSlashes", value: "true")))
+		#expect(url.query?.contains("+") == false)
+	}
+
+	@Test func onlySendsPathAndDeletesConfigurationByID() async throws {
+		let body = #"{"id":9,"path":"/Movies","accessible":true,"unmappedFolders":[{"name":"Example"}]}"#
+		let spy = Spy(Data(body.utf8), status: 201)
+		let api = try client(spy)
+		let root = try await api.addRootFolder(path: "/Movies/")
+		#expect(root.freeSpace == nil)
+		#expect(root.unmappedFolders?.first?.name == "Example")
+		try await api.removeRootFolder(id: root.id)
+		await #expect(throws: RadarrError.validation) { try await api.removeRootFolder(id: -1) }
+		await #expect(throws: RadarrError.validation) { try await api.addRootFolder(path: "  ") }
+		let requests = await spy.requests
+		#expect(requests.map(\.httpMethod) == ["POST", "DELETE"])
+		let payload = try JSONDecoder().decode([String: String].self, from: #require(requests.first?.httpBody))
+		#expect(payload == ["path": "/Movies/"])
+		#expect(requests.last?.url?.path.hasSuffix("/rootfolder/9") == true)
+		#expect(requests.last?.url?.query == nil)
+		#expect(requests.last?.httpBody == nil)
+	}
+}
+
 @Suite struct CommandClientTests {
 	@Test func submitsOnlyExplicitSelectionAndReadsByID() async throws {
 		let body = #"{"name":"MoviesSearch","id":42,"status":"queued","body":{"movieIds":[9,3]}}"#

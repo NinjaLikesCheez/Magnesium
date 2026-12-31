@@ -20,6 +20,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	private(set) var generation = UUID()
 	private(set) var covers: MovieCovers?
 	@ObservationIgnored private(set) lazy var commands = CommandJobs(session: self)
+	@ObservationIgnored private(set) lazy var rootFolders = RootFolders.Model(session: self)
 	private enum Storage { case ready, locked, malformed, removalFailed, removed }
 	private var storage = Storage.locked
 	var locked: Bool { storage == .locked || storage == .removalFailed }
@@ -81,6 +82,8 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	}
 
 	private func apply(_ record: Connection?, storage: Storage = .ready) {
+		rootFolders.invalidate()
+		rootFolders = RootFolders.Model(session: self)
 		commands.invalidate()
 		commands = CommandJobs(session: self)
 		self.storage = storage
