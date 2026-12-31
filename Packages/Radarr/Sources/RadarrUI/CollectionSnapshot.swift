@@ -91,25 +91,43 @@ struct CollectionSnapshot: Sendable {
 		return try await Self(items: collections, library: library, libraryIdentified: library.count == records.count)
 	}
 
+	struct RefreshScope: Sendable {
+		var profiles = Set<Int>()
+		var tags = Set<Int>()
+	}
+
 	// An omitted member list or ambiguous membership cannot establish an empty preview.
-	var refreshScopeKnown: Bool {
-		guard libraryIdentified else { return false }
+	func refreshScope(after plan: CollectionPlan? = nil) -> RefreshScope? {
+		var scope = RefreshScope()
+		if plan?.items.count == 1 { return scope } // Single PUT does not enqueue a refresh.
+		guard libraryIdentified else { return nil }
+		let selected = Set(plan?.items.map(\.id) ?? [])
 		var seen = Set<Int>()
 		for item in items {
-			guard let monitored = item.monitored else { return false }
+			let changes = selected.contains(item.id) ? plan?.changes : nil
+			guard let monitored = changes?.monitored ?? item.monitored else { return nil }
 			guard monitored else { continue }
-			guard item.searchOnAdd != nil, let members = item.movies else { return false }
-			var missing = 0
-			for member in members {
-				guard let key = member.tmdbId, key > 0, Int32(exactly: key) != nil,
-					seen.insert(key).inserted, member.isExisting == (library[key] != nil) else { return false }
-				if library[key] != nil || member.isExcluded == true { continue }
-				guard member.isExcluded == false, let status = member.status,
-					["announced", "inCinemas", "released", "deleted"].contains(status) else { return false }
-				missing += 1
-			}
-			if let count = item.missingMovies, missing != count { return false }
+			guard (changes?.searchOnAdd ?? item.searchOnAdd) != nil,
+				let profile = changes?.qualityProfileId ?? item.qualityProfileId, let tags = item.tags,
+				membersKnown(item, seen: &seen) else { return nil }
+			scope.profiles.insert(profile)
+			scope.tags.formUnion(tags)
 		}
+		return scope
+	}
+
+	private func membersKnown(_ item: MovieCollection, seen: inout Set<Int>) -> Bool {
+		guard let members = item.movies else { return false }
+		var missing = 0
+		for member in members {
+			guard let key = member.tmdbId, key > 0, Int32(exactly: key) != nil,
+				seen.insert(key).inserted, member.isExisting == (library[key] != nil) else { return false }
+			if library[key] != nil || member.isExcluded == true { continue }
+			guard member.isExcluded == false, let status = member.status,
+				["announced", "inCinemas", "released", "deleted"].contains(status) else { return false }
+			missing += 1
+		}
+		if let count = item.missingMovies, missing != count { return false }
 		return true
 	}
 
