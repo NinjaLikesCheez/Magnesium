@@ -44,6 +44,29 @@ class ContractShapes:
             self.assertEqual(detail.keys(), fields.keys())
         self.assertTrue(any(row["indexerIds"] for row in details))
 
+    def test_diagnostics(self):
+        spec = json.loads(self.spec.read_bytes())
+        schemas = spec["components"]["schemas"]
+        for path, shape in (("system/status", ref("SystemResource")), ("health", rows("HealthResource")),
+                            ("diskspace", rows("DiskSpaceResource"))):
+            self.assert_operation(spec, "get", path, {"200": shape})
+        for field in ("isLinux", "isOsx", "isWindows", "isDocker"):
+            self.assertEqual(schemas["SystemResource"]["properties"][field]["type"], "boolean")
+        self.assertEqual(schemas["HealthCheckResult"]["enum"], ["ok", "notice", "warning", "error"])
+        for field in ("freeSpace", "totalSpace"):
+            self.assertEqual(schemas["DiskSpaceResource"]["properties"][field]["format"], "int64")
+        capture = TOOLS.parent / "Sources/RadarrUI/DiagnosticsCapture.swift"
+        self.assertTrue(capture.exists(), "Missing synthetic diagnostics fixture")
+        source = capture.read_text()
+        for path, resource in (("system/status", "SystemResource"), ("health", "HealthResource"),
+                               ("diskspace", "DiskSpaceResource")):
+            case = source.split(f'case "/api/v3/{path}":')[1].split('case "')[0]
+            payload = json.loads(case.split('body = #"')[1].split('"#')[0])
+            records = [payload] if path == "system/status" else payload
+            self.assertTrue(records)
+            for record in records:
+                self.assertTrue(record.keys() <= schemas[resource]["properties"].keys())
+
     def test_release_grab_contract(self):
         spec = json.loads(self.spec.read_bytes())
         self.assert_operation(spec, "post", "release", self.release_responses, "ReleaseResource")

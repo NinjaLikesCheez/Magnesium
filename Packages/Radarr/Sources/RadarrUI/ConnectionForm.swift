@@ -40,6 +40,12 @@ struct ConnectionForm: View {
 							.foregroundStyle(.secondary)
 					}.padding(.vertical, 6)
 				}.listRowBackground(Color.clear)
+				if model.session.isConfigured {
+					NavigationLink("Diagnostics") {
+						Diagnostics(session: model.session, name: name).id(model.session.generation)
+					}
+					.disabled(model.attempt != nil || !canReuse || !model.secret.isEmpty)
+				}
 				fields
 				actions
 			}
