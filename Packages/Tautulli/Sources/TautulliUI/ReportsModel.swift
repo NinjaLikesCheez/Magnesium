@@ -43,7 +43,9 @@ extension ReportsView {
 		var status: ReportStatus?
 		var file: ReportFile?
 		private let operations: ServerOperations
-		var uncertain: Bool { operations.exportReserved && job == nil }
+		private var trackedAttempt: UUID?
+		var reservation: UUID? { trackedAttempt ?? operations.exportReservation }
+		var uncertain: Bool { operations.exportReservation != nil && job == nil }
 		var submitting: Bool { operations.submitting }
 
 		init(operations: ServerOperations) { self.operations = operations }
@@ -62,11 +64,12 @@ extension ReportsView {
 			if library != nil { action = .fields }
 		}
 
-		func reset() {
-			guard !submitting else { return }
+		func reset(_ attempt: UUID) {
+			guard !submitting, reservation == attempt else { return }
 			job = nil
 			status = nil
-			operations.exportReserved = false
+			trackedAttempt = nil
+			if operations.exportReservation == attempt { operations.exportReservation = nil }
 		}
 
 		private func create(client: TautulliClient, valid: @MainActor () -> Bool) async throws {
@@ -76,12 +79,14 @@ extension ReportsView {
 			let rows = try await client.reportLibraries(authorized: valid)
 			guard rows.contains(where: { $0.id == library.id && $0.title == library.title && $0.kind == library.kind })
 			else { throw ReportFailure.invalid }
+			let attempt = UUID()
 			let receipt = try await client.startReport(selection) {
-				guard valid(), self.selection == selection, !self.operations.exportReserved else { return false }
-				self.operations.exportReserved = true
+				guard valid(), self.selection == selection, self.operations.exportReservation == nil else { return false }
+				self.operations.exportReservation = attempt
 				return true
 			}
 			guard valid() else { return }
+			trackedAttempt = attempt
 			job = receipt
 			action = .check
 		}
@@ -136,7 +141,7 @@ extension ReportsView {
 
 		static func csv(_ rows: [Play], minimum: Int) -> Data {
 			var result = "Title,Percent complete\r\n"
-			for play in rows.prefix(25) {
+			for play in rows {
 				guard let percent = play.percent, percent >= minimum else { continue }
 				result += "\(cell(play.title)),\(percent)\r\n"
 			}

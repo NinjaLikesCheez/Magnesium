@@ -22,11 +22,6 @@ final class ReportFile: Identifiable, Sendable {
 		try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
 	}
 
-	func finish(completed: Bool) {
-		// Cancellation and successful handoff have the same retention policy.
-		remove()
-	}
-
 	deinit { remove() }
 }
 
@@ -34,10 +29,12 @@ struct ReportsShare: UIViewControllerRepresentable {
 	let file: ReportFile
 	let done: @MainActor () -> Void
 
-	func makeUIViewController(context: Context) -> UIActivityViewController {
+	func makeUIViewController(context: Context) -> UIActivityViewController { controller() }
+
+	func controller() -> UIActivityViewController {
 		let controller = UIActivityViewController(activityItems: [file.url], applicationActivities: nil)
-		controller.completionWithItemsHandler = { [file, done] _, completed, _, _ in
-			file.finish(completed: completed)
+		controller.completionWithItemsHandler = { [file, done] _, _, _, _ in
+			file.remove()
 			Task { @MainActor in done() }
 		}
 		return controller

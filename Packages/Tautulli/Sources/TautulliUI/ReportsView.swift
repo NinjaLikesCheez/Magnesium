@@ -99,9 +99,9 @@ struct ReportsView: View {
 			if let job = model.job {
 				Text("Server export #\(job.id)")
 				progress
-			} else if model.uncertain {
+			} else if let attempt = model.reservation {
 				Text("Check Tautulli for an existing export before creating another.")
-				Button("I Checked Tautulli") { model.reset() }
+				Button("I Checked Tautulli") { model.reset(attempt) }
 					.disabled(model.submitting)
 			} else {
 				Button("Create JSON on Server") { model.action = .create }
@@ -127,6 +127,9 @@ struct ReportsView: View {
 		case nil:
 			Button("Check Export Status") { model.action = .check }
 		}
-		Button("Stop Tracking · Keep Server Export") { model.reset() }
+		if let attempt = model.reservation {
+			Button("Stop Tracking · Keep Server Export") { model.reset(attempt) }
+				.disabled(model.submitting)
+		}
 	}
 }

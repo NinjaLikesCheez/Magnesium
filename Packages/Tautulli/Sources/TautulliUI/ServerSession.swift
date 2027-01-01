@@ -29,7 +29,7 @@ final class ServerDirectory {
 @MainActor @Observable
 final class ServerOperations {
 	var backups: Set<AdministrationAction> = []
-	var exportReserved = false
+	var exportReservation: UUID?
 	var submitting = false
 }
 
