@@ -16,24 +16,38 @@ private actor HistoryTransport: RadarrTransport {
 	}
 
 	private var holdNext = false
-	private var held = false
+	private var held: AsyncStream<Bool>.Continuation?
 
 	func holdNextPage() { holdNext = true }
-	func releasePage() { held = false }
+
+	func releasePage() {
+		let page = held
+		held = nil
+		page?.yield(true)
+		page?.finish()
+	}
 
 	func waitForPage() async throws {
-		let deadline = ContinuousClock.now + .seconds(3)
-		while !held && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
-		try #require(held)
+		let deadline = ContinuousClock.now + .seconds(60)
+		while held == nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+		try #require(held != nil)
 	}
 
 	private func pausePageIfNeeded() async throws {
 		guard holdNext else { return }
 		holdNext = false
-		held = true
-		let deadline = ContinuousClock.now + .seconds(5)
-		while held && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
-		try #require(!held)
+		// Each response needs its own release signal, including the immediate page-one rebase.
+		let (stream, page) = AsyncStream<Bool>.makeStream()
+		held = page
+		let watchdog = Task {
+			try await Task.sleep(for: .seconds(60))
+			page.finish()
+		}
+		defer { watchdog.cancel() }
+		var iterator = stream.makeAsyncIterator()
+		let released = await iterator.next()
+		try Task.checkCancellation()
+		try #require(released == true)
 	}
 
 	func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
