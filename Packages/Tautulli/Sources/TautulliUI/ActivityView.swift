@@ -131,6 +131,11 @@ private struct ActivitySection: View {
 				} label: {
 					Label("Playback Analytics", systemImage: "chart.bar")
 				}
+				NavigationLink {
+					DiagnosticsView(client: client)
+				} label: {
+					Label("Health and Delivery", systemImage: "waveform.path.ecg")
+				}
 			}
 			if let problem = server.storageProblem {
 				ErrorPanelCard(error: problem, primaryButtonTitle: "Retry") { server.restore() }
