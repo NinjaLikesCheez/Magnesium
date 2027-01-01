@@ -31,6 +31,14 @@ final class ServerSession {
 	enum Configuration: Codable {
 		case demo
 		case server(Connection)
+		case paired(active: Connection, alternate: Connection, identity: String)
+
+		func validate() throws {
+			guard case .paired(let active, let alternate, let identity) = self else { return }
+			guard active.isHTTPS, alternate.isHTTPS, active.address != alternate.address,
+				!identity.isEmpty, identity.utf8.allSatisfy({ (33...126).contains($0) })
+			else { throw TautulliError.invalidConnection }
+		}
 	}
 
 	let id: UUID
@@ -38,6 +46,8 @@ final class ServerSession {
 	private(set) var generation = UUID()
 	private(set) var client: TautulliClient?
 	private(set) var connection: Connection?
+	private(set) var alternate: Connection?
+	private(set) var endpointIdentity: String?
 	private(set) var isDemo = false
 	private(set) var storageProblem: Problem?
 	var isConfigured: Bool { isDemo || client != nil }
@@ -62,6 +72,7 @@ final class ServerSession {
 		do {
 			let data = try store.data(for: Self.query(id))
 			let saved = try data.map { try JSONDecoder().decode(Configuration.self, from: $0) }
+			try saved?.validate()
 			if case .server(let value) = saved {
 				let validated = try Connection(address: value.address, apiKey: value.apiKey, headers: value.headers)
 				apply(.server(validated))
@@ -76,6 +87,10 @@ final class ServerSession {
 
 	func save(_ value: Configuration, generation: UUID) throws {
 		guard !removed, generation == self.generation, storageProblem == nil else { throw Problem.storage }
+		try value.validate()
+		if case .server(let replacement) = value, connection?.isHTTPS == true, !replacement.isHTTPS {
+			throw TautulliError.invalidConnection
+		}
 		try store.set(JSONEncoder().encode(value), for: Self.query(id))
 		apply(value)
 	}
@@ -89,13 +104,17 @@ final class ServerSession {
 		feed = ActivityFeed()
 		generation = UUID()
 		storageProblem = nil
-		if case .server(let server) = value {
-			connection = server
-			client = TautulliClient(connection: server)
-		} else {
-			connection = nil
-			client = nil
+		alternate = nil
+		endpointIdentity = nil
+		switch value {
+		case .paired(let active, let other, let identity):
+			connection = active
+			alternate = other
+			endpointIdentity = identity
+		case .server(let server): connection = server
+		case .demo, nil: connection = nil
 		}
+		client = connection.map { TautulliClient(connection: $0) }
 		if case .demo = value { isDemo = true } else { isDemo = false }
 	}
 }

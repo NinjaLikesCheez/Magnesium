@@ -5,6 +5,7 @@ import TautulliAPI
 /// One feed per connection generation. SwiftUI owns the task, including its network requests.
 @MainActor @Observable
 final class ActivityFeed {
+	let monitor = ForegroundMonitor()
 	private(set) var value: Activity?
 	private(set) var problem: Problem?
 	private(set) var loading = false
@@ -21,6 +22,7 @@ final class ActivityFeed {
 		defer {
 			if owner == token {
 				stale = value != nil
+				monitor.clearSnapshot()
 				owner = nil
 			}
 		}
@@ -36,10 +38,12 @@ final class ActivityFeed {
 			guard !Task.isCancelled, owner == token else { return }
 			switch result {
 			case .success(let activity):
+				monitor.record(activity, at: Date())
 				value = activity
 				problem = nil
 				stale = false
 			case .failure(let error):
+				monitor.record(nil, at: Date())
 				problem = Problem(error)
 				stale = value != nil
 			}

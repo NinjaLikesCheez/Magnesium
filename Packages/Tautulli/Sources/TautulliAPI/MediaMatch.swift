@@ -47,11 +47,6 @@ extension TautulliClient {
 	}
 
 	package func plexDestination(_ match: MediaMatch) async throws -> URL? {
-		struct Identity: Decodable, Sendable {
-			let machine: String
-			enum CodingKeys: String, CodingKey { case machine = "machine_identifier" }
-		}
-		let identity: Identity = try await request("get_server_identity")
-		return match.plexURL(machine: identity.machine)
+		try await match.plexURL(machine: endpointIdentity())
 	}
 }

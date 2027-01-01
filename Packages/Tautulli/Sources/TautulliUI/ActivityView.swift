@@ -136,6 +136,7 @@ private struct ActivitySection: View {
 				} label: {
 					Label("Health and Delivery", systemImage: "waveform.path.ecg")
 				}
+				MonitorControls(monitor: feed.monitor, select: select)
 			}
 			if let problem = server.storageProblem {
 				ErrorPanelCard(error: problem, primaryButtonTitle: "Retry") { server.restore() }
@@ -159,6 +160,11 @@ private struct ActivitySection: View {
 						} label: {
 							StreamRow(stream: stream)
 						}.buttonStyle(.plain)
+							.contextMenu {
+								if server.client != nil && !feed.stale {
+									Button("Pin While Viewing Activity", systemImage: "pin") { feed.monitor.pin(stream) }
+								}
+							}
 					}
 				} else if feed.problem == nil {
 					ProgressView("Loading activity")

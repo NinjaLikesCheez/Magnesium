@@ -99,6 +99,12 @@ public struct LiveStream: Decodable, Identifiable, Sendable {
 	let viewerID: String?
 	let machineID: String?
 
+	package func sameSession(as other: Self) -> Bool {
+		id == other.id && sessionID == other.sessionID && ratingKey == other.ratingKey
+			&& viewerID == other.viewerID && machineID == other.machineID && viewer == other.viewer
+			&& title == other.title && player == other.player
+	}
+
 	public func refreshed(with update: StreamData?) -> Self {
 		var snapshot = self
 		snapshot.details = details.merging(update)
