@@ -5,17 +5,20 @@ public struct StreamDetail: View {
 	private let stream: LiveStream
 	private let client: TautulliClient?
 	private let name: String
+	private let current: () -> Bool
 	@State private var update: StreamData?
 	@State private var latestRequest = UUID()
 	@State private var snapshotNote: String?
 
-	public init(stream: LiveStream, client: TautulliClient?, name: String) {
+	public init(stream: LiveStream, client: TautulliClient?, name: String, current: @escaping () -> Bool = { false }) {
 		self.stream = stream
 		self.client = client
 		self.name = name
+		self.current = current
 	}
 
 	public var body: some View {
+		let snapshot = stream.refreshed(with: update)
 		List {
 			Section(name) {
 				Text(stream.title).font(.headline)
@@ -23,7 +26,7 @@ public struct StreamDetail: View {
 				if let snapshotNote { Text(snapshotNote).foregroundStyle(.secondary) }
 				if let client, let key = stream.ratingKey, let number = Int(key), number > 0 {
 					NavigationLink("Compare with a Previous Play") {
-						HistoryView(client: client, name: name, stream: stream)
+						HistoryView(client: client, name: name, stream: snapshot)
 					}
 				}
 			}
@@ -41,7 +44,7 @@ public struct StreamDetail: View {
 				}
 			}
 			Section {
-				ForEach(comparisons) { row in
+				ForEach(snapshot.details.comparisons) { row in
 					VStack(alignment: .leading) {
 						Text(row.id).font(.headline)
 						LabeledContent("Source", value: row.source ?? "Not reported")
@@ -54,15 +57,13 @@ public struct StreamDetail: View {
 			} footer: {
 				Text("Differences show what changed. They don’t establish why Plex chose this playback mode.")
 			}
+			if let client, stream.canStop, current() {
+				StopSection(stream: stream, client: client, name: name, current: current)
+			}
 		}
 		.navigationTitle("Stream details")
 		.task { await load() }
 		.refreshable { await load() }
-	}
-
-	private var comparisons: [StreamData.Comparison] {
-		let fresh = update?.comparisons ?? []
-		return fresh + stream.details.comparisons.filter { old in !fresh.contains { $0.id == old.id } }
 	}
 
 	@MainActor private func load() async {
@@ -73,7 +74,7 @@ public struct StreamDetail: View {
 			let result = try await client.streamData(for: stream)
 			guard latestRequest == token, !Task.isCancelled else { return }
 			if let result {
-				update = result
+				update = stream.details.merging(update).merging(result)
 				snapshotNote = nil
 			} else {
 				snapshotNote = "Session no longer available. Showing the last snapshot."

@@ -48,7 +48,9 @@ struct ActivityView: View {
 		.navigationTitle(combined ? "All Servers" : name)
 		.navigationDestination(item: $destination) { selection in
 			if selection.server.generation == selection.generation {
-				StreamDetail(stream: selection.stream, client: selection.server.client, name: selection.name)
+				StreamDetail(stream: selection.stream, client: selection.server.client, name: selection.name) {
+					selection.server.generation == selection.generation && destination?.id == selection.id
+				}
 			} else {
 				ContentUnavailableView("Connection changed", systemImage: "network.slash")
 			}

@@ -90,6 +90,29 @@ public struct StreamData: Decodable, Sendable {
 		}
 	}
 
+	public func merging(_ update: Self?) -> Self {
+		guard let update else { return self }
+		return Self(base: self, update: update)
+	}
+
+	private init(base: Self, update: Self) {
+		sessionKey = base.sessionKey
+		sessionID = base.sessionID
+		ratingKey = base.ratingKey
+		decision = update.decision ?? base.decision
+		videoDecision = update.videoDecision ?? base.videoDecision
+		audioDecision = update.audioDecision ?? base.audioDecision
+		subtitleDecision = update.subtitleDecision ?? base.subtitleDecision
+		hardwareDecode = update.hardwareDecode ?? base.hardwareDecode
+		hardwareEncode = update.hardwareEncode ?? base.hardwareEncode
+		playbackBitrate = update.playbackBitrate ?? base.playbackBitrate
+		comparisons =
+			base.comparisons.map { old in
+				guard let new = update.comparisons.first(where: { $0.id == old.id }) else { return old }
+				return Comparison(id: old.id, source: new.source ?? old.source, playback: new.playback ?? old.playback)
+			} + update.comparisons.filter { new in !base.comparisons.contains { $0.id == new.id } }
+	}
+
 	private static func hardware(_ fields: StreamFields, _ step: String) -> String? {
 		let key = "transcode_hw_" + step
 		let flag = fields.flag(String(key.dropLast()) + "ing") ?? fields.flag(key)

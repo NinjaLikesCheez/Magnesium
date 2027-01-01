@@ -33,6 +33,29 @@ import Testing
 		#expect(model.loading)
 	}
 
+	@Test func comparisonUsesDisplayedRefresh() throws {
+		let original = try #require(Activity.demo.sessions.first)
+		let update = try JSONDecoder().decode(
+			StreamData.self, from: Data(#"{"transcode_decision":"transcode","stream_bitrate":640}"#.utf8))
+		let snapshot = original.refreshed(with: update)
+		let play = try #require(page(#"{"data":[{"row_id":9}]}"#).rows.first)
+		#expect(snapshot.details.comparisons.contains { $0.id == "Video" })
+		#expect(snapshot.decision == "Transcode")
+		#expect(
+			PlayDetail.summary(stream: snapshot, play: play, details: play.details)
+				.hasPrefix("Snapshot: LAN, Transcode, 640 kbps"))
+	}
+
+	@Test func partialDetailsKeepRecordedAudioAndBitrate() throws {
+		let history = try page(
+			#"{"data":[{"row_id":9,"stream_audio_decision":"copy","stream_bitrate":820}]}"#)
+		let play = try #require(history.rows.first)
+		let update = try JSONDecoder().decode(StreamData.self, from: Data(#"{"stream_video_decision":"burn"}"#.utf8))
+		let stream = try #require(Activity.demo.sessions.first)
+		let text = PlayDetail.summary(stream: stream, play: play, details: update)
+		#expect(text.contains("820 kbps, video: Burn-in, audio: Remux (copy)"))
+	}
+
 	@Test func anonymousPreviewUsesOnlyKnownLabelsAndNumbers() throws {
 		let stream = try #require(Activity.demo.sessions.first)
 		let result = try page(

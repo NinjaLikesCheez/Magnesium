@@ -87,15 +87,23 @@ public struct LiveStream: Decodable, Identifiable, Sendable {
 	public let viewer: String
 	public let player: String
 	public let state: String
-	public let decision: String
+	public var decision: String { details.decision ?? "Unknown" }
 	public let location: String
 	public let bandwidth: Int?
 	public let progress: Double?
 	public let ratingKey: String?
 	public let mediaType: String?
 	public let isLive: Bool
-	public let details: StreamData
+	public private(set) var details: StreamData
 	let sessionID: String?
+	let viewerID: String?
+	let machineID: String?
+
+	public func refreshed(with update: StreamData?) -> Self {
+		var snapshot = self
+		snapshot.details = details.merging(update)
+		return snapshot
+	}
 
 	public init(from decoder: Decoder) throws {
 		let fields = try StreamFields(decoder)
@@ -106,6 +114,8 @@ public struct LiveStream: Decodable, Identifiable, Sendable {
 	fileprivate init(id: String, fields: StreamFields) {
 		self.id = id
 		sessionID = fields["session_id"]
+		viewerID = fields["user_id"]
+		machineID = fields["machine_id"]
 		ratingKey = fields["rating_key"]
 		mediaType = fields["media_type"]
 		isLive = fields.flag("live") == true
@@ -116,7 +126,6 @@ public struct LiveStream: Decodable, Identifiable, Sendable {
 		location = fields["location"]?.uppercased() ?? "Unknown"
 		bandwidth = fields.integer("bandwidth")
 		details = StreamData(fields)
-		decision = details.decision ?? "Unknown"
 		if let percent = fields["progress_percent"].flatMap(Double.init), percent.isFinite {
 			progress = min(1, max(0, percent / 100))
 		} else if let offset = fields.integer("view_offset"), let duration = fields.integer("duration"), duration > 0 {

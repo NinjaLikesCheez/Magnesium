@@ -22,7 +22,7 @@ struct PlayDetail: View {
 			} else if details == nil {
 				ProgressView("Loading recorded details")
 			}
-			let previous = details ?? play.details
+			let previous = play.details.merging(details)
 			Section {
 				ForEach(rows(previous)) { row in
 					VStack(alignment: .leading, spacing: 6) {
@@ -86,15 +86,15 @@ struct PlayDetail: View {
 
 	// Only local labels and decoded numbers may cross the share boundary, never server text.
 	static func summary(stream: LiveStream, play: Play, details: StreamData) -> String {
-		func line(_ data: StreamData, _ fallback: StreamData, _ location: String) -> String {
+		func line(_ data: StreamData, _ location: String) -> String {
 			let network = ["LAN", "WAN"].contains(location) ? location : "Unknown network"
-			let decision = data.decision ?? fallback.decision ?? "Unknown"
+			let decision = data.decision ?? "Unknown"
 			let rate = data.playbackBitrate.map { "\($0) kbps" } ?? "Unknown bitrate"
 			let video = data.videoDecision ?? "unknown"
 			let audio = data.audioDecision ?? "unknown"
 			return "\(network), \(decision), \(rate), video: \(video), audio: \(audio)"
 		}
-		return "Snapshot: \(line(stream.details, stream.details, stream.location))\n"
-			+ "Recorded: \(line(details, play.details, play.location))"
+		return "Snapshot: \(line(stream.details, stream.location))\n"
+			+ "Recorded: \(line(play.details.merging(details), play.location))"
 	}
 }

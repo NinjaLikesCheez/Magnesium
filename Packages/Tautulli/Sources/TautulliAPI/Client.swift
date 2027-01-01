@@ -81,7 +81,9 @@ public struct TautulliClient: Sendable {
 		self.send = send
 	}
 
-	func request<T: Decodable & Sendable>(_ command: String, parameters: [String: String] = [:]) async throws -> T {
+	func request<T: Decodable & Sendable>(
+		_ command: String, parameters: [String: String] = [:], post: Bool = false
+	) async throws -> T {
 		try Task.checkCancellation()
 		guard let base = URL(string: connection.address),
 			var parts = URLComponents(url: base.appending(path: "api/v2"), resolvingAgainstBaseURL: false)
@@ -89,9 +91,16 @@ public struct TautulliClient: Sendable {
 		let items = parameters.map { URLQueryItem(name: $0, value: $1) }
 		parts.queryItems = [URLQueryItem(name: "cmd", value: command)] + items
 		parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+		let form = parts.percentEncodedQuery
+		if post { parts.query = nil }
 		guard let url = parts.url else { throw TautulliError.invalidConnection }
 		var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
 		request.allHTTPHeaderFields = connection.headers
+		if post {
+			request.httpMethod = "POST"
+			request.httpBody = form.map { Data($0.utf8) }
+			request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+		}
 		request.setValue(connection.apiKey, forHTTPHeaderField: "X-Api-Key")
 		do {
 			let (bytes, response) = try await send(request)
