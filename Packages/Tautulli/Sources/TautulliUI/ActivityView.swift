@@ -1,0 +1,121 @@
+import CommonUI
+import MagnesiumModule
+import SwiftUI
+import TautulliAPI
+
+struct ActivityView: View {
+	@Environment(IntegrationStore.self) private var integrations
+	@Environment(\.scenePhase) private var phase
+	@State private var combined = false
+	@State private var destination: Selection?
+	let session: ServerSession
+	let directory: ServerDirectory
+	let name: String
+
+	private struct Selection: Identifiable, Hashable {
+		static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+		func hash(into hasher: inout Hasher) { hasher.combine(id) }
+		let id = UUID()
+		let server: ServerSession
+		let generation: UUID
+		let stream: LiveStream
+		let name: String
+	}
+
+	private var servers: [Integration] {
+		integrations.installed.filter { $0.definition.id == "tautulli" }
+	}
+
+	var body: some View {
+		List {
+			if servers.count > 1 {
+				Picker("Activity", selection: $combined) {
+					Text("This Server").tag(false)
+					Text("All Servers").tag(true)
+				}.pickerStyle(.segmented)
+			}
+			ForEach(servers.filter { combined || $0.id == session.id }) { item in
+				let server = directory.session(item.id)
+				ActivitySection(server: server, name: item.name, active: phase == .active && destination == nil) { stream in
+					destination = Selection(server: server, generation: server.generation, stream: stream, name: item.name)
+				}
+				.id(server.generation)
+			}
+		}
+		.navigationTitle(combined ? "All Servers" : name)
+		.navigationDestination(item: $destination) { selection in
+			if selection.server.generation == selection.generation {
+				StreamDetail(stream: selection.stream, client: selection.server.client, name: selection.name)
+			} else {
+				ContentUnavailableView("Connection changed", systemImage: "network.slash")
+			}
+		}
+		.privacySensitive()
+	}
+}
+
+private struct ActivitySection: View {
+	let server: ServerSession
+	let name: String
+	let active: Bool
+	let select: (LiveStream) -> Void
+
+	var body: some View {
+		let feed = server.feed
+		Section {
+			if let problem = server.storageProblem {
+				ErrorPanelCard(error: problem, primaryButtonTitle: "Retry") { server.restore() }
+			} else if !server.isConfigured {
+				Text("Not configured").foregroundStyle(.secondary)
+			} else {
+				if let problem = feed.problem {
+					ErrorPanelCard(error: problem, primaryButtonTitle: "Retry") { feed.wake() }
+				}
+				if let activity = feed.value {
+					if feed.stale { Label("Last known activity", systemImage: "clock") }
+					if let bandwidth = activity.bandwidth {
+						LabeledContent("Total bandwidth", value: "\(bandwidth.formatted()) kbps")
+					}
+					if activity.sessions.isEmpty {
+						Label("No active streams", systemImage: "play.slash").foregroundStyle(.secondary)
+					}
+					ForEach(activity.sessions) { stream in
+						Button { select(stream) } label: { StreamRow(stream: stream) }.buttonStyle(.plain)
+					}
+				} else if feed.problem == nil {
+					ProgressView("Loading activity")
+				}
+			}
+		} header: {
+			HStack {
+				Text(server.isDemo ? "\(name) · Demo" : name)
+				Spacer()
+				if server.client != nil {
+					Button("Refresh \(name)", systemImage: "arrow.clockwise") { feed.wake() }
+						.labelStyle(.iconOnly).disabled(feed.loading || !active)
+				}
+			}
+		}
+		.task(id: active) {
+			guard active, server.isConfigured else { return }
+			let client = server.client
+			await feed.poll { try await client?.activity() ?? .demo }
+		}
+	}
+}
+
+private struct StreamRow: View {
+	let stream: LiveStream
+	var body: some View {
+		VStack(alignment: .leading, spacing: 6) {
+			Text(stream.title).font(.headline)
+			Text("\(stream.viewer) · \(stream.player)")
+			Text("\(stream.state.capitalized) · \(stream.decision)").font(.subheadline)
+			if let progress = stream.progress { ProgressView(value: progress) }
+			HStack {
+				Text(stream.location)
+				if let bandwidth = stream.bandwidth { Text("\(bandwidth.formatted()) kbps") }
+			}.font(.caption).foregroundStyle(.secondary)
+		}.accessibilityElement(children: .combine).padding(.vertical, 4)
+	}
+}

@@ -19,6 +19,8 @@ packages:
     path: Packages/Sonarr
   RadarrUI:
     path: Packages/Radarr
+  TautulliUI:
+    path: Packages/Tautulli
   LidarrUI:
     path: Packages/Lidarr
   ProwlarrUI:
@@ -62,6 +64,7 @@ targets:
       - package: MagnesiumModule
       - package: SonarrUI
       - package: RadarrUI
+      - package: TautulliUI
       - package: LidarrUI
       - package: ProwlarrUI
       - package: Logging

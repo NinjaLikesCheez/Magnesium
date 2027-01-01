@@ -41,6 +41,20 @@
     },
     {
       "target" : {
+        "containerPath" : "container:Packages/Tautulli",
+        "identifier" : "TautulliAPITests",
+        "name" : "TautulliAPITests"
+      }
+    },
+    {
+      "target" : {
+        "containerPath" : "container:Packages/Tautulli",
+        "identifier" : "TautulliUITests",
+        "name" : "TautulliUITests"
+      }
+    },
+    {
+      "target" : {
         "containerPath" : "container:Packages/Sonarr",
         "identifier" : "SonarrUITests",
         "name" : "SonarrUITests"
