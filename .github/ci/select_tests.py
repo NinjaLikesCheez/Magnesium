@@ -39,69 +39,125 @@ DEPENDENTS = {
 }
 
 
+ROOT = Path(__file__).resolve().parents[2]
+PLAN = {
+    entry["target"]["name"]
+    for entry in json.loads((ROOT / "Magnesium.xctestplan").read_text())["testTargets"]
+    if entry.get("enabled", True) and "selectedTests" not in entry and "skippedTests" not in entry
+}
+
+LOGO = "bundledIntegrationLogosRenderInBothAppearances()"
+DIAGNOSTICS = "diagnosticsOnlyUseKnownTags()"
+WIRING = {"IntegrationLifecycleTests", LOGO}
+JOURNEYS = {"RadarrJourneyTests", "RadarrCalendarJourneyTests", "RadarrAdministrationJourneyTests"}
+HOST_FILES = {
+    "Tests/IntegrationLogoTests.swift": {LOGO},
+    "Tests/MagnesiumTests.swift": {DIAGNOSTICS},
+    "Tests/IntegrationLifecycleTests.swift": {"IntegrationLifecycleTests"},
+    "Tests/FormattersTests.swift": {"FormattersTests"},
+    "Tests/RadarrJourneyTransport.swift": JOURNEYS,
+    **{f"Tests/{suite}.swift": {suite} for suite in JOURNEYS},
+}
+
+
+def downstream(sources):
+    edges = DEPENDENTS.copy()
+    # New API/UI integrations follow the same layering (including Tautulli).
+    for package, modules in PACKAGES.items():
+        ui = package + "UI"
+        if ui in modules and package + "API" in modules:
+            edges[package + "API"] = {ui}
+            for shared in ("MagnesiumModule", "CommonUI"):
+                edges[shared] = edges[shared] | {ui}
+    affected = set()
+    pending = sources.copy()
+    while pending:
+        module = pending.pop()
+        affected.add(module)
+        pending.update(edges.get(module, set()) - affected)
+    return affected
+
+
+def flags(targets):
+    return " ".join(f"-only-testing:{target}" for target in sorted(targets))
+
+
 def select(paths):
     full = paths is None
-    build = False
-    sources = set()
-    tests = set()
+    lint = False
+    sources, tests, host, standalone = set(), set(), set(), set()
     for path in paths or ():
         file = PurePosixPath(path)
-        if path == ".github/workflows/ci.yml" or path.startswith(".github/ci/"):
-            full = True
-        elif file.suffix == ".md" or file.name == ".gitignore":
+        if file.suffix == ".md" or file.name == ".gitignore" or path.startswith("documentation/"):
             continue
-        elif path.startswith("Tests/") or path == "Magnesium.xctestplan":
-            tests.add("Magnesium")
-        elif path.startswith(("Sources/", "config/")) or path == "project.yml":
-            build = True
-            tests.add("Magnesium")
-        elif path.startswith("Packages/"):
-            if len(file.parts) < 3:
-                full = True
-                continue
+        if path in {".github/workflows/ci.yml", ".github/ci/select_tests.py", ".github/ci/test_select_tests.py"}:
+            continue  # Validated on Linux, without starting an Apple runner.
+        lint |= file.suffix == ".swift" or path in {".swift-format", ".swiftlint.yml"}
+        if path in {".swift-format", ".swiftlint.yml"}:
+            continue
+        if path in HOST_FILES:
+            host.update(HOST_FILES[path])
+        elif path in {"Sources/Magnesium/IntegrationCatalog.swift", "Sources/Magnesium/MagnesiumApp.swift",
+                      "project.yml", "Magnesium.xctestplan"}:
+            host.update(WIRING)
+            if path.endswith("MagnesiumApp.swift"):
+                host.add(DIAGNOSTICS)
+        elif path.startswith(("Sources/", "Tests/", "config/")):
+            host.add("*")
+        elif path.startswith("Packages/") and len(file.parts) >= 3:
             _, package, folder, *rest = file.parts
             modules = PACKAGES.get(package, set())
             target = rest[0] if rest else ""
-            if folder == "Tests":
-                # Changing a test doesn't change its subject or any consumers.
-                module = target.removesuffix("Tests")
-                tests.update({module} if module in modules else modules)
-                continue
-            if folder == ".swiftpm" or file.suffix == ".xctestplan" or target == "TorrentTestSupport":
+            if folder == "Tests" and target.endswith("Tests") and target[:-5] in modules:
+                tests.add(target[:-5])
+            elif modules and (folder == ".swiftpm" or file.suffix == ".xctestplan" or
+                              (package == "Torrent" and target == "TorrentTestSupport")):
                 tests.update(modules)
-                continue
-
-            build = True
-            if folder == "Sources" and target in modules:
+                standalone.add(package)
+            elif folder == "Sources" and target in modules:
                 sources.add(target)
-            else:
-                # Manifests, locks, generators and unmapped sources.
+            elif modules and folder in {"Package.swift", "Package.resolved"}:
                 sources.update(modules)
-            # The hosted logo test renders each integration's packaged artwork.
-            if not modules or folder == "Package.swift" or (
-                target.endswith("UI") and (file.name.lower() == "module.swift" or "Resources" in rest)
-            ):
-                tests.add("Magnesium")
+                # Exercise a package's own lockfile outside the app workspace.
+                if folder == "Package.resolved":
+                    standalone.add(package)
+            elif package in {"Lidarr", "Prowlarr"} and not modules:
+                host.update(WIRING)  # App-linked placeholders without test bundles.
+            else:
+                full = True
+        else:
+            full = True
 
-    affected = set()
-    while sources:
-        module = sources.pop()
-        affected.add(module)
-        sources.update(DEPENDENTS.get(module, set()) - affected)
+    affected = downstream(sources)
     tests.update(affected)
+    if sources:
+        host.update(WIRING)  # xcodebuild test also builds the app and links its products.
+    if "RadarrUI" in affected:
+        host.update(JOURNEYS)
+    if "SonarrUI" in affected:
+        host.add("RadarrJourneyTests")  # Cross-service installation switching.
+    if full or "Magnesium" in affected or "CommonUI" in sources or "CommonArrUI" in sources:
+        host.add("*")
 
+    app = {"MagnesiumTests"} if "*" in host else {f"MagnesiumTests/{name}" for name in host}
     packages = []
     for package, modules in PACKAGES.items():
-        selected = modules & tests
-        if full or selected:
-            umbrella = modules != {package}
-            scheme = f"{package}-Package" if umbrella else package
-            flags = "" if full else " ".join(f"-only-testing:{m}Tests" for m in sorted(selected))
-            packages.append({"package": package, "scheme": scheme, "flags": flags})
+        selected = modules if full else modules & tests
+        if not selected:
+            continue
+        targets = {module + "Tests" for module in selected}
+        # Batch registered targets into an already necessary host invocation.
+        # Standalone test edits don't need to compile the entire app.
+        if app and package not in standalone and targets <= PLAN:
+            app.update(targets)
+        else:
+            scheme = package if modules == {package} else f"{package}-Package"
+            packages.append({"package": package, "scheme": scheme, "flags": flags(targets)})
     return {
         "packages": packages,
-        "app": full or "Magnesium" in tests,
-        "build": full or build,
+        "app": flags(app),
+        "lint": full or lint,
+        "platforms": full or "SonarrUI" in affected,
     }
 
 
@@ -113,4 +169,4 @@ if __name__ == "__main__":
         diff = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", base, "HEAD"])
         paths = diff.decode(errors="surrogateescape").split("\0")[:-1]
     for key, value in select(paths).items():
-        print(f"{key}={json.dumps(value)}")
+        print(f"{key}={value if isinstance(value, str) else json.dumps(value)}")

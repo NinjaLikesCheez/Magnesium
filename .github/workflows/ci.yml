@@ -3,20 +3,8 @@ name: CI
 on:
   push:
     branches: [main]
-    paths: &ci-paths
-      - "Sources/**"
-      - "Tests/**"
-      - "Packages/**"
-      - "config/**"
-      - "project.yml"
-      - "Magnesium.xctestplan"
-      - ".swift-format"
-      - ".swiftlint.yml"
-      - ".github/ci/**"
-      - ".github/workflows/ci.yml"
   pull_request:
     branches: [main]
-    paths: *ci-paths
   workflow_dispatch:
 
 concurrency:
@@ -39,7 +27,8 @@ jobs:
     outputs:
       packages: ${{ steps.select.outputs.packages }}
       app: ${{ steps.select.outputs.app }}
-      build: ${{ steps.select.outputs.build }}
+      platforms: ${{ steps.select.outputs.platforms }}
+      lint: ${{ steps.select.outputs.lint }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,11 +42,20 @@ jobs:
           # A stacked PR's first parent includes the lower PRs. The base branch
           # SHA in the event can be outside this depth-two checkout.
           BASE_REF: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+          BEFORE: ${{ github.event.before }}
         shell: bash
-        run: python3 .github/ci/select_tests.py "$BASE_REF" | tee -a "$GITHUB_OUTPUT"
+        run: |
+          # A multi-commit push can extend beyond our shallow checkout. Never
+          # substitute HEAD^ for a missing push base: fall back to full coverage.
+          if [[ "$GITHUB_EVENT_NAME" == push ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            BASE_REF="$BEFORE"
+          fi
+          python3 .github/ci/select_tests.py "$BASE_REF" | tee -a "$GITHUB_OUTPUT"
 
   lint:
     name: Lint (swift-format, SwiftLint)
+    needs: changes
+    if: needs.changes.outputs.lint == 'true'
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
@@ -80,6 +78,8 @@ jobs:
         run: swiftlint lint --strict
 
   sonarr-platforms:
+    needs: changes
+    if: needs.changes.outputs.platforms == 'true'
     name: SonarrUI (${{ matrix.platform }})
     runs-on: macos-26
     strategy:
@@ -145,73 +145,10 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO
 
-  build:
-    name: Build (${{ matrix.platform }})
-    needs: changes
-    if: needs.changes.outputs.build == 'true'
-    runs-on: macos-26
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Generic destination (no specific simulator device/OS) since this job only
-          # builds — a concrete destination risks "multiple devices matched" failures
-          # when a runner image has more than one simulator matching the same name.
-          - platform: iOS Simulator
-            destination: "generic/platform=iOS Simulator"
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Select Xcode
-        id: xcode
-        uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: ${{ env.XCODE_VERSION }}
-
-      - name: Trust SPM macros/plugins
-        run: |
-          defaults write com.apple.dt.Xcode IDESkipPackagePluginFingerprintValidatation -bool YES
-          defaults write com.apple.dt.Xcode IDESkipMacroFingerprintValidation -bool YES
-
-      - name: Install XcodeGen
-        run: |
-          command -v xcodegen >/dev/null || brew install xcodegen
-          xcodegen version
-
-      # Magnesium.xcodeproj is generated, not checked in (see .gitignore) — regenerate it
-      # from project.yml before every build, same as local development.
-      - name: Generate Xcode project
-        run: xcodegen generate --spec project.yml
-
-      - name: Cache DerivedData
-        uses: actions/cache@v4
-        with:
-          path: ~/Library/Developer/Xcode/DerivedData
-          key: deriveddata-${{ matrix.platform }}-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('**/Package.resolved', 'project.yml') }}
-          restore-keys: |
-            deriveddata-${{ matrix.platform }}-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
-
-      # config/Signing.xcconfig (gitignored, machine-specific) is what normally supplies
-      # PRODUCT_BUNDLE_IDENTIFIER for the Magnesium/MagnesiumTests targets — write a
-      # throwaway one here rather than passing it as an xcodebuild CLI override, which
-      # would apply project-wide and collide with the embedded SPM package frameworks'
-      # own bundle IDs (they'd all get forced to the same identifier as the app).
-      - name: Write throwaway signing config
-        run: echo "PRODUCT_BUNDLE_IDENTIFIER = dev.magnesium.ci" > config/Signing.xcconfig
-
-      - name: Build
-        run: |
-          xcodebuild build \
-            -project Magnesium.xcodeproj -onlyUsePackageVersionsFromResolvedFile \
-            -scheme Magnesium \
-            -destination "${{ matrix.destination }}" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO
-
   test:
-    name: App test suite (MagnesiumTests)
+    name: App and affected packages
     needs: changes
-    if: needs.changes.outputs.app == 'true'
+    if: needs.changes.outputs.app != ''
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
@@ -255,12 +192,15 @@ jobs:
 
       # There's no standalone "MagnesiumTests" scheme — it's a hosted test bundle that
       # only runs as part of the "Magnesium" scheme's test action (see Magnesium.xctestplan).
-      - name: Run app-level tests
+      - name: Run selected tests in one app build
+        env:
+          TEST_FLAGS: ${{ needs.changes.outputs.app }}
         run: |
+          read -r -a flags <<< "$TEST_FLAGS"
           xcodebuild test \
             -project Magnesium.xcodeproj -onlyUsePackageVersionsFromResolvedFile \
             -scheme Magnesium \
-            -only-testing:MagnesiumTests -only-testing:SonarrAPITests -only-testing:SonarrUITests \
+            "${flags[@]}" \
             -destination "platform=iOS Simulator,name=iPhone 17" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO

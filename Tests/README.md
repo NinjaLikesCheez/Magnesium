@@ -10,6 +10,17 @@ From the repository root on macOS, install Xcode with an iPhone 17 simulator run
 
 The [factory check](../factory/extensions/check.md) lints a temporary copy, generates the project, verifies first launch on a disposable simulator and runs the [Magnesium test plan](../Magnesium.xctestplan). Look for `Magnesium checks passed`. Xcode may require approval for changed package macros before it can build.
 
+## Check CI selection without Xcode
+
+Run `python3 -m unittest discover -s .github/ci` for the selector regressions, including the PR #352 replay.
+Use `python3 .github/ci/select_tests.py origin/main` to inspect the jobs for a committed branch against that tree.
+CI compares the tested merge commit to its first parent; manual runs and unavailable push bases use full coverage.
+
+Keep package dependencies and hosted test identifiers in [the selector](../.github/ci/select_tests.py) in sync with
+manifests, the app test plan and Swift Testing declarations. Add a path regression for new wiring. The app test action
+builds the host and runs selected registered package targets once. Test-only package edits use standalone schemes.
+Sonarr platform builds follow production dependencies, not edits to Sonarr tests.
+
 ## Run a focused test
 
 The repository root has no Swift package manifest. Use an iOS simulator because some SwiftUI APIs are unavailable on macOS. To run the Torrent core model suite from the repository root, use
