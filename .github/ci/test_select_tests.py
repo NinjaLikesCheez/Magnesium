@@ -4,7 +4,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from select_tests import JOURNEYS, PACKAGES, PLAN, ROOT, WIRING, downstream, select
+from select_tests import JOURNEYS, PACKAGES, PLAN, ROOT, WIRING, downstream, github_outputs, select
 
 
 # git diff --name-only --no-renames main...1d3c5ff8 (PR #352, run 53114161626).
@@ -103,8 +103,8 @@ class SelectionTests(unittest.TestCase):
                       ["Packages/Common/Sources/New/X.swift"], ["Packages/Torrent/Tests/NewTests/X.swift"]):
             self.assert_targets(paths, *set.union(*PACKAGES.values()), host=[""], platforms=True)
 
-    def test_ci_and_documentation_do_not_start_apple_jobs(self):
-        for paths in ([], ["Tests/README.md"], [".github/workflows/ci.yml", ".github/ci/select_tests.py"]):
+    def test_selector_and_documentation_do_not_start_apple_jobs(self):
+        for paths in ([], ["Tests/README.md"], [".github/ci/select_tests.py"]):
             self.assert_targets(paths)
             self.assertFalse(select(paths)["lint"])
         self.assert_targets([".swiftlint.yml"])
@@ -115,7 +115,7 @@ class SelectionTests(unittest.TestCase):
                      "Tests/MagnesiumTests.swift", "Tests/IntegrationLogoTests.swift"):
             self.assert_targets([path], host=[""])
         for suite in ("FormattersTests", "IntegrationLifecycleTests", "RadarrCalendarJourneyTests"):
-            self.assert_targets([f"Tests/{suite}.swift"], host=[suite])
+            self.assert_targets([f"Tests/{suite}.swift"], host=[""])
         self.assert_targets(["Tests/RadarrJourneyTransport.swift"], host=JOURNEYS)
         self.assert_targets(["Sources/Magnesium/IntegrationCatalog.swift"], host=WIRING)
         self.assert_targets(["Packages/Lidarr/Sources/LidarrUI/Module.swift"], host=WIRING)
@@ -195,11 +195,16 @@ class SelectionTests(unittest.TestCase):
                                          cwd=ROOT, text=True)
         self.assertIn("app=", output.splitlines())
 
-    def test_workflow_consumes_selection(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        self.assertNotIn("-only-testing:", workflow)
-        self.assertEqual(workflow.count('"${flags[@]}"'), 2)
-        self.assertIn("TEST_FLAGS: ${{ needs.changes.outputs.app }}", workflow)
-        self.assertIn("if: needs.changes.outputs.platforms == 'true'", workflow)
-        self.assertIn("if: needs.changes.outputs.lint == 'true'", workflow)
-        self.assertNotIn("  build:", workflow)
+    def test_workflow_smoke(self):
+        self.assert_targets([".github/workflows/ci.yml"], host=WIRING | {"diagnosticsOnlyUseKnownTags()"})
+
+    def test_cli_preserves_flags_as_individual_arguments(self):
+        with patch("select_tests.subprocess.check_output", return_value=b".github/workflows/ci.yml\0"):
+            outputs = dict(line.split("=", 1) for line in github_outputs("HEAD^1"))
+        self.assertEqual(outputs["packages"], "[]")
+        self.assertEqual(outputs["platforms"], "false")
+        self.assertCountEqual(outputs["app"].split(), [
+            "-only-testing:MagnesiumTests/IntegrationLifecycleTests",
+            "-only-testing:MagnesiumTests/bundledIntegrationLogosRenderInBothAppearances()",
+            "-only-testing:MagnesiumTests/diagnosticsOnlyUseKnownTags()",
+        ])

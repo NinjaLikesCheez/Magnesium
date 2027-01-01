@@ -50,17 +50,16 @@ LOGO = "bundledIntegrationLogosRenderInBothAppearances()"
 DIAGNOSTICS = "diagnosticsOnlyUseKnownTags()"
 WIRING = {"IntegrationLifecycleTests", LOGO}
 JOURNEYS = {"RadarrJourneyTests", "RadarrCalendarJourneyTests", "RadarrAdministrationJourneyTests"}
-HOST_FILES = {
-    "Tests/IntegrationLifecycleTests.swift": {"IntegrationLifecycleTests"},
-    "Tests/FormattersTests.swift": {"FormattersTests"},
-    "Tests/RadarrJourneyTransport.swift": JOURNEYS,
-    **{f"Tests/{suite}.swift": {suite} for suite in JOURNEYS},
+HOST_DEPENDENTS = {
+    "RadarrUI": JOURNEYS,
+    "SonarrUI": {"RadarrJourneyTests"},  # The journey switches from Radarr to Sonarr.
 }
+APP_PROJECT = (ROOT / "project.yml").read_text().splitlines()
 
 
 def downstream(sources):
     edges = DEPENDENTS.copy()
-    # New API/UI integrations follow the same layering (including Tautulli).
+    # API changes also affect the matching UI integration.
     for package, modules in PACKAGES.items():
         ui = package + "UI"
         if ui in modules and package + "API" in modules:
@@ -122,13 +121,16 @@ def select(paths, base=None, head="HEAD"):
         file = PurePosixPath(path)
         if file.suffix == ".md" or file.name == ".gitignore" or path.startswith("documentation/"):
             continue
-        if path in {".github/workflows/ci.yml", ".github/ci/select_tests.py", ".github/ci/test_select_tests.py"}:
+        if path == ".github/workflows/ci.yml":
+            host.update(WIRING | {DIAGNOSTICS})
+            continue
+        if path in {".github/ci/select_tests.py", ".github/ci/test_select_tests.py"}:
             continue  # Validated on Linux, without starting an Apple runner.
         lint |= file.suffix == ".swift" or path in {".swift-format", ".swiftlint.yml"}
         if path in {".swift-format", ".swiftlint.yml"}:
             continue
-        if path in HOST_FILES:
-            host.update(HOST_FILES[path])
+        if path == "Tests/RadarrJourneyTransport.swift":
+            host.update(JOURNEYS)
         elif path in {"Sources/Magnesium/IntegrationCatalog.swift", "Sources/Magnesium/MagnesiumApp.swift",
                       "project.yml", "Magnesium.xctestplan"}:
             host.update(WIRING)
@@ -153,8 +155,10 @@ def select(paths, base=None, head="HEAD"):
                 # Exercise a package's own lockfile outside the app workspace.
                 if folder == "Package.resolved":
                     standalone.add(package)
-            elif package in {"Lidarr", "Prowlarr"} and not modules:
-                host.update(WIRING)  # App-linked placeholders without test bundles.
+            elif (not modules and folder == "Sources" and target and
+                  f"    path: Packages/{package}" in APP_PROJECT and
+                  (ROOT / "Packages" / package / "Sources" / target).is_dir()):
+                host.update(WIRING)  # App-linked sources without test bundles.
             else:
                 full = True
         else:
@@ -164,10 +168,8 @@ def select(paths, base=None, head="HEAD"):
     tests.update(affected)
     if sources:
         host.update(WIRING)  # xcodebuild test also builds the app and links its products.
-    if "RadarrUI" in affected:
-        host.update(JOURNEYS)
-    if "SonarrUI" in affected:
-        host.add("RadarrJourneyTests")  # Cross-service installation switching.
+    for module in affected:
+        host.update(HOST_DEPENDENTS.get(module, ()))
     if full or "Magnesium" in affected or "CommonUI" in sources or "CommonArrUI" in sources:
         host.add("*")
 
@@ -193,12 +195,15 @@ def select(paths, base=None, head="HEAD"):
     }
 
 
-if __name__ == "__main__":
-    base = sys.argv[1]
+def github_outputs(base):
     paths = None
     if base:
         # Compare the tested merge tree to its base. Include both sides of moves.
         diff = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", base, "HEAD"])
         paths = diff.decode(errors="surrogateescape").split("\0")[:-1]
     for key, value in select(paths, base).items():
-        print(f"{key}={value if isinstance(value, str) else json.dumps(value)}")
+        yield f"{key}={value if isinstance(value, str) else json.dumps(value)}"
+
+
+if __name__ == "__main__":
+    print(*github_outputs(sys.argv[1]), sep="\n")

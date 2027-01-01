@@ -12,16 +12,12 @@ The [factory check](../factory/extensions/check.md) lints a temporary copy, gene
 
 ## Check CI selection without Xcode
 
-Run `python3 -m unittest discover -s .github/ci` for the selector regressions, including the PR #352 replay.
-Use `python3 .github/ci/select_tests.py origin/main` to inspect the jobs for a committed branch against that tree.
-CI compares the tested merge commit to its first parent; manual runs and unavailable push bases use full coverage.
-Shared configuration changes also use full coverage unless the project and plan diff only adds an integration.
-Edits to files containing free-standing tests run the hosted bundle so new functions aren't silently omitted.
+Run `python3 -m unittest discover -s .github/ci` from the repository root. Inspect the selected jobs for a committed
+branch with `python3 .github/ci/select_tests.py origin/main`.
 
-Keep package dependencies and hosted test identifiers in [the selector](../.github/ci/select_tests.py) in sync with
-manifests, the app test plan and Swift Testing declarations. Add a path regression for new wiring. The app test action
-builds the host and runs selected registered package targets once. Test-only package edits use standalone schemes.
-Sonarr platform builds follow production dependencies, not edits to Sonarr tests.
+When adding an integration, update [the selector](../.github/ci/select_tests.py) and the app test plan together.
+Add regression cases for its package sources, shared dependencies and hosted tests. Verify that unrelated suites
+are absent and that non-registration changes to shared configuration still select full coverage.
 
 ## Run a focused test
 
