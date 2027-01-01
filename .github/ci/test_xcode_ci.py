@@ -2,7 +2,7 @@ import json
 import unittest
 
 from select_tests import ROOT, WIRING, select
-from xcode_ci import focused_plan, simulator, timings
+from xcode_ci import focused_plan, simulator, timings, verify_selection
 
 
 class BuildTests(unittest.TestCase):
@@ -48,3 +48,15 @@ class BuildTests(unittest.TestCase):
         log = {"title": "Install app private", "duration": 2.5, "subsections": [
             {"title": "Launch app private", "duration": 5}, {"title": "unrelated", "duration": 8}]}
         self.assertEqual(list(timings(log)), [("install", 2.5), ("launch", 5)])
+
+    def test_passing_sibling_cannot_mask_missing_or_skipped_selector(self):
+        tree = {"testNodes": [{"nodeType": "Unit test bundle", "name": "ExampleTests", "children": [
+            {"nodeType": "Test Case", "nodeIdentifier": "Suite/works()", "result": "Passed"},
+            {"nodeType": "Test Case", "nodeIdentifier": "Suite/skipped()", "result": "Skipped"},
+            {"nodeType": "Test Case", "nodeIdentifier": "free()", "result": "Passed"},
+        ]}]}
+        flags = ["-only-testing:ExampleTests/" + name for name in ("Suite", "Suite/works()", "free()")]
+        verify_selection(tree, flags)
+        for missing in ("ExampleTests/Suite/skipped()", "ExampleTests/Other", "OtherTests/Suite/works()"):
+            with self.assertRaises(RuntimeError):
+                verify_selection(tree, flags + ["-only-testing:" + missing])

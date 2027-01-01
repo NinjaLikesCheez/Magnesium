@@ -133,7 +133,7 @@ jobs:
           path: |
             ~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex
             ~/Library/Developer/Xcode/DerivedData/*/SourcePackages
-          key: swift-v1-${{ matrix.package }}-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('**/Package.resolved', '**/Package.swift', 'project.yml') }}-${{ github.ref_name }}
+          key: swift-v1-${{ matrix.package }}-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('**/Package.resolved', '**/Package.swift', 'project.yml') }}-${{ github.sha }}
           restore-keys: |
             swift-v1-${{ matrix.package }}-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('**/Package.resolved', '**/Package.swift', 'project.yml') }}-
 
@@ -180,7 +180,7 @@ jobs:
           path: |
             ~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex
             ~/Library/Developer/Xcode/DerivedData/*/SourcePackages
-          key: swift-v1-host-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('**/Package.resolved', '**/Package.swift', 'project.yml') }}-${{ github.ref_name }}
+          key: swift-v1-host-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('**/Package.resolved', '**/Package.swift', 'project.yml') }}-${{ github.sha }}
           restore-keys: |
             swift-v1-host-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('**/Package.resolved', '**/Package.swift', 'project.yml') }}-
 

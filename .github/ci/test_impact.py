@@ -69,13 +69,14 @@ class ImpactTests(unittest.TestCase):
     def test_trial_rename(self):
         result = self.replay(STORE, VALIDATION, VALIDATION.replace("!", ""))
         self.assertFalse(result["platforms"] or result["packages"])
-        self.assertCountEqual(result["app"].split(), ["-only-testing:" + name for name in (
-            PREFIX + "duplicateLabelsAndInvalidEditsCannotMakeInstancesAmbiguous()",
-            "RadarrUITests/ModuleTests/previewUpgradePreservesIdentityAndOpensOnlyOnDemand()",
-            "SonarrUITests/restorePreviewAndRemoveOnlySelectedRecord()",
-            "MagnesiumTests/IntegrationLifecycleTests/removalRequiresConfirmationAndFollowsTheInstallationAfterReordering()",
-            "MagnesiumTests/RadarrJourneyTests/readOnlyJourney()",
-        )])
+        cases = impact.tagged(ci.ROOT)["integrationRename"]
+        self.assertTrue(impact.REQUIRED["integrationRename"] <= {case.split("/")[0] for case in cases})
+        self.assertGreaterEqual(sum(case.startswith("MagnesiumTests/") for case in cases), 2)
+        self.assertCountEqual(result["app"].split(), ["-only-testing:" + name for name in cases])
+
+    def test_backup_download_validation_includes_administration(self):
+        result = ci.select(["Packages/Radarr/Sources/RadarrAPI/ServerBackup.swift"], "HEAD")
+        self.assertIn("-only-testing:RadarrAPITests/AdministrationTests", result["packages"][0]["flags"].split())
 
     def test_feature_boundaries(self):
         index = impact.tagged(ci.ROOT)
@@ -84,7 +85,10 @@ class ImpactTests(unittest.TestCase):
             package = module.removesuffix("UI").removesuffix("API")
             path = f"Packages/{package}/Sources/{stem}.swift"
             with self.subTest(path=path):
-                result = ci.select([path], "HEAD")
+                with patch.object(Path, "is_file", return_value=True), patch.object(ci, "tagged", return_value=index), \
+                        patch.object(Path, "read_bytes", return_value=b"struct Example {}"), \
+                        patch("subprocess.check_output", return_value=b"struct Example { }"):
+                    result = ci.select([path], "HEAD")
                 expected = {entry for entry in index[category] if not (
                     module.endswith("UI") and entry.startswith(package + "APITests/"))}
                 actual = [result["app"]] + [row["flags"] for row in result["packages"]]

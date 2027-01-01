@@ -5,7 +5,13 @@ import subprocess
 import sys
 from pathlib import Path, PurePosixPath
 
-from impact import narrow, tagged
+try:
+    from impact import narrow, tagged
+except ModuleNotFoundError as error:
+    if error.name not in {"tree_sitter", "tree_sitter_swift"}:
+        raise
+    print("Swift parser not installed; using target coverage", file=sys.stderr)
+    tagged = None
 
 # Discover packages that follow the repository's Tests/<Module>Tests layout.
 def test_modules():
@@ -160,7 +166,7 @@ def select(paths, base=None, head="HEAD"):
     precise = set()
     needs_wiring = False
     index = None
-    refine = (base and head == "HEAD" and not full and not any(
+    refine = (tagged is not None and base and head == "HEAD" and not full and not any(
         p.endswith(("Package.swift", ".xctestplan", "project.yml")) for p in paths or ()))
     for path in paths or ():
         file = PurePosixPath(path)

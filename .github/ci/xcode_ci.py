@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import unquote, urlsplit
 
 
 def focused_plan(plan, flags):
@@ -51,18 +52,54 @@ def timings(node):
             yield from timings(child)
 
 
-def diagnose(result):
+def verify_selection(tree, flags):
+    requested = {flag.removeprefix("-only-testing:") for flag in flags}
+    bundles = {item.split("/")[0] for item in requested}
+    seen = set()
+
+    def visit(node, bundle=None):
+        if "bundle" in node.get("nodeType", "").lower():
+            bundle = node.get("name", "").removesuffix(".xctest")
+        if node.get("result") == "Passed" and node.get("nodeType", "").lower() == "test case":
+            # Swift Testing display names need not match source identifiers.
+            parts = unquote(urlsplit(node.get("nodeIdentifierURL", "")).path).strip("/").split("/")
+            if bundle in bundles:
+                identifier = node.get("nodeIdentifier", "").removeprefix(bundle + "/")
+                if identifier:
+                    seen.add(bundle + "/" + identifier)
+            for i, part in enumerate(parts):
+                if part in bundles and (not bundle or bundle == part):
+                    seen.add("/".join(parts[i:]))
+                    break
+        for child in node.get("children", []):
+            visit(child, bundle)
+
+    for node in tree["testNodes"]:
+        visit(node)
+    missing = {item for item in requested if not any(case == item or case.startswith(item + "/") for case in seen)}
+    if missing:
+        raise RuntimeError(f"Selectors without passing cases: {sorted(missing)}")
+    print(f"Verified {len(requested)} selectors against passing cases")
+
+
+def diagnose(result, flags, status):
     command = ["xcrun", "xcresulttool", "get"]
     log = subprocess.run(command + ["log", "--type", "action", "--path", result], capture_output=True)
-    try:
-        phases = list(timings(json.loads(log.stdout)))
-    except ValueError:
-        phases = []
-    print("Longest recorded action phases (seconds):", sorted(phases, key=lambda x: -x[1])[:12])
+    if log.returncode:
+        print(f"::warning::Action log extraction failed (exit {log.returncode})")
+    else:
+        try:
+            phases = list(timings(json.loads(log.stdout)))
+            print("Longest recorded action phases (seconds):", sorted(phases, key=lambda x: -x[1])[:12])
+        except ValueError:
+            print("::warning::Action log was not JSON")
+    if status:
+        raise SystemExit(status)
     summary = json.loads(subprocess.check_output(command + ["test-results", "summary", "--path", result]))
     if not summary.get("passedTests"):
         raise RuntimeError("No passing tests in selected build")
     print("Passed tests:", summary["passedTests"])
+    verify_selection(json.loads(subprocess.check_output(command + ["test-results", "tests", "--path", result])), flags)
 
 
 def run(device, flags, result):
@@ -85,9 +122,7 @@ def run(device, flags, result):
                 print(f"CI elapsed: {time.monotonic() - start:.1f}s", flush=True)
         status = proc.wait()
     print(f"SwiftCompile lines={compiles}; compiler cache remarks: hits={hits}, misses={misses}")
-    if status:
-        raise SystemExit(status)
-    diagnose(result)
+    diagnose(result, flags, status)
 
 
 def wait_for_boot(device):
