@@ -87,6 +87,7 @@ private struct LibraryMediaDetail: View {
 			Section {
 				Text(item.title).font(.headline)
 				if !["collection", "playlist"].contains(kind) {
+					MediaDestinations(client: context.client, key: item.id)
 					BrowserRead {
 						try await context.client.browserMetadata(item.id)
 					} content: { detail in
@@ -98,8 +99,10 @@ private struct LibraryMediaDetail: View {
 					}
 				}
 				BrowserStatsLink(client: context.client, key: item.id, kind: kind)
-				NavigationLink("Recorded Plays") {
-					LibraryPlays(client: context.client, key: item.id)
+				if !["collection", "playlist"].contains(kind) {
+					NavigationLink("Recorded Plays") {
+						LibraryPlays(client: context.client, key: item.id, kind: kind)
+					}
 				}
 			}
 			if ["artist", "album", "show", "season", "collection", "playlist"].contains(kind) {
@@ -115,9 +118,9 @@ private struct LibraryPlays: View {
 	let client: TautulliClient
 	@State private var model: HistoryView.Model
 
-	init(client: TautulliClient, key: String) {
+	init(client: TautulliClient, key: String, kind: String) {
 		self.client = client
-		_model = State(initialValue: HistoryView.Model(query: HistoryQuery(ratingKey: key)))
+		_model = State(initialValue: HistoryView.Model(query: HistoryQuery(ratingKey: key, kind: kind)))
 	}
 
 	var body: some View {

@@ -9,6 +9,16 @@ public protocol MagnesiumFeatureModule {
 
 	func root(name: String, menu: AnyView) -> Root
 	var settings: Settings { get }
+	func mediaDestination(for reference: MediaReference, name: String) -> AnyView?
+}
+
+public enum MediaReference: Hashable, Sendable {
+	case movie(tmdb: Int)
+	case episode(seriesTVDB: Int, season: Int, episode: Int)
+}
+
+extension MagnesiumFeatureModule {
+	public func mediaDestination(for reference: MediaReference, name: String) -> AnyView? { nil }
 }
 
 /// Metadata is available without starting a session or constructing a feature.

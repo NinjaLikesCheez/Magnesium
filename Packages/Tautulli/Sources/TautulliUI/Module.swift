@@ -7,7 +7,10 @@ extension ModuleDefinition {
 		return Self(
 			id: "tautulli", title: "Tautulli", icon: Image(systemName: "chart.bar.xaxis"), summary: "Plex activity",
 			allowsMultiple: true,
-			cleanup: { try directory.remove($0) },
+			cleanup: { id in
+				try directory.remove(id)
+				UserDefaults.standard.removeObject(forKey: "tautulli.analytics.cards.\(id.uuidString)")
+			},
 			make: { TautulliModule(session: directory.session($0), directory: directory) }
 		)
 	}

@@ -16,6 +16,7 @@ struct PlayDetail: View {
 				Text(play.title).font(.headline)
 				Text(play.viewer)
 				if let date = play.date { Text(date.formatted()) }
+				if let key = play.ratingKey { MediaDestinations(client: client, key: key) }
 			}
 			if let problem {
 				ErrorPanelCard(error: problem, primaryButtonTitle: "Retry") { request = UUID() }
@@ -74,7 +75,7 @@ struct PlayDetail: View {
 		return [
 			Row(id: "Player", snapshot: stream?.player, recorded: play.player),
 			Row(id: "Network", snapshot: stream?.location, recorded: play.location),
-			Row(id: "Decision", snapshot: current?.decision, recorded: previous.decision ?? play.details.decision),
+			Row(id: "Decision", snapshot: current?.decision, recorded: previous.decision),
 			Row(id: "Video", snapshot: current?.videoDecision, recorded: previous.videoDecision),
 			Row(id: "Audio", snapshot: current?.audioDecision, recorded: previous.audioDecision),
 			Row(id: "Subtitles", snapshot: current?.subtitleDecision, recorded: previous.subtitleDecision),

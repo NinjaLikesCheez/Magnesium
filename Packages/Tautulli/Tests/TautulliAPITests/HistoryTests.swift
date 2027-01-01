@@ -42,6 +42,19 @@ import Testing
 		#expect(result.playbackBitrate == 3440)
 	}
 
+	@Test func parentHistoryRequiresRelationship() async throws {
+		let service = try client { url in
+			#expect(url.query?.contains("grandparent_rating_key=12") == true)
+			return #"{"data":[{"row_id":3,"rating_key":9,"grandparent_rating_key":12}]}"#
+		}
+		let page = try await service.history(HistoryQuery(ratingKey: "12", kind: "show"), start: 0)
+		#expect(page.rows.first?.ratingKey == "9")
+		let other = try client { _ in #"{"data":[{"row_id":3,"rating_key":9,"parent_rating_key":14}]}"# }
+		await #expect(throws: TautulliError.malformed) {
+			_ = try await other.history(HistoryQuery(ratingKey: "12", kind: "album"), start: 0)
+		}
+	}
+
 	@Test func mismatchedCandidateRejected() async throws {
 		let service = try client { _ in #"{"data":[{"row_id":3,"rating_key":"other"}]}"# }
 		await #expect(throws: TautulliError.malformed) {

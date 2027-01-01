@@ -68,11 +68,9 @@ extension TautulliClient {
 		return BrowserPage(children.rows)
 	}
 
-	package func browserLists(section: String, playlists: Bool) async throws -> BrowserPage<LibraryMedia> {
+	package func browserLists(section: String, playlists: Bool, start: Int) async throws -> BrowserPage<LibraryMedia> {
 		let command = playlists ? "get_playlists_table" : "get_collections_table"
-		struct Lists: Decodable { let data: [LibraryMedia] }
-		let result: Lists = try await request(command, parameters: ["section_id": section])
-		return BrowserPage(result.data)
+		return try await request(command, parameters: ["section_id": section, "start": String(start), "length": "25"])
 	}
 
 	package func browserStats(key: String, kind: String?, viewers: Bool) async throws -> [BrowserStat] {

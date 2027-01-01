@@ -25,8 +25,9 @@ public struct StreamDetail: View {
 				Text("\(stream.viewer) · \(stream.player)")
 				if let snapshotNote { Text(snapshotNote).foregroundStyle(.secondary) }
 				if let client, let key = stream.ratingKey, let number = Int(key), number > 0 {
+					MediaDestinations(client: client, key: key)
 					NavigationLink("Compare with a Previous Play") {
-						HistoryView(client: client, name: name, stream: snapshot)
+						AudienceView(client: client) { HistoryView(client: client, name: name, stream: snapshot) }
 					}
 				}
 			}

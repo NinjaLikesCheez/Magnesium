@@ -6,18 +6,24 @@ import TautulliAPI
 
 public struct AudienceView: View {
 	private let client: TautulliClient
+	private var protectedContent: (() -> AnyView)?
 	@Environment(\.scenePhase) private var phase
 	@State private var lock = Lock()
 
 	public init(client: TautulliClient) { self.client = client }
 
+	init<Content: View>(client: TautulliClient, @ViewBuilder content: @escaping () -> Content) {
+		self.client = client
+		protectedContent = { AnyView(content()) }
+	}
+
 	public var body: some View {
 		ContentUnavailableView {
-			Label("Viewers Hidden", systemImage: "lock")
+			Label("Private Viewing Data", systemImage: "lock")
 		} description: {
 			Text("Authenticate on this device to see viewer identities, viewing habits and network addresses.")
 		} actions: {
-			Button("Reveal Viewers") {
+			Button("Unlock") {
 				Task {
 					await lock.unlock {
 						let context = LAContext()
@@ -34,14 +40,20 @@ public struct AudienceView: View {
 				}
 			}.disabled(lock.pending || phase != .active)
 		}
-		.navigationTitle("Viewers")
+		.navigationTitle("Privacy")
 		.panel(item: $lock.problem) { error in
 			ErrorPanelCard(error: error, primaryButtonTitle: "Dismiss") { lock.problem = nil }
 		}
 		.fullScreenCover(isPresented: Binding(get: { lock.revealed }, set: { if !$0 { lock.hide() } })) {
 			if lock.revealed {
 				NavigationStack {
-					AudienceDirectory(client: client, lock: lock)
+					if let protectedContent {
+						protectedContent().toolbar {
+							ToolbarItem(placement: .cancellationAction) { Button("Close") { lock.hide() } }
+						}
+					} else {
+						AudienceDirectory(client: client, lock: lock)
+					}
 				}
 				.privacySensitive()
 				.opacity(phase == .active ? 1 : 0)

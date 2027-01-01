@@ -113,10 +113,11 @@ import Testing
 		let result = try await client { query in
 			#expect(query.contains(playlists ? "get_playlists_table" : "get_collections_table"))
 			#expect(query.contains("section_id=4"))
-			return #"{"recordsTotal":1,"data":[{"rating_key":"17","title":"Saturday"}]}"#
-		}.browserLists(section: "4", playlists: playlists)
+			#expect(query.contains("start=25") && query.contains("length=25"))
+			return #"{"recordsTotal":51,"data":[{"rating_key":"17","title":"Saturday"}]}"#
+		}.browserLists(section: "4", playlists: playlists, start: 25)
 		#expect(result.rows.first?.id == "17")
-		#expect(!result.paged)
+		#expect(result.paged && result.total == 51)
 	}
 
 	@Test func boundedArtwork() throws {

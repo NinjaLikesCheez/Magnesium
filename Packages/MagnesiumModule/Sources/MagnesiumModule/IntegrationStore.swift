@@ -19,6 +19,10 @@ public final class Integration: Identifiable {
 		AnyView(module.root(name: name, menu: AnyView(menu)))
 	}
 
+	public func mediaDestination(for reference: MediaReference) -> AnyView? {
+		module.mediaDestination(for: reference, name: name)
+	}
+
 	public var settings: AnyView { AnyView(module.settings) }
 }
 

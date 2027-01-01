@@ -13,7 +13,16 @@ public struct HistoryQuery: Hashable, Sendable {
 	public var sort = "date"
 	public let ratingKey: String?
 
-	public init(ratingKey: String? = nil) { self.ratingKey = ratingKey }
+	fileprivate let keyField: String
+
+	public init(ratingKey: String? = nil, kind: String? = nil) {
+		self.ratingKey = ratingKey
+		switch kind {
+		case "show", "artist": keyField = "grandparent_rating_key"
+		case "season", "album": keyField = "parent_rating_key"
+		default: keyField = "rating_key"
+		}
+	}
 
 	func parameters(start: Int) -> [String: String] {
 		var values = [
@@ -22,7 +31,8 @@ public struct HistoryQuery: Hashable, Sendable {
 			"search": search, "user_id": user, "section_id": library, "start_date": day,
 			"media_type": media, "transcode_decision": decision,
 		]
-		values["rating_key"] = ratingKey
+		// Tautulli 2.19.2 applies start_date to the exact server-local day, not a lower bound.
+		values[keyField] = ratingKey
 		return values.filter { !$0.value.isEmpty }
 	}
 }
@@ -52,6 +62,8 @@ public struct HistoryPage: Decodable, Sendable {
 
 public struct Play: Decodable, Identifiable, Sendable {
 	public let id: Int
+	fileprivate let parent: String?
+	fileprivate let grandparent: String?
 	public let ratingKey: String?
 	public let date: Date?
 	public let title: String
@@ -67,6 +79,8 @@ public struct Play: Decodable, Identifiable, Sendable {
 		let fields = try StreamFields(decoder)
 		guard let row = fields.integer("row_id"), row > 0 else { throw TautulliError.malformed }
 		id = row
+		parent = fields["parent_rating_key"]
+		grandparent = fields["grandparent_rating_key"]
 		ratingKey = fields["rating_key"]
 		date = (fields.integer("date") ?? fields.integer("started")).map { Date(timeIntervalSince1970: Double($0)) }
 		title = fields["full_title"] ?? fields["title"] ?? "Unavailable item"
@@ -83,7 +97,13 @@ public struct Play: Decodable, Identifiable, Sendable {
 extension TautulliClient {
 	public func history(_ query: HistoryQuery, start: Int) async throws -> HistoryPage {
 		let page: HistoryPage = try await request("get_history", parameters: query.parameters(start: start))
-		if let key = query.ratingKey, page.rows.contains(where: { $0.ratingKey != key }) {
+		let path: KeyPath<Play, String?> =
+			switch query.keyField {
+			case "parent_rating_key": \.parent
+			case "grandparent_rating_key": \.grandparent
+			default: \.ratingKey
+			}
+		if let key = query.ratingKey, page.rows.contains(where: { $0[keyPath: path] != key }) {
 			// An ignored rating-key filter must not silently compare unrelated plays.
 			throw TautulliError.malformed
 		}

@@ -156,8 +156,8 @@ private struct LibrarySectionView: View {
 				ForEach(["Collection", "Playlist"], id: \.self) { kind in
 					NavigationLink(kind + "s") {
 						List {
-							MediaRows(context: context, forcedKind: kind.lowercased()) { _ in
-								try await context.client.browserLists(section: library.id, playlists: kind == "Playlist")
+							MediaRows(context: context, forcedKind: kind.lowercased()) { start in
+								try await context.client.browserLists(section: library.id, playlists: kind == "Playlist", start: start)
 							}
 						}.navigationTitle(kind + "s")
 					}

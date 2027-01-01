@@ -112,7 +112,7 @@ private struct ActivitySection: View {
 		Section {
 			if let client = server.client {
 				NavigationLink {
-					HistoryView(client: client, name: name)
+					AudienceView(client: client) { HistoryView(client: client, name: name) }
 				} label: {
 					Label("Playback History", systemImage: "clock.arrow.circlepath")
 				}
@@ -122,9 +122,14 @@ private struct ActivitySection: View {
 					Label("Viewers and Access", systemImage: "person.2.badge.key")
 				}
 				NavigationLink {
-					LibraryBrowserView(client: client, connection: server.connection)
+					AudienceView(client: client) { LibraryBrowserView(client: client, connection: server.connection) }
 				} label: {
 					Label("Libraries and Media", systemImage: "books.vertical")
+				}
+				NavigationLink {
+					AudienceView(client: client) { AnalyticsView(client: client, installationID: server.id) }
+				} label: {
+					Label("Playback Analytics", systemImage: "chart.bar")
 				}
 			}
 			if let problem = server.storageProblem {
