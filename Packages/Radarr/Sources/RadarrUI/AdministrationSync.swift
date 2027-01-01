@@ -54,6 +54,8 @@ extension ListServiceSync: AdministrationCommand {
 		func check(_ session: RadarrSession) async {
 			let sync = session.administrationSync
 			let generation = session.generation
+			// A queued button task can retain an old track after the session switches servers.
+			// Check ownership before sending its command ID; the generation check covers changes during I/O.
 			guard self === sync.rss || self === sync.lists, !checking, let command, command.active else { return }
 			checking = true
 			revision = UUID()

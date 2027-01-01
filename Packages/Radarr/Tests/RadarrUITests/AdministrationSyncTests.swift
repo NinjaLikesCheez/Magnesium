@@ -145,6 +145,12 @@ import Testing
 		} else {
 			#expect(track.command?.id == 42)
 			#expect(track.acknowledgement == nil)
+			let other = Sender("Other", lost: false)
+			let otherSession = try await connected(other)
+			let before = track.revision
+			await track.check(otherSession)
+			#expect(await other.checks == 0)
+			#expect(track.revision == before)
 			await track.check(session)
 			#expect(track.statusUnknown)
 			#expect(!track.available)
