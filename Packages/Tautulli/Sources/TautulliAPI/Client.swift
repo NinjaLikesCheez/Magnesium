@@ -93,6 +93,15 @@ public struct TautulliClient: Sendable {
 		_ command: String, parameters: [String: String] = [:], post: Bool = false,
 		authorized: @MainActor () -> Bool = { true }
 	) async throws -> T {
+		let (value, _): (T, HTTPURLResponse) = try await response(
+			command, parameters: parameters, post: post, authorized: authorized)
+		return value
+	}
+
+	func response<T: Decodable & Sendable>(
+		_ command: String, parameters: [String: String] = [:], post: Bool = false,
+		authorized: @MainActor () -> Bool = { true }
+	) async throws -> (T, HTTPURLResponse) {
 		try Task.checkCancellation()
 		guard let base = URL(string: connection.address),
 			var parts = URLComponents(url: base.appending(path: "api/v2"), resolvingAgainstBaseURL: false)
@@ -117,7 +126,7 @@ public struct TautulliClient: Sendable {
 			guard let http = response as? HTTPURLResponse else { throw TautulliError.malformed }
 			guard (200..<300).contains(http.statusCode) else { throw TautulliError.http(http.statusCode) }
 			if http.mimeType == "text/html" || bytes.first(where: { $0 > 32 }) == 60 { throw TautulliError.proxy }
-			return try JSONDecoder().decode(Envelope<T>.self, from: bytes).data
+			return (try JSONDecoder().decode(Envelope<T>.self, from: bytes).data, http)
 		} catch let error as AuthorizationExpired {
 			if post { throw error }
 			throw CancellationError()

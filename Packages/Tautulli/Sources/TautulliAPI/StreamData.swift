@@ -118,7 +118,8 @@ public struct StreamData: Decodable, Sendable {
 
 	private static func hardware(_ fields: StreamFields, _ step: String) -> String? {
 		let key = "transcode_hw_" + step
-		let flag = fields.flag(String(key.dropLast()) + "ing") ?? fields.flag(key)
+		let status = step == "decode" ? "transcode_hw_decoding" : "transcode_hw_encoding"
+		let flag = fields.flag(status) ?? fields.flag(key)
 		if flag == false { return "No" }
 		return fields[key + "_title"] ?? (flag == true ? "Yes" : fields[key])
 	}

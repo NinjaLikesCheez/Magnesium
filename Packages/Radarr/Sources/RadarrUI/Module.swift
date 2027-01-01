@@ -85,7 +85,7 @@ struct RadarrModule: MagnesiumFeatureModule {
 	var settings: some View { ConnectionSettings(session: session, defaults: defaults) }
 }
 
-private struct CommandObservation: ViewModifier {
+struct CommandObservation: ViewModifier {
 	@Environment(\.scenePhase) private var phase
 	let commands: CommandJobs
 

@@ -1,6 +1,16 @@
 import Foundation
 
 extension TautulliClient {
+	/// A Plex machine can be monitored by multiple independent Tautulli databases.
+	public func pairingIdentity() async throws -> String {
+		let (plex, http): (EndpointIdentity, HTTPURLResponse) = try await response("get_server_identity")
+		guard http.url?.scheme?.lowercased() == "https",
+			let header = http.value(forHTTPHeaderField: "X-Magnesium-Tautulli-ID"),
+			let instance = UUID(uuidString: header)
+		else { throw TautulliError.malformed }
+		return instance.uuidString + ":" + plex.identifier
+	}
+
 	/// Compare Plex machine identities, not mutable display names or version strings.
 	public func endpointIdentity() async throws -> String {
 		let result: EndpointIdentity = try await request("get_server_identity")

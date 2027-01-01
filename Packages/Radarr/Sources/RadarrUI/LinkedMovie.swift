@@ -9,6 +9,8 @@ extension RadarrModule {
 		return AnyView(
 			LinkedMovie(session: session, generation: session.generation, name: name, tmdb: tmdb)
 				.environment(\.radarrInstallationName, name)
+				.modifier(CommandObservation(commands: session.commands))
+				.radarrUpdates(session, .commands) { [commands = session.commands] in commands.eventsChanged() }
 				.environment(\.radarrName, name)
 				.id(session.generation).id(reference))
 	}

@@ -200,7 +200,7 @@ extension ConnectionForm {
 			_ token: UUID,
 			probe: @MainActor (Connection) async throws -> Void = { _ = try await TautulliClient(connection: $0).activity() }
 		) async {
-			await verify(token, identity: { try await TautulliClient(connection: $0).endpointIdentity() }, probe: probe)
+			await verify(token, identity: { try await TautulliClient(connection: $0).pairingIdentity() }, probe: probe)
 		}
 
 		func verify(

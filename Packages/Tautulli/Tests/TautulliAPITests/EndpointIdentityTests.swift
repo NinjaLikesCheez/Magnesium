@@ -5,7 +5,7 @@ import Testing
 
 @Suite @MainActor
 struct EndpointIdentityTests {
-	private func client(_ payload: String) throws -> TautulliClient {
+	private func client(_ payload: String, instance: String? = nil) throws -> TautulliClient {
 		let endpoint = try Connection(
 			address: "https://local.invalid/proxy", apiKey: String(repeating: "a", count: 32),
 			headers: ["X-Local": "example"])
@@ -15,9 +15,21 @@ struct EndpointIdentityTests {
 			#expect(url.query == "cmd=get_server_identity")
 			#expect(request.value(forHTTPHeaderField: "X-Api-Key") != nil)
 			#expect(request.value(forHTTPHeaderField: "X-Local") != nil)
-			let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+			let headers = instance.map { ["X-Magnesium-Tautulli-ID": $0] }
+			let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: headers))
 			let body = #"{"response":{"result":"success","data":\#(payload)}}"#
 			return (Data(body.utf8), response)
+		}
+	}
+
+	@Test func samePlexIsNotSameTautulli() async throws {
+		let payload = #"{"machine_identifier":"shared"}"#
+		let first = try await client(payload, instance: UUID().uuidString).pairingIdentity()
+		let second = try await client(payload, instance: UUID().uuidString).pairingIdentity()
+		#expect(first != second)
+		for value: String? in [nil, "unverified"] {
+			let endpoint = try client(payload, instance: value)
+			await #expect(throws: TautulliError.malformed) { _ = try await endpoint.pairingIdentity() }
 		}
 	}
 

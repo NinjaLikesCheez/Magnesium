@@ -31,7 +31,8 @@ struct EndpointSettings: View {
 		} footer: {
 			Text("Use HTTPS and separate credentials for LAN and remote access. Switch manually after testing.")
 			if model.editingAlternate && model.session.alternate == nil {
-				Text("The first test contacts both addresses to verify they use the same Plex server.")
+				Text("Both trusted proxies must supply the same unique X-Magnesium-Tautulli-ID response UUID.")
+				Text("Without this, add a separate installation. A matching Plex server alone is not enough.")
 			}
 		}
 	}
@@ -39,7 +40,7 @@ struct EndpointSettings: View {
 
 struct EndpointMismatch: VisualError, Identifiable {
 	let id = UUID()
-	let title = "Different Plex Server"
+	let title = "Server Identity Mismatch"
 	let systemName = "exclamationmark.triangle"
-	let subtitle = "This address does not match the verified Plex server. Check the URL or add a separate installation."
+	let subtitle = "The Tautulli or Plex identity differs. Check the URL or add a separate installation."
 }
