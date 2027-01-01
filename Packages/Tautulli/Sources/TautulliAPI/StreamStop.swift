@@ -45,15 +45,23 @@ extension LiveStream {
 		if !message.isEmpty { parameters["message"] = message }
 		let result: Outcome
 		do {
-			let _: Receipt = try await client.request("terminate_session", parameters: parameters, post: true)
+			let _: Receipt = try await client.request(
+				"terminate_session", parameters: parameters, post: true, authorized: authorized)
 			result = .accepted
+		} catch is TautulliClient.AuthorizationExpired {
+			outcome = .notSent
+			return
 		} catch TautulliError.rejected, TautulliError.http(401), TautulliError.http(403) {
 			result = .rejected
 		} catch {
 			result = .unknown
 		}
 		if let latest: Activity = try? await client.request("get_activity") {
-			stillPlaying = stream.stillPlaying(in: latest)
+			if stream.stillPlaying(in: latest) {
+				stillPlaying = true
+			} else if !latest.sessions.contains(where: { $0.id == stream.id || $0.sessionID == sessionID }) {
+				stillPlaying = false
+			}
 		}
 		outcome = result
 	}

@@ -23,6 +23,8 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Reveal private Tautulli viewer profiles and device access records.</string>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>

@@ -36,6 +36,9 @@ import Testing
 				var row = StopTests.row
 				if scenario == "reuse" { row = row.replacingOccurrences(of: "original", with: "replacement") }
 				if scenario == "ended" || calls.count > 1 { row = "" }
+				if scenario == "uncertain", calls.count > 1 {
+					row = StopTests.row.replacingOccurrences(of: "playing", with: "unexpected")
+				}
 				data = #"{"sessions":[\#(row)]}"#
 			}
 			let response = try #require(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil))
@@ -43,7 +46,22 @@ import Testing
 		}
 	}
 
-	@MainActor @Test(arguments: ["reuse", "ended", "timeout", "denied", "cancel", "success"])
+	@MainActor @Test func revokedAtHandoff() async throws {
+		let fixture = Fixture("success")
+		let connection = try Connection(address: "https://example.invalid", apiKey: "fixture")
+		let client = TautulliClient(connection: connection) { try await fixture.send($0) }
+		let stream = try JSONDecoder().decode(LiveStream.self, from: Data(Self.row.utf8))
+		let action = StreamStop()
+		var checks = 0
+		await action.submit(stream, message: "", client: client) {
+			checks += 1
+			return checks < 3
+		}
+		#expect(action.outcome == .notSent)
+		#expect(await fixture.calls == ["activity"])
+	}
+
+	@MainActor @Test(arguments: ["reuse", "ended", "timeout", "denied", "cancel", "success", "uncertain"])
 	func oneConfirmedAttempt(_ scenario: String) async throws {
 		let fixture = Fixture(scenario)
 		let connection = try Connection(address: "https://example.invalid", apiKey: "fixture")
@@ -63,6 +81,8 @@ import Testing
 			default: .accepted
 			}
 		#expect(action.outcome == expected)
+		if scenario == "success" { #expect(action.stillPlaying == false) }
+		if scenario == "uncertain" { #expect(action.stillPlaying == nil) }
 		let calls = await fixture.calls
 		if scenario == "cancel" {
 			#expect(!calls.contains("stop"))

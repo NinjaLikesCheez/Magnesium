@@ -50,6 +50,7 @@ targets:
       properties:
         UILaunchScreen:
           UIColorName: White
+        NSFaceIDUsageDescription: Reveal private Tautulli viewer profiles and device access records.
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
     configFiles:

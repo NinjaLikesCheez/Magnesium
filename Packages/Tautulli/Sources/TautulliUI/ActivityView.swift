@@ -7,6 +7,7 @@ struct ActivityView: View {
 	@Environment(IntegrationStore.self) private var integrations
 	@Environment(\.scenePhase) private var phase
 	@State private var combined = false
+	@State private var visible = false
 	@State private var destination: Selection?
 	let session: ServerSession
 	let directory: ServerDirectory
@@ -27,6 +28,8 @@ struct ActivityView: View {
 	}
 
 	var body: some View {
+		let displayed = servers.filter { combined || $0.id == session.id }
+		let active = visible && phase == .active && destination == nil
 		List {
 			if servers.count > 1 {
 				Picker("Activity", selection: $combined) {
@@ -37,12 +40,26 @@ struct ActivityView: View {
 					CombinedSummary(servers: servers.map { directory.session($0.id) })
 				}
 			}
-			ForEach(servers.filter { combined || $0.id == session.id }) { item in
+			ForEach(displayed) { item in
 				let server = directory.session(item.id)
-				ActivitySection(server: server, name: item.name, active: phase == .active && destination == nil) { stream in
+				ActivitySection(server: server, name: item.name, active: active) { stream in
 					destination = Selection(server: server, generation: server.generation, stream: stream, name: item.name)
 				}
 				.id(server.generation)
+			}
+		}
+		.onAppear { visible = true }
+		.onDisappear { visible = false }
+		.background {
+			if active {
+				ForEach(displayed) { item in
+					let server = directory.session(item.id)
+					Color.clear.task(id: server.generation) {
+						guard server.isConfigured else { return }
+						let client = server.client
+						await server.feed.poll { try await client?.activity() ?? .demo }
+					}
+				}
 			}
 		}
 		.navigationTitle(combined ? "All Servers" : name)
@@ -99,6 +116,11 @@ private struct ActivitySection: View {
 				} label: {
 					Label("Playback History", systemImage: "clock.arrow.circlepath")
 				}
+				NavigationLink {
+					AudienceView(client: client)
+				} label: {
+					Label("Viewers and Access", systemImage: "person.2.badge.key")
+				}
 			}
 			if let problem = server.storageProblem {
 				ErrorPanelCard(error: problem, primaryButtonTitle: "Retry") { server.restore() }
@@ -136,11 +158,6 @@ private struct ActivitySection: View {
 						.labelStyle(.iconOnly).disabled(feed.loading || !active)
 				}
 			}
-		}
-		.task(id: active) {
-			guard active, server.isConfigured else { return }
-			let client = server.client
-			await feed.poll { try await client?.activity() ?? .demo }
 		}
 	}
 }

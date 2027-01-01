@@ -30,7 +30,10 @@ extension LiveStream {
 	}
 
 	func verified(_ data: StreamData, in activity: Activity) -> StreamData? {
-		guard matches(activity), data.sessionKey == nil || data.sessionKey == id,
+		guard matches(activity), let current = activity.sessions.first(where: { $0.id == id }),
+			data.sessionID == nil || current.sessionID == nil || data.sessionID == current.sessionID,
+			viewerID == nil || current.viewerID == viewerID, machineID == nil || current.machineID == machineID,
+			data.sessionKey == nil || data.sessionKey == id,
 			data.sessionID == nil || sessionID == nil || data.sessionID == sessionID,
 			data.ratingKey == nil || ratingKey == nil || data.ratingKey == ratingKey
 		else { return nil }

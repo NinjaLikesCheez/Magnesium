@@ -62,7 +62,15 @@ private struct Envelope<Value: Decodable>: Decodable {
 }
 
 public struct TautulliClient: Sendable {
-	typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+	typealias Transport = @MainActor @Sendable (URLRequest) async throws -> (Data, URLResponse)
+	struct AuthorizationExpired: Error {}
+
+	@MainActor private func dispatch(_ request: URLRequest, authorized: @MainActor () -> Bool) async throws -> (
+		Data, URLResponse
+	) {
+		guard !Task.isCancelled, authorized() else { throw AuthorizationExpired() }
+		return try await send(request)
+	}
 	private let connection: Connection
 	private let send: Transport
 
@@ -82,7 +90,8 @@ public struct TautulliClient: Sendable {
 	}
 
 	func request<T: Decodable & Sendable>(
-		_ command: String, parameters: [String: String] = [:], post: Bool = false
+		_ command: String, parameters: [String: String] = [:], post: Bool = false,
+		authorized: @MainActor () -> Bool = { true }
 	) async throws -> T {
 		try Task.checkCancellation()
 		guard let base = URL(string: connection.address),
@@ -103,12 +112,15 @@ public struct TautulliClient: Sendable {
 		}
 		request.setValue(connection.apiKey, forHTTPHeaderField: "X-Api-Key")
 		do {
-			let (bytes, response) = try await send(request)
+			let (bytes, response) = try await dispatch(request, authorized: authorized)
 			try Task.checkCancellation()
 			guard let http = response as? HTTPURLResponse else { throw TautulliError.malformed }
 			guard (200..<300).contains(http.statusCode) else { throw TautulliError.http(http.statusCode) }
 			if http.mimeType == "text/html" || bytes.first(where: { $0 > 32 }) == 60 { throw TautulliError.proxy }
 			return try JSONDecoder().decode(Envelope<T>.self, from: bytes).data
+		} catch let error as AuthorizationExpired {
+			if post { throw error }
+			throw CancellationError()
 		} catch is CancellationError {
 			throw CancellationError()
 		} catch let error as TautulliError {

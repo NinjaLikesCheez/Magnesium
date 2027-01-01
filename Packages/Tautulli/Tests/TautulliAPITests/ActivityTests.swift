@@ -66,6 +66,13 @@ import Testing
 		#expect(stream.verified(stream.details, in: .demo) != nil)
 	}
 
+	@Test func conflictingSessionEvidence() throws {
+		let original = try #require(Activity.demo.sessions.first)
+		let details = try decode(StreamData.self, #"{"session_id":"old"}"#)
+		let now = try decode(Activity.self, #"{"sessions":[{"session_key":1,"rating_key":101,"session_id":"new"}]}"#)
+		#expect(original.verified(details, in: now) == nil)
+	}
+
 	@Test func rejectsMissingIdentity() {
 		#expect(throws: TautulliError.malformed) {
 			try decode(Activity.self, #"{"sessions":[{"session_key":""}]}"#)

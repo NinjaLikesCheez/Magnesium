@@ -22,6 +22,13 @@ import Testing
 		}
 		#expect(model.rows.map(\.id) == [1, 2, 3])
 		#expect(model.offset == 4)
+		#expect(model.hasMore)
+		model.next()
+		await model.load(model.requestID) { _, start in
+			#expect(start == 4)
+			return try page(#"{"recordsFiltered":4,"data":[{"row_id":4}]}"#)
+		}
+		#expect(model.rows.map(\.id) == [1, 2, 3, 4])
 		#expect(!model.hasMore)
 		model.query.grouped = true
 		await model.load(model.requestID) { query, start in

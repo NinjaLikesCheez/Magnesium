@@ -102,9 +102,10 @@ extension HistoryView {
 				let page = try await fetch(query, offset)
 				guard token == requestID, !Task.isCancelled else { return }
 				var seen = Set(rows.map(\.id))
-				rows += page.rows.filter { seen.insert($0.id).inserted }
+				let fresh = page.rows.filter { seen.insert($0.id).inserted }
+				rows += fresh
 				offset += page.rows.count
-				hasMore = !page.rows.isEmpty && (page.count.map { offset < $0 } ?? (page.rows.count == 25))
+				hasMore = !fresh.isEmpty && (page.count.map { rows.count < $0 } ?? (page.rows.count == 25))
 			} catch {
 				guard token == requestID, !Task.isCancelled else { return }
 				problem = Problem(error)
