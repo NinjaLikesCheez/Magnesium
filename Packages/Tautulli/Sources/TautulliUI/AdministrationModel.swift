@@ -31,7 +31,20 @@ extension AdministrationView {
 		private var generation = UUID()
 		private var commands: Set<String> = []
 		private let operations: ServerOperations
-		var reserved: Set<AdministrationAction> { operations.backups }
+		var reserved: Set<AdministrationAction> { Set(operations.backups.keys) }
+
+		func acknowledgement(for action: AdministrationAction) -> UUID? {
+			guard enabled, current(), !busy, review == nil, let backup = operations.backups[action], !backup.pending
+			else { return nil }
+			return backup.id
+		}
+
+		func acknowledge(_ action: AdministrationAction, attempt: UUID) {
+			guard acknowledgement(for: action) == attempt else { return }
+			operations.backups[action] = nil
+			result = nil
+			problem = nil
+		}
 		private(set) var enabled = false
 		private(set) var busy = false
 		private(set) var rows: [MonitoringDirectory: [MonitoringRow]] = [:]
@@ -146,18 +159,25 @@ extension AdministrationView {
 		}
 
 		private func submit(_ action: AdministrationAction, token: UUID) async -> Result {
+			let attempt = ServerOperations.Backup()
+			defer {
+				if operations.backups[action]?.id == attempt.id { operations.backups[action]?.pending = false }
+			}
 			do {
 				try await client.administer(action) {
 					guard self.valid(token) else { return false }
 					// Reserve at transport handoff, even if the screen disappears before the reply.
-					return action.directory != nil || self.operations.backups.insert(action).inserted
+					if action.directory != nil { return true }
+					guard self.operations.backups[action] == nil else { return false }
+					self.operations.backups[action] = attempt
+					return true
 				}
 				return .accepted
 			} catch is UnsafeMonitoringEdit {
 				commands.subtract(["edit_user", "edit_library"])
 				return .stale
 			} catch TautulliError.rejected, TautulliError.http(400), TautulliError.http(401), TautulliError.http(403) {
-				operations.backups.remove(action)
+				if operations.backups[action]?.id == attempt.id { operations.backups[action] = nil }
 				return .rejected
 			} catch {
 				return .unknown

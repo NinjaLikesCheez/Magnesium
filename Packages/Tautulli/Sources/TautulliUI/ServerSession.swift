@@ -28,7 +28,11 @@ final class ServerDirectory {
 
 @MainActor @Observable
 final class ServerOperations {
-	var backups: Set<AdministrationAction> = []
+	struct Backup {
+		let id = UUID()
+		var pending = true
+	}
+	var backups: [AdministrationAction: Backup] = [:]
 	var exportReservation: UUID?
 	var submitting = false
 }

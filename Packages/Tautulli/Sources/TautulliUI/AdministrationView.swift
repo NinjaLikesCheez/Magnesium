@@ -53,7 +53,7 @@ struct AdministrationView: View {
 		}
 	}
 
-	private func request(_ action: AdministrationAction) -> some View {
+	@ViewBuilder private func request(_ action: AdministrationAction) -> some View {
 		Button {
 			model.preview(action)
 		} label: {
@@ -67,6 +67,10 @@ struct AdministrationView: View {
 			}
 		}
 		.disabled(!model.canReview(action))
+		if let attempt = model.acknowledgement(for: action) {
+			Button("I Checked the Server · Clear Request") { model.acknowledge(action, attempt: attempt) }
+				.accessibilityHint("Clears the reminder for \(action.title). Does not start another backup.")
+		}
 	}
 
 	private func monitoring(_ directory: MonitoringDirectory) -> some View {

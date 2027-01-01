@@ -102,6 +102,32 @@ import Testing
 		#expect(writes.isEmpty)
 	}
 
+	@Test(arguments: ["accepted", "lost"])
+	func acknowledgementOnlyReleasesTheCheckedBackup(_ scenario: String) async throws {
+		let fixture = Fixture(scenario)
+		let operations = ServerOperations()
+		let model = try makeModel(fixture, operations: operations)
+		model.setEnabled(true)
+		await model.load()
+		model.preview(.configuration)
+		await model.confirm(try #require(model.review))
+		let first = try #require(model.acknowledgement(for: .configuration))
+		model.setEnabled(false)
+		model.acknowledge(.configuration, attempt: first)
+		let reopened = try makeModel(fixture, operations: operations)
+		reopened.setEnabled(true)
+		await reopened.load()
+		#expect(!reopened.canReview(.configuration))
+		reopened.acknowledge(.configuration, attempt: first)
+		#expect(reopened.canReview(.configuration))
+		#expect(await fixture.writes.count == 1)
+		reopened.preview(.configuration)
+		await reopened.confirm(try #require(reopened.review))
+		reopened.acknowledge(.configuration, attempt: first)
+		#expect(!reopened.canReview(.configuration))
+		#expect(await fixture.writes.count == 2)
+	}
+
 	@Test(arguments: ["accepted", "disk", "lost"])
 	func backupIsNeverReplayed(_ scenario: String) async throws {
 		let fixture = Fixture(scenario)

@@ -6,7 +6,7 @@ The required read is get_activity using X-Api-Key. Older query-only servers are 
 
 ## Server writes
 
-Keep backup and export reservations in the installation session, not a screen. Recheck the reviewed library name, type and unique numeric section before submitting. If the reply is lost, check Tautulli before requesting another export or backup. Reservations are in memory and do not survive app termination. An accepted request is not evidence that a file was created.
+Keep backup and export reservations in the installation session, not a screen. Recheck the reviewed library name, type and unique numeric section before submitting. If the reply is lost, check Tautulli before requesting another export or backup. Acknowledgement clears only the checked attempt after the request returns and never retries it. Reservations are in memory and do not survive app termination. An accepted request is not evidence that a file was created.
 
 ## Alternate addresses
 
