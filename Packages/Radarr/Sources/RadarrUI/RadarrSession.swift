@@ -24,6 +24,17 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	// Retain unresolved additions across navigation, never across connection replacements.
 	enum Addition { case submitting, uncertain }
 	var adminWrite: UUID?
+	private(set) var administrationSync = AdministrationSync()
+	private(set) var restoreID: UUID?
+	private var restoreRevision = UUID()
+	@ObservationIgnored private var dispatchedWrites = Set<UUID>()
+	var canAcknowledgeRestore: Bool { dispatchedWrites.isEmpty }
+
+	func finishRestore(_ id: UUID) {
+		guard restoreID == id, adminWrite == id else { return }
+		restoreID = nil
+	}
+
 	@ObservationIgnored private(set) lazy var backupRecovery = BackupRecovery.Model(session: self)
 	@ObservationIgnored private(set) lazy var mappings = MappingModel(session: self)
 	var additions = MovieReservations()
@@ -144,7 +155,11 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 	private func apply(_ record: Connection?, storage: Storage = .ready) {
 		updates.invalidate()
 		updates = RadarrUpdates(session: self, sleep: updateSleep)
-		adminWrite = nil
+		// Repairing access may change both the key and URL of this installation.
+		// Transfer only the restore barrier, never credentials, archives or old approvals.
+		if record == nil { restoreID = nil }
+		adminWrite = restoreID
+		if record == nil || connection?.address != record?.address { administrationSync = AdministrationSync() }
 		mappings = MappingModel(session: self)
 		additions.removeAll()
 		libraryImports.removeAll()
@@ -188,6 +203,16 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 		return try await perform(connection, operation)
 	}
 
+	func withRestore(_ id: UUID, _ operation: @escaping @Sendable (RadarrClient) async throws -> Void) async throws {
+		guard let connection, adminWrite == id, restoreID == nil else { throw CancellationError() }
+		try await perform(connection, authorizeWrite: { [weak self] in
+			guard let self, self.adminWrite == id, self.dispatchedWrites.isEmpty else { return false }
+			self.restoreID = id
+			self.restoreRevision = UUID()
+			return true
+		}, operation)
+	}
+
 	@ObservationIgnored var mutationCredentialWait: (@Sendable () async -> Void)?
 
 	/// Preserve accepted or uncertain writes even if the initiating view disappeared.
@@ -196,6 +221,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 		_ operation: @escaping @Sendable (RadarrClient) async throws -> Value
 	) async throws -> Value {
 		guard let connection else { throw RadarrError.invalidKey }
+		guard restoreID == nil else { throw CancellationError() }
 		return try await perform(connection, authorizeWrite: { [weak self] in
 			guard let self, isCurrent() else { return false }
 			return activity == nil || activity == self.activityRevision
@@ -217,16 +243,16 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 				guard await self?.generation == revision else { throw CancellationError() }
 				return record.secret
 			}, transport: transport)
-		var dispatched = false
-		if let authorizeWrite {
-			client.authorizeWrite = { [weak self] in
-				guard self?.generation == revision, authorizeWrite() else { return false }
-				// RadarrClient hands off to transport in this same MainActor turn.
-				dispatched = true
-				return true
-			}
-		}
 		let id = UUID()
+		let beforeRestore = restoreRevision
+		client.authorizeWrite = { [weak self] in
+			// Check after credentials, on the same actor turn as transport dispatch.
+			guard let self, self.generation == revision, self.restoreID == nil,
+				self.restoreRevision == beforeRestore, authorizeWrite?() == true else { return false }
+			self.dispatchedWrites.insert(id)
+			return true
+		}
+		defer { dispatchedWrites.remove(id) }
 		let task = Task { [client] in try await operation(client) }
 		cancellations[id] = { task.cancel() }
 		defer { cancellations[id] = nil }
@@ -236,7 +262,7 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 			task.cancel()
 		}
 		guard revision == generation else {
-			if dispatched { throw RadarrWriteError.uncertain }
+			if dispatchedWrites.contains(id) { throw RadarrWriteError.uncertain }
 			throw CancellationError()
 		}
 		if authorizeWrite == nil { try Task.checkCancellation() }

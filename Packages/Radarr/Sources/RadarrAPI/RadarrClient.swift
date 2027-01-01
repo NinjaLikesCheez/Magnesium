@@ -9,6 +9,12 @@ public enum RadarrError: Error, Equatable {
 /// A request may have reached Radarr. Reconcile with reads; do not replay it.
 public enum RadarrWriteError: Error, Equatable { case uncertain }
 
+extension Character {
+	var isRadarrPathCharacter: Bool {
+		isASCII && (isLetter || isNumber || "-._".contains(self))
+	}
+}
+
 public struct RadarrClient: Sendable, CustomStringConvertible {
 	private let root: URL
 	private let base: URL
@@ -51,7 +57,7 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 	private func endpoint(_ path: String, query: [URLQueryItem]) throws -> URL {
 		let segments = path.split(separator: "/", omittingEmptySubsequences: false)
 		guard !path.isEmpty, segments.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
-			path.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "-._~/".contains($0)) }),
+			path.allSatisfy({ $0.isRadarrPathCharacter || $0 == "~" || $0 == "/" }),
 			!query.contains(where: { $0.name.lowercased() == "apikey" }),
 			var parts = URLComponents(url: base.appending(path: path), resolvingAgainstBaseURL: false)
 		else { throw RadarrError.invalidURL }
@@ -381,7 +387,7 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 	}
 
 	func uploadBackup(_ data: Data) async throws {
-		guard data.starts(with: [80, 75, 3, 4]), data.count <= 128 * 1024 * 1024 else { throw RadarrError.validation }
+		guard data.starts(with: [80, 75, 3, 4]), data.count <= BackupArchive.limit else { throw RadarrError.validation }
 		let boundary = UUID().uuidString
 		let disposition = "Content-Disposition: form-data; name=\"file\"; filename=\"backup.zip\""
 		var body = Data("--\(boundary)\r\n\(disposition)\r\nContent-Type: application/zip\r\n\r\n".utf8)
@@ -396,11 +402,10 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 	func downloadBackup(_ path: String) async throws -> Data {
 		let parts = path.split(separator: "/", omittingEmptySubsequences: false)
 		guard parts.count == 4, parts[0].isEmpty, parts[1] == "backup", !parts[2].isEmpty,
-			parts[2].allSatisfy({ $0.isASCII && $0.isLetter }), parts[3].hasSuffix(".zip"),
-			!parts[3].hasPrefix("."), parts[3].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "-_. ".contains($0)) })
+			parts[2].allSatisfy({ $0.isASCII && $0.isLetter }), ServerBackup.validFilename(parts[3])
 		else { throw RadarrError.invalidURL }
 		let url = root.appending(path: String(path.dropFirst()), directoryHint: .notDirectory)
-		let data = try await request(url, accept: "*/*", limit: 128 * 1024 * 1024)
+		let data = try await request(url, accept: "*/*", limit: BackupArchive.limit)
 		guard data.starts(with: [80, 75, 3, 4]) else { throw RadarrError.invalidResponse }
 		return data
 	}

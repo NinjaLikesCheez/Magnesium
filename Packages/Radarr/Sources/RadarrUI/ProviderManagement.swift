@@ -62,11 +62,8 @@ struct ProviderManagement: View {
 				LabeledContent("Not confirmed", value: row.name).privacySensitive()
 			}
 			if let result = checks.result, model.current { Text(result).font(.headline) }
-			if let command = model.command {
-				LabeledContent("RSS sync #\(command.id)", value: command.state)
-				if command.active || model.problem == .status {
-					Button("Check RSS Status") { Task { await model.checkStatus() } }.disabled(model.busy)
-				}
+			if kind == .indexer {
+				AdministrationSyncStatus(session: model.session, track: model.rss, title: "RSS Sync")
 			}
 		}
 

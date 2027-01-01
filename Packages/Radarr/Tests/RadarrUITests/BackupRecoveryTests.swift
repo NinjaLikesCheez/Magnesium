@@ -34,6 +34,7 @@ private actor BackupSpy: RadarrTransport {
 		var status = 200
 		let body: String
 		switch route {
+		case "history/failed/7": body = "{}"
 		case "system/backup": body = rows
 		case "/movies/backup/manual/item.zip":
 			guard let archive else { throw URLError(.networkConnectionLost) }
@@ -95,6 +96,57 @@ private actor BackupSpy: RadarrTransport {
 		await spy.inventory("item.zip", size: zip.count)
 		await model.refresh()
 		return model
+	}
+
+	@Test(arguments: [true, false])
+	func restoreBlocksLibraryWritesAcrossCredentialRepair(lostReply: Bool) async throws {
+		let model = try await configured()
+		let row = try #require(model.rows.first)
+		if lostReply { await spy.loseReply(on: "system/backup/restore/9") }
+		model.prepare(.restore(row))
+		let review = try #require(model.review)
+		await model.confirm(review.id)
+		try #require(model.recovering)
+		await expectLibraryBlocked()
+
+		let editor = ConnectionForm.Model(session: session)
+		editor.secret = UUID().uuidString
+		await editor.test()
+		try #require(editor.save())
+		let reopened = session.backupRecovery
+		#expect(!model.current)
+		#expect(reopened.recovering)
+		#expect(session.adminWrite == review.id)
+		await reopened.reconnect()
+		await expectLibraryBlocked()
+		#expect(await spy.operations == ["POST system/backup/restore/9"])
+		await reopened.reconnect(acknowledging: review.id)
+		#expect(reopened.available)
+		try await session.withMutation { try await $0.markFailed(historyID: 7) }
+		#expect(await spy.operations.count == 2)
+	}
+
+	@Test func restoreDuringCredentialsRevokesPendingWrite() async throws {
+		let model = try await configured()
+		model.select(zip, named: "local.zip")
+		let review = try #require(model.review)
+		session.mutationCredentialWait = { @MainActor [session] in
+			session.mutationCredentialWait = nil
+			await model.confirm(review.id)
+		}
+		defer { session.mutationCredentialWait = nil }
+		await expectLibraryBlocked()
+		#expect(model.recovering)
+		#expect(await spy.operations == ["POST system/backup/restore/upload"])
+	}
+
+	private func expectLibraryBlocked() async {
+		do {
+			try await session.withMutation { try await $0.markFailed(historyID: 7) }
+			Issue.record("Library write was not blocked during recovery")
+		} catch is CancellationError {
+			// The request was stopped before handing off to transport.
+		} catch { Issue.record(error) }
 	}
 
 	@Test func uploadRequiresConfirmationAndTimeoutNeverReplays() async throws {

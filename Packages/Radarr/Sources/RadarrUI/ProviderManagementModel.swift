@@ -8,7 +8,7 @@ extension ProviderManagement {
 	enum Mode: String, CaseIterable { case edit = "Edit", add = "Add", bulk = "Bulk Edit", globals = "Global Settings" }
 
 	enum Problem: VisualError {
-		case unavailable, stale, rejected, uncertain, status
+		case unavailable, stale, rejected, uncertain
 		var systemName: String { "exclamationmark.triangle" }
 		var title: String {
 			switch self {
@@ -16,14 +16,12 @@ extension ProviderManagement {
 			case .stale: "Settings changed"
 			case .rejected: "Radarr rejected this change"
 			case .uncertain: "Change not confirmed"
-			case .status: "RSS status unavailable"
 			}
 		}
 		var subtitle: String {
 			switch self {
 			case .rejected: "Check the settings, required fields and provider availability before reviewing again."
 			case .uncertain: "Radarr may have applied some or all changes. Nothing was retried. Check before repeating."
-			case .status: "Check the existing command again. No new sync was requested."
 			default: "Refresh to review the current settings. This discards unsaved edits."
 			}
 		}
@@ -36,6 +34,7 @@ extension ProviderManagement {
 		let targets: [ProviderResource]
 		let config: ServiceProviderConfig?
 		let selection: UUID
+		let syncRevision: UUID?
 	}
 
 	@Observable @MainActor final class Model {
@@ -52,7 +51,7 @@ extension ProviderManagement {
 		private(set) var problem: Problem?
 		private(set) var result: String?
 		private(set) var unmatched: [ProviderResource] = []
-		private(set) var command: ServiceProviderSync?
+		var rss: AdministrationSync.Track<ServiceProviderSync> { session.administrationSync.rss }
 		private(set) var busy = false
 		private var token = UUID()
 		private var tagRevision: UUID?
@@ -122,7 +121,7 @@ extension ProviderManagement {
 		func allowed(_ action: Action) -> Bool {
 			guard ready, session.adminWrite == nil else { return false }
 			switch action {
-			case .sync: return kind == .indexer && command?.active != true
+			case .sync: return kind == .indexer && rss.available
 			case .globals: return mode == .globals && config != originalConfig && config?.valid(for: kind) == true
 			case .bulk: return mode == .bulk && bulk.valid(for: kind, rows: checks.rows)
 			case .bulkRemove:
@@ -140,7 +139,8 @@ extension ProviderManagement {
 
 		private func snapshot(_ action: Action) -> Review {
 			Review(action: action, item: action == .remove ? checks.original : checks.draft,
-				bulk: bulk, targets: selected, config: config, selection: checks.selection)
+				bulk: bulk, targets: selected, config: config, selection: checks.selection,
+				syncRevision: action == .sync ? rss.revision : nil)
 		}
 
 		func prepare(_ action: Action) {
@@ -173,28 +173,36 @@ extension ProviderManagement {
 				if active(ticket) { problem = .stale }
 				return
 			}
+			let track = rss
 			var receipt: Receipt?
 			do {
 				receipt = try await session.withMutation(activity: session.activityRevision, isCurrent: {
 					self.active(ticket) && self.current && self.session.adminWrite == owner
 						&& self.snapshot(pending.action) == pending
+						&& (pending.action != .sync || (self.rss === track && track.begin(pending.syncRevision, owner: owner)))
 				}, { [kind] client in
 					try await pending.submit(client, kind: kind, rows: rows)
 				})
 			} catch RadarrError.validation where pending.action != .bulkRemove {
+				if pending.action == .sync { track.finish(owner, command: nil, uncertain: false) }
 				if active(ticket) { problem = .rejected }
 				return
 			} catch {
+				if pending.action == .sync {
+					let uncertain = error is RadarrWriteError
+					track.finish(owner, command: nil, uncertain: uncertain)
+					if active(ticket), !uncertain { problem = .stale }
+					return
+				}
 				// Even a rejected batch may have applied some removals. Only read back.
+			}
+			if pending.action == .sync {
+				track.finish(owner, command: receipt?.sync, uncertain: receipt?.sync == nil)
+				if active(ticket), session.adminWrite == owner { await track.check(session) }
+				return
 			}
 			guard active(ticket) else { return }
 			guard session.adminWrite == owner else { problem = .stale; return }
-			if pending.action == .sync {
-				guard let sync = receipt?.sync else { problem = .uncertain; return }
-				command = sync
-				await checkStatus()
-				return
-			}
 			await reconcile(pending, receipt: receipt, ticket: ticket)
 		}
 
@@ -264,17 +272,6 @@ extension ProviderManagement {
 			default: return
 			}
 			if receipt == nil || !verified { problem = .uncertain }
-		}
-
-		func checkStatus() async {
-			guard let id = command?.id, active(token) else { return }
-			let ticket = token
-			let status = try? await session.withClient { try await $0.providerSyncStatus(id) }
-			guard active(ticket), command?.id == id else { return }
-			if let status {
-				command = status
-				if problem == .status { problem = nil }
-			} else { problem = .status }
 		}
 	}
 }

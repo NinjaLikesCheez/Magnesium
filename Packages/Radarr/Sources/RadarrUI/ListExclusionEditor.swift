@@ -17,6 +17,14 @@ struct ListExclusionEditor: View {
 			if !model.pendingExclusions.isEmpty {
 				Section("Unconfirmed exclusions") {
 					Text(model.pendingExclusions.keys.sorted().map(String.init).joined(separator: ", ")).privacySensitive()
+					let omitted = model.omittedExclusions
+					if !omitted.isEmpty {
+						Text("Omitted from Radarr’s reply: " + omitted.keys.sorted().map(String.init).joined(separator: ", "))
+							.privacySensitive()
+						Button("Recheck and Release Missing IDs") { Task { await model.resolveOmissions(omitted) } }
+							.disabled(model.busy || model.session.adminWrite != nil)
+						Text("Releases only IDs still absent from Radarr so you can review them again. Nothing is retried.")
+					}
 					Button("Check Without Resubmitting") { Task { await model.checkExclusions() } }
 						.disabled(model.busy || model.session.adminWrite != nil)
 				}
@@ -88,6 +96,28 @@ extension ListAndMetadata.Model {
 		session.exclusions.attempts.filter { $0.value.phase == .uncertain }
 	}
 
+	var omittedExclusions: [Int: RadarrSession.MovieReservations.Attempt] {
+		pendingExclusions.filter { $0.value.omitted }
+	}
+
+	func resolveOmissions(_ reviewed: [Int: RadarrSession.MovieReservations.Attempt]) async {
+		let eligible = omittedExclusions.filter { reviewed[$0.key] === $0.value }
+		guard !eligible.isEmpty, session.adminWrite == nil,
+			let rows = await run({ try await $0.allExclusions() }),
+			!Task.isCancelled, ready else { return }
+		let present = Set(rows.map(\.tmdbId))
+		var released: [Int] = []
+		for (id, attempt) in eligible where session.exclusions.pending(id) === attempt {
+			if present.contains(id) {
+				session.exclusions.release(id, attempt: attempt, confirmation: .excluded)
+			} else if !session.hasPendingAddition(id), !session.edits.isRemoving(tmdbID: id) {
+				session.exclusions.releaseOmission(id, attempt: attempt)
+				released.append(id)
+			}
+		}
+		if !released.isEmpty { message = "Not excluded: " + released.sorted().map(String.init).joined(separator: ", ") }
+	}
+
 	func checkExclusions() async {
 		let attempts = pendingExclusions
 		guard !attempts.isEmpty, let ids = await run({ try await $0.excludedMovieIDs() }) else { return }
@@ -107,16 +137,18 @@ extension ListAndMetadata.Model {
 		}
 		let attempts = ids.map { ($0, session.exclusions.reserve($0)) }
 		defer { for (id, attempt) in attempts { session.exclusions.release(id, attempt: attempt) } }
-		return await run(writing: true, reconcile: { confirmed, uncertain in
+		let result: RadarrClient.ExclusionChangeResult? = await run(writing: true, reconcile: { result, uncertain in
 			// Discover's pending reservations are positive claims: only presence can confirm an addition.
 			guard !removing else { return }
 			for (id, attempt) in attempts {
-				if confirmed?.contains(id) == true {
+				if result?.confirmed?.contains(id) == true {
 					session.exclusions.release(id, attempt: attempt, confirmation: .excluded)
-				} else if uncertain || confirmed != nil {
-					session.exclusions.markUncertain(id, attempt: attempt)
+				} else if uncertain || result != nil {
+					session.exclusions.markUncertain(id, attempt: attempt, omitted: result?.omitted.contains(id) == true)
 				}
 			}
-		}, { try await $0.changeExclusions(rows, removing: removing) })
+		}, { try await $0.exclusionChangeResult(rows, removing: removing) })
+		if let result, result.confirmed == nil { problem = .uncertain }
+		return result?.confirmed
 	}
 }

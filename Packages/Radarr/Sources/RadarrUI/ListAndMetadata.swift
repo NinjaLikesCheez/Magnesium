@@ -28,8 +28,12 @@ struct ListAndMetadata: View {
 	struct PolicyReview {
 		private(set) var value: String?
 		var destructive: Bool { value == "removeAndKeep" || value == "removeAndDelete" || value == "keepAndUnmonitor" }
-		mutating func stage(_ setting: String) { value = setting }
-		mutating func cancel() { value = nil }
+		private(set) var revision: UUID?
+		mutating func stage(_ setting: String, revision: UUID? = nil) {
+			value = setting
+			self.revision = revision
+		}
+		mutating func cancel() { value = nil; revision = nil }
 		mutating func take() -> String? {
 			defer { cancel() }
 			return value
@@ -76,8 +80,31 @@ struct ListAndMetadata: View {
 		func leave() { visible = false; token = UUID(); busy = false }
 		func appear() { visible = true }
 
+		var listSync: AdministrationSync.Track<ListServiceSync> { session.administrationSync.lists }
+
+		func canChange(_ kind: ListService) -> Bool {
+			ready && (kind != .importlist || listSync.available)
+		}
+
+		func syncLists(original: [String: FilterValue], lists: [ProviderResource], reviewed: UUID) async {
+			let track = listSync
+			guard canChange(.importlist), reviewed == track.revision else { return }
+			let owner = UUID()
+			let result: ListServiceSync? = await run(writing: true, authorize: {
+				self.listSync === track && track.begin(reviewed, owner: owner)
+			}, reconcile: { job, uncertain in
+				track.finish(owner, command: job, uncertain: uncertain)
+			}, { client in
+				try await client.syncLists(original: original, lists: lists)
+			})
+			// The shared notice (not a view-local refresh error) owns acknowledgement.
+			if current, track.acknowledgement == owner, problem == .uncertain { problem = nil }
+			if let result, !result.active && result.state != .completed { problem = .failed }
+		}
+
 		func run<Value: Sendable>(
-			writing: Bool = false, reconcile: (Value?, Bool) -> Void = { _, _ in },
+			writing: Bool = false, authorize: @escaping @MainActor @Sendable () -> Bool = { true },
+			reconcile: (Value?, Bool) -> Void = { _, _ in },
 			_ operation: @escaping @Sendable (RadarrClient) async throws -> Value
 		) async -> Value? {
 			guard current, !busy, !writing || ready else { return nil }
@@ -99,7 +126,7 @@ struct ListAndMetadata: View {
 					value = try await session.withMutation(isCurrent: { [weak self] in
 						guard let self else { return false }
 						return current && token == attempt && session.adminWrite == attempt
-							&& tags == session.tagRevision && quality == session.qualityRevision
+							&& tags == session.tagRevision && quality == session.qualityRevision && authorize()
 					}, operation)
 				} else {
 					value = try await session.withClient(operation)

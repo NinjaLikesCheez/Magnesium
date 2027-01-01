@@ -47,6 +47,18 @@ private actor MappingSpy: RadarrTransport {
 		#expect(await spy.writes == 0)
 	}
 
+	@Test(arguments: [("/", "/downloads"), (#"C:\"#, "c:/downloads"), ("//nas/share", #"\\NAS\share\downloads"#)])
+	func proposedRootBlocksExistingDescendant(root: String, child: String) async throws {
+		let existing = RemoteMapping(id: 1, host: "nas", remotePath: child, localPath: "/library")
+		let spy = MappingSpy([[existing]])
+		let session = try await configured(spy)
+		await session.mappings.refresh()
+		let draft = RemoteMapping(host: "NAS", remotePath: root, localPath: "/incoming")
+		try #require(draft.valid && draft.conflicts(with: [existing]))
+		#expect(await session.mappings.change(draft, original: nil, removing: false) == false)
+		#expect(await spy.writes == 0)
+	}
+
 	@Test func staleDeleteCannotUseReassignedID() async throws {
 		let old = RemoteMapping(id: 5, host: "nas", remotePath: "/queue", localPath: "/caf\u{e9}")
 		var next = old

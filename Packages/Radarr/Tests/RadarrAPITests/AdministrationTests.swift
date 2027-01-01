@@ -51,6 +51,47 @@ import Testing
 		#expect(!draft.valid)
 	}
 
+	@Test(arguments: ["/", #"C:\"#, "d:/", #"\\nas\share\"#])
+	func mappingRootsRoundTrip(_ root: String) async throws {
+		let row = RemoteMapping(id: 3, host: "nas", remotePath: root, localPath: root)
+		let spy = Spy(try JSONEncoder().encode(row))
+		let api = try client(spy)
+		var draft = row
+		draft.id = 0
+		_ = try await api.saveMapping(draft)
+		_ = try await api.saveMapping(row)
+		let requests = await spy.requests
+		#expect(requests.compactMap(\.httpMethod) == ["POST", "PUT"])
+		for request in requests {
+			let body = try #require(request.httpBody)
+			let sent = try JSONDecoder().decode(RemoteMapping.self, from: body)
+			#expect(sent.samePaths(as: row))
+		}
+	}
+
+	@Test(arguments: ["", " ", #"\"#, "//", "///", "//host", #"\\nas\"#, "//nas//share", "C:", "C:relative",
+		"1:/", "C://", "/..", "/./x", #"C:\..\x"#, "D:/./", #"\\nas\share\.."#, "/\u{0}"])
+	func invalidMappingPaths(_ path: String) {
+		#expect(!RemoteMapping(host: "nas", remotePath: path, localPath: "/media").valid)
+		#expect(!RemoteMapping(host: "nas", remotePath: "/media", localPath: path).valid)
+	}
+
+	@Test func mappingBoundaries() {
+		let unix = RemoteMapping(id: 1, host: "box", remotePath: "/", localPath: "/media")
+		let drive = RemoteMapping(id: 2, host: "box", remotePath: #"C:\"#, localPath: "/media")
+		var draft = RemoteMapping(host: "BOX", remotePath: "c:/Downloads", localPath: "/media")
+		#expect(draft.conflicts(with: [drive]))
+		#expect(!draft.conflicts(with: [unix]))
+		draft.remotePath = "D:/Downloads"
+		#expect(!draft.conflicts(with: [drive]))
+		draft.remotePath = "//nas/share"
+		#expect(!draft.conflicts(with: [unix]))
+		draft.remotePath = "/downloads-old"
+		#expect(!draft.conflicts(with: [RemoteMapping(id: 3, host: "box", remotePath: "/downloads")]))
+		draft.host = "other"
+		#expect(!draft.conflicts(with: [unix]))
+	}
+
 	@Test func mappingRoutes() async throws {
 		let row = RemoteMapping(id: 3, host: "nas", remotePath: #"D:\A\"#, localPath: "/incoming/")
 		let spy = Spy(try JSONEncoder().encode(row))

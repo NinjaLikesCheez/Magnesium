@@ -33,6 +33,15 @@ import UIKit
 		}
 		#expect(transport.base.audit == ["GET /api/v3/system/status"])
 		#expect(transport.reads == ["remotepathmapping", "downloadclient"])
+		// Compare an unknown reply (original controls) with a confirmed partial reply.
+		for omitted in [false, true] {
+			let item = session.exclusions.reserve(42)
+			session.exclusions.markUncertain(42, attempt: item, omitted: omitted)
+			let frame = omitted ? "05-omission" : "04-unknown"
+			let count = transport.reads.count
+			try await capture(frame, window, ListExclusionEditor(session: session)) { transport.reads.count > count }
+		}
+		#expect(transport.reads.suffix(2) == ["paged", "paged"])
 	}
 
 	private func capture<Content: View>(
@@ -67,9 +76,12 @@ import UIKit
 		guard request.httpMethod == "GET", request.httpBody == nil, request.httpBodyStream == nil,
 			request.value(forHTTPHeaderField: "X-Api-Key") == base.secret,
 			url.absoluteString == base.fixture.address + "/api/v3/" + url.lastPathComponent
+				|| url.absoluteString.hasPrefix(base.fixture.address + "/api/v3/exclusions/paged?")
 		else { throw URLError(.badURL) }
 		let json: String
 		switch url.lastPathComponent {
+		case "paged":
+			json = #"{"page":1,"pageSize":50,"totalRecords":0,"records":[]}"#
 		case "remotepathmapping":
 			json = #"[{"id":7,"host":"box.invalid","remotePath":"D:\\Films\\","localPath":"/incoming/movies/"}]"#
 		case "downloadclient":
