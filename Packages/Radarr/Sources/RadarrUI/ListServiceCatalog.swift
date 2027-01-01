@@ -37,7 +37,9 @@ struct ListServiceCatalog: View {
 			}
 		}
 		.navigationTitle(kind == .metadata ? "Metadata Consumers" : "Import Lists")
-		.task { model.appear(); await load() }
+		.task {
+			model.appear(); await load()
+		}
 		.onDisappear { model.leave() }
 	}
 
@@ -45,7 +47,9 @@ struct ListServiceCatalog: View {
 		Section("Configured") {
 			if rows.isEmpty { Text("None configured") }
 			ForEach(rows, id: \.id) { row in
-				Button { begin(row) } label: {
+				Button {
+					begin(row)
+				} label: {
 					let active = row[kind == .metadata ? "enable" : "enabled"] == .flag(true)
 					LabeledContent(row.name, value: active ? "Enabled" : "Disabled").privacySensitive()
 				}
@@ -55,7 +59,9 @@ struct ListServiceCatalog: View {
 			if templates.isEmpty { Text("Radarr supplied no supported templates. Existing entries are still available.") }
 			ForEach(templates.indices, id: \.self) { index in
 				let row = templates[index]
-				Button(row["implementationName"].string.isEmpty ? row["implementation"].string : row["implementationName"].string) {
+				Button(
+					row["implementationName"].string.isEmpty ? row["implementation"].string : row["implementationName"].string
+				) {
 					begin(row)
 				}
 			}
@@ -68,26 +74,45 @@ struct ListServiceCatalog: View {
 	private var bulk: some View {
 		Section("Bulk Edit") {
 			ForEach(rows, id: \.id) { row in
-				Toggle(row.name, isOn: Binding(get: { selected.contains(row.id) }, set: { include in
-					if include { selected.insert(row.id) } else { selected.remove(row.id) }
-				})).privacySensitive()
+				Toggle(
+					row.name,
+					isOn: Binding(
+						get: { selected.contains(row.id) },
+						set: { include in
+							if include { selected.insert(row.id) } else { selected.remove(row.id) }
+						})
+				).privacySensitive()
 			}
 			ForEach(["enabled", "enableAuto"], id: \.self) { key in
-				Picker(key == "enabled" ? "Enabled" : "Automatic additions", selection: Binding(
-					get: { changes[key] == nil ? 0 : changes[key] == .flag(true) ? 1 : 2 },
-					set: { changes[key] = $0 == 0 ? nil : .flag($0 == 1) })) {
+				let title: String = key == "enabled" ? "Enabled" : "Automatic additions"
+				Picker(title, selection: bulkFlag(key)) {
 					Text("Unchanged").tag(0)
 					Text("On").tag(1)
 					Text("Off").tag(2)
 				}
 			}
-			Picker("Minimum availability", selection: Binding(get: { changes["minimumAvailability"]?.string ?? "" },
-				set: { changes["minimumAvailability"] = $0.isEmpty ? nil : .text($0) })) {
+			Picker(
+				"Minimum availability",
+				selection: Binding(
+					get: { changes["minimumAvailability"]?.string ?? "" },
+					set: { changes["minimumAvailability"] = $0.isEmpty ? nil : .text($0) })
+			) {
 				Text("Unchanged").tag("")
 				ForEach(MovieAvailability.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) }
 			}
 			Button("Review Changes") { reviewing = true }.disabled(selected.isEmpty || changes.isEmpty)
 		}
+	}
+
+	private func bulkFlag(_ key: String) -> Binding<Int> {
+		Binding<Int>(
+			get: {
+				guard let value = changes[key] else { return 0 }
+				return value == .flag(true) ? 1 : 2
+			},
+			set: { selection in
+				changes[key] = selection == 0 ? nil : .flag(selection == 1)
+			})
 	}
 
 	private var review: some View {
@@ -105,12 +130,18 @@ struct ListServiceCatalog: View {
 
 	private func apply() async {
 		let expected = selected
-		guard reviewing, let confirmed = await model.run(writing: true, { [targets, changes] in
-			try await $0.editLists(targets, changes: changes)
-		}) else { return }
+		guard reviewing,
+			let confirmed = await model.run(
+				writing: true,
+				{ [targets, changes] in
+					try await $0.editLists(targets, changes: changes)
+				})
+		else { return }
 		let missing = expected.subtracting(confirmed).sorted()
 		await load()
-		model.message = missing.isEmpty ? "Changes confirmed for \(confirmed.count) lists."
+		model.message =
+			missing.isEmpty
+			? "Changes confirmed for \(confirmed.count) lists."
 			: "Unconfirmed list IDs: " + missing.map(String.init).joined(separator: ", ")
 	}
 
@@ -121,11 +152,13 @@ struct ListServiceCatalog: View {
 	}
 
 	private func load() async {
-		guard let result = await model.run({ [kind] client in
-			let rows = try await client.services(kind)
-			let templates = try? await client.services(kind, templates: true)
-			return (rows, templates ?? [])
-		}) else { return }
+		guard
+			let result = await model.run({ [kind] client in
+				let rows = try await client.services(kind)
+				let templates = try? await client.services(kind, templates: true)
+				return (rows, templates ?? [])
+			})
+		else { return }
 		(rows, templates) = result
 		loaded = true
 		editing = nil
