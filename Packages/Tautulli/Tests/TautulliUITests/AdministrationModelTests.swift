@@ -48,10 +48,11 @@ import Testing
 		}
 	}
 
-	private func makeModel(_ fixture: Fixture) throws -> AdministrationView.Model {
+	private func makeModel(_ fixture: Fixture, operations: ServerOperations = ServerOperations()) throws
+		-> AdministrationView.Model {
 		let connection = try Connection(address: "https://example.invalid", apiKey: "fixture")
 		let client = TautulliClient(connection: connection) { try await fixture.send($0) }
-		return AdministrationView.Model(client: client) { true }
+		return AdministrationView.Model(client: client, operations: operations) { true }
 	}
 
 	@Test(arguments: ["saved", "concurrent", "missing", "conflict", "cancel", "denied"])
@@ -104,7 +105,8 @@ import Testing
 	@Test(arguments: ["accepted", "disk", "lost"])
 	func backupIsNeverReplayed(_ scenario: String) async throws {
 		let fixture = Fixture(scenario)
-		let model = try makeModel(fixture)
+		let operations = ServerOperations()
+		let model = try makeModel(fixture, operations: operations)
 		model.preview(.configuration)
 		#expect(model.review == nil)
 		model.setEnabled(true)
@@ -121,5 +123,9 @@ import Testing
 			scenario == "accepted" ? .accepted : (scenario == "disk" ? .rejected : .unknown)
 		#expect(model.result == expected)
 		if scenario != "disk" { #expect(!model.canReview(.configuration)) }
+		let reopened = try makeModel(fixture, operations: operations)
+		reopened.setEnabled(true)
+		await reopened.load()
+		#expect(reopened.canReview(.configuration) == (scenario == "disk"))
 	}
 }

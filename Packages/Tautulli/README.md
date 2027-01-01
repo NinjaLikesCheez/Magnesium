@@ -4,6 +4,10 @@ Minimum supported server: 2.18.0 (header authentication). Contract reference: [2
 
 The required read is get_activity using X-Api-Key. Older query-only servers are unsupported; unknown versions are evaluated by response, not rejected by version string. server_status can report Plex disconnected; missing status support is not proof of an outage. get_stream_data is optional: keep the original activity if details disappear. get_tautulli_info, docs, docs_md and get_date_formats are optional discovery commands, not prerequisites. There is no direct Plex API or Plex token. Stopping playback requires explicit per-stream opt-in, confirmation and a fresh match of both session identifiers and playback context. Never retry a write on a lost response.
 
+## Server writes
+
+Keep backup and export reservations in the installation session, not a screen. Recheck the reviewed library name, type and unique numeric section before submitting. If the reply is lost, check Tautulli before requesting another export or backup. Reservations are in memory and do not survive app termination. An accepted request is not evidence that a file was created.
+
 ## Alternate addresses
 
 Plex machine identity does not identify a Tautulli database. Stock 2.19.2 does not expose a stable instance ID through the read-only information calls. Pairing therefore requires trusted HTTPS proxies that overwrite `X-Magnesium-Tautulli-ID` in the identity response with a distinct UUID for each Tautulli instance, identical across its two routes. Do not reflect client input. Without that assertion use separate installations. No QR scanner is offered because a compatible non-registering format has not been verified.

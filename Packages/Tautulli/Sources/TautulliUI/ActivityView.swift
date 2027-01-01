@@ -140,12 +140,12 @@ private struct ActivitySection: View {
 				DisclosureGroup("Reports and Administration") {
 					NavigationLink("Reports") {
 						AudienceView(client: client) {
-							ReportsView(client: client) { server.generation == generation }
+							ReportsView(client: client, operations: server.operations) { server.generation == generation }
 						}
 					}
 					NavigationLink("Administration") {
 						AudienceView(client: client) {
-							AdministrationView(client: client) { server.generation == generation }
+							AdministrationView(client: client, operations: server.operations) { server.generation == generation }
 						}
 					}
 				}

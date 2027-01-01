@@ -76,7 +76,8 @@ extension TautulliClient {
 	package func reportLibraries(authorized: @MainActor () -> Bool) async throws -> [BrowserLibrary] {
 		let rows: [BrowserLibrary] = try await request("get_libraries", authorized: authorized)
 		let eligible = rows.filter { !$0.archived && ReportSelection.kinds.contains($0.kind) && (Int($0.id) ?? 0) > 0 }
-		guard Set(eligible.map(\.id)).count == eligible.count else { throw ReportFailure.invalid }
+		let sections = rows.compactMap { Int($0.id) }.filter { $0 > 0 }
+		guard Set(sections).count == sections.count else { throw ReportFailure.invalid }
 		return eligible
 	}
 

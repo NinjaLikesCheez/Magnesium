@@ -6,8 +6,8 @@ struct AdministrationView: View {
 	@Environment(\.scenePhase) private var phase
 	@State private var model: Model
 
-	init(client: TautulliClient, current: @escaping @MainActor () -> Bool) {
-		_model = State(initialValue: Model(client: client, current: current))
+	init(client: TautulliClient, operations: ServerOperations, current: @escaping @MainActor () -> Bool) {
+		_model = State(initialValue: Model(client: client, operations: operations, current: current))
 	}
 
 	var body: some View {

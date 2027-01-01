@@ -27,7 +27,15 @@ final class ServerDirectory {
 }
 
 @MainActor @Observable
+final class ServerOperations {
+	var backups: Set<AdministrationAction> = []
+	var exportReserved = false
+	var submitting = false
+}
+
+@MainActor @Observable
 final class ServerSession {
+	let operations = ServerOperations()
 	enum Configuration: Codable {
 		case demo
 		case server(Connection)

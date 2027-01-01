@@ -9,6 +9,21 @@ import Testing
 		try JSONDecoder().decode(HistoryPage.self, from: Data(body.utf8))
 	}
 
+	@Test func duplicateWindowDoesNotHideOlderHistory() async throws {
+		let model = HistoryView.Model(query: HistoryQuery())
+		let repeated = try page(#"{"recordsFiltered":5,"data":[{"row_id":3},{"row_id":2}]}"#)
+		await model.load(model.requestID) { _, _ in repeated }
+		model.next()
+		await model.load(model.requestID) { _, _ in repeated }
+		#expect(model.hasMore)
+		model.next()
+		await model.load(model.requestID) { _, offset in
+			#expect(offset == 4)
+			return try page(#"{"recordsFiltered":5,"data":[{"row_id":1}]}"#)
+		}
+		#expect(model.rows.map(\.id) == [3, 2, 1])
+	}
+
 	@Test func overlappingPagesAndLateSearch() async throws {
 		let model = HistoryView.Model(query: HistoryQuery())
 		let first = try page(#"{"recordsFiltered":4,"data":[{"row_id":1},{"row_id":2}]}"#)

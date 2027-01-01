@@ -30,7 +30,8 @@ extension AdministrationView {
 		private let current: @MainActor () -> Bool
 		private var generation = UUID()
 		private var commands: Set<String> = []
-		private(set) var reserved: Set<AdministrationAction> = []
+		private let operations: ServerOperations
+		var reserved: Set<AdministrationAction> { operations.backups }
 		private(set) var enabled = false
 		private(set) var busy = false
 		private(set) var rows: [MonitoringDirectory: [MonitoringRow]] = [:]
@@ -39,7 +40,8 @@ extension AdministrationView {
 		var review: Review?
 		var problem: Result?
 
-		init(client: TautulliClient, current: @escaping @MainActor () -> Bool) {
+		init(client: TautulliClient, operations: ServerOperations, current: @escaping @MainActor () -> Bool) {
+			self.operations = operations
 			self.client = client
 			self.current = current
 		}
@@ -148,14 +150,14 @@ extension AdministrationView {
 				try await client.administer(action) {
 					guard self.valid(token) else { return false }
 					// Reserve at transport handoff, even if the screen disappears before the reply.
-					return action.directory != nil || self.reserved.insert(action).inserted
+					return action.directory != nil || self.operations.backups.insert(action).inserted
 				}
 				return .accepted
 			} catch is UnsafeMonitoringEdit {
 				commands.subtract(["edit_user", "edit_library"])
 				return .stale
 			} catch TautulliError.rejected, TautulliError.http(400), TautulliError.http(401), TautulliError.http(403) {
-				reserved.remove(action)
+				operations.backups.remove(action)
 				return .rejected
 			} catch {
 				return .unknown

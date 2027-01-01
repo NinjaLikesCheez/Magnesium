@@ -19,7 +19,14 @@ struct EpisodeLookup {
 	struct Match: Identifiable {
 		let show: Series
 		let episode: Episode
+		let episodes: [Episode]
 		var id: Int { episode.id }
+
+		@MainActor func makeDetails() -> Details {
+			let details = Details()
+			details.episodes = episodes
+			return details
+		}
 	}
 
 	func matches(client: Client) async throws -> [Match] {
@@ -32,7 +39,7 @@ struct EpisodeLookup {
 			let episodes = try await client.episodes(show.id)
 			for episode in episodes where episode.seasonNumber == season && episode.episodeNumber == number {
 				guard episode.id > 0, ids.insert(episode.id).inserted else { throw Failure.invalidResponse }
-				results.append(Match(show: show, episode: episode))
+				results.append(Match(show: show, episode: episode, episodes: episodes))
 			}
 		}
 		return results
@@ -120,7 +127,13 @@ private struct EpisodeMatches: View {
 private struct MatchedEpisodeDetail: View {
 	let match: EpisodeLookup.Match
 	let library: Library
-	@State private var details = Details()
+	@State private var details: Details
+
+	init(match: EpisodeLookup.Match, library: Library) {
+		self.match = match
+		self.library = library
+		_details = State(initialValue: match.makeDetails())
+	}
 
 	var body: some View {
 		EpisodeDetails(

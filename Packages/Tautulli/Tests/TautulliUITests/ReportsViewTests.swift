@@ -1,7 +1,7 @@
 import Foundation
-import TautulliAPI
 import Testing
 
+@testable import TautulliAPI
 @testable import TautulliUI
 
 @Suite @MainActor struct ReportsViewTests {
@@ -11,6 +11,40 @@ import Testing
 		#expect(cell.hasPrefix("\"'"))
 		#expect(cell.hasSuffix(",\"\"test\"\"\""))
 		#expect(!cell.contains("\n"))
+	}
+
+	@Test(arguments: ["alias", "replacement", "lost"])
+	func checksReviewedLibraryAndRetainsLostRequest(_ scenario: String) async throws {
+		let row = #"{"section_id":"7","section_name":"Lake","section_type":"movie"}"#
+		let connection = try Connection(address: "https://example.invalid", apiKey: "fixture")
+		var writes = 0
+		let client = TautulliClient(connection: connection) { request in
+			if request.httpMethod == "POST" {
+				writes += 1
+				throw URLError(.timedOut)
+			}
+			let url = try #require(request.url)
+			let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+			let data: String
+			switch scenario {
+			case "replacement": data = row.replacingOccurrences(of: "Lake", with: "Sea")
+			case "alias": data = row + "," + row.replacingOccurrences(of: "7", with: "07")
+			default: data = row
+			}
+			return (Data(#"{"response":{"result":"success","data":[\#(data)]}}"#.utf8), response)
+		}
+		let operations = ServerOperations()
+		for _ in 0..<2 {
+			let model = ReportsView.Model(operations: operations)
+			model.libraries = [try JSONDecoder().decode(BrowserLibrary.self, from: Data(row.utf8))]
+			model.libraryID = "7"
+			model.available = ["title"]
+			model.selected = ["title"]
+			model.action = .create
+			await model.run(.create, client: client) { true }
+			#expect(model.uncertain == (scenario == "lost"))
+		}
+		#expect(writes == (scenario == "lost" ? 1 : 0))
 	}
 
 	@Test func localReportFiltersAndOmitsViewer() throws {

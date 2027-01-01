@@ -5,9 +5,10 @@ import TautulliAPI
 struct ReportsView: View {
 	let client: TautulliClient
 	let current: @MainActor () -> Bool
-	@State private var model = Model()
+	@State private var model: Model
 
-	init(client: TautulliClient, current: @escaping @MainActor () -> Bool) {
+	init(client: TautulliClient, operations: ServerOperations, current: @escaping @MainActor () -> Bool) {
+		_model = State(initialValue: Model(operations: operations))
 		self.client = client
 		self.current = current
 	}
@@ -101,6 +102,7 @@ struct ReportsView: View {
 			} else if model.uncertain {
 				Text("Check Tautulli for an existing export before creating another.")
 				Button("I Checked Tautulli") { model.reset() }
+					.disabled(model.submitting)
 			} else {
 				Button("Create JSON on Server") { model.action = .create }
 					.disabled(model.selection == nil)

@@ -55,6 +55,7 @@ import Testing
 		let lookup = try #require(EpisodeLookup(.episode(seriesTVDB: 42, season: 0, episode: 2)))
 		let matches = try await lookup.matches(client: client)
 		#expect(matches.map(\.episode.id) == [51, 61])
+		#expect(matches.first?.makeDetails().episodes?.map(\.id) == [51, 52, 53])
 		let absent = try #require(EpisodeLookup(.episode(seriesTVDB: 42, season: 0, episode: 4)))
 		let missing = try await absent.matches(client: client)
 		#expect(missing.isEmpty)

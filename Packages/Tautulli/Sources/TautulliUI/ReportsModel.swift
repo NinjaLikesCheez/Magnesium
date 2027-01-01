@@ -42,7 +42,12 @@ extension ReportsView {
 		var job: ReportJob?
 		var status: ReportStatus?
 		var file: ReportFile?
-		var uncertain = false
+		private let operations: ServerOperations
+		var uncertain: Bool { operations.exportReserved && job == nil }
+		var submitting: Bool { operations.submitting }
+
+		init(operations: ServerOperations) { self.operations = operations }
+
 		var selection: ReportSelection? {
 			guard let library, let section = Int(library.id), !selected.isEmpty, selected.isSubset(of: available)
 			else { return nil }
@@ -58,18 +63,26 @@ extension ReportsView {
 		}
 
 		func reset() {
+			guard !submitting else { return }
 			job = nil
 			status = nil
-			uncertain = false
+			operations.exportReserved = false
 		}
 
 		private func create(client: TautulliClient, valid: @MainActor () -> Bool) async throws {
-			guard let selection, job == nil, !uncertain else { return }
-			uncertain = true
-			let receipt = try await client.startReport(selection, authorized: valid)
+			guard let selection, let library, job == nil, !uncertain, !submitting else { return }
+			operations.submitting = true
+			defer { operations.submitting = false }
+			let rows = try await client.reportLibraries(authorized: valid)
+			guard rows.contains(where: { $0.id == library.id && $0.title == library.title && $0.kind == library.kind })
+			else { throw ReportFailure.invalid }
+			let receipt = try await client.startReport(selection) {
+				guard valid(), self.selection == selection, !self.operations.exportReserved else { return false }
+				self.operations.exportReserved = true
+				return true
+			}
 			guard valid() else { return }
 			job = receipt
-			uncertain = false
 			action = .check
 		}
 
