@@ -136,6 +136,19 @@ private struct ActivitySection: View {
 				} label: {
 					Label("Health and Delivery", systemImage: "waveform.path.ecg")
 				}
+				let generation = server.generation
+				DisclosureGroup("Reports and Administration") {
+					NavigationLink("Reports") {
+						AudienceView(client: client) {
+							ReportsView(client: client) { server.generation == generation }
+						}
+					}
+					NavigationLink("Administration") {
+						AudienceView(client: client) {
+							AdministrationView(client: client) { server.generation == generation }
+						}
+					}
+				}
 				MonitorControls(monitor: feed.monitor, select: select)
 			}
 			if let problem = server.storageProblem {

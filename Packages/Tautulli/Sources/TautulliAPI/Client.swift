@@ -71,7 +71,7 @@ public struct TautulliClient: Sendable {
 		guard !Task.isCancelled, authorized() else { throw AuthorizationExpired() }
 		return try await send(request)
 	}
-	private let connection: Connection
+	let connection: Connection
 	private let send: Transport
 
 	public init(connection: Connection) {
