@@ -1,3 +1,4 @@
+import json
 import subprocess
 import sys
 import unittest
@@ -38,11 +39,43 @@ project.yml
 
 
 class SelectionTests(unittest.TestCase):
+    def test_historical_registration_when_available(self):
+        # Shallow CI clones use the offline replay below; never fetch PR refs.
+        head = "1d3c5ff83d2a3fce7598938e6dd0aaccb5da2d2e"
+        base = "272dcbecf6bb662d7311c41a4a41e85fcb479d68"
+        merge = subprocess.run(["git", "merge-base", base, head], capture_output=True, text=True)
+        if merge.returncode:
+            self.skipTest("Historical PR objects unavailable")
+        base = merge.stdout.strip()
+        paths = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", base, head], text=True)
+        self.assertEqual(paths.splitlines(), PR_352)
+        plan = json.loads(subprocess.check_output(["git", "show", f"{head}:Magnesium.xctestplan"]))
+        targets = {entry["target"]["name"] for entry in plan["testTargets"]}
+        modules = {name[:-5] for name in targets if name.startswith("Tautulli")}
+        with patch.dict(PACKAGES, Tautulli=modules), patch("select_tests.PLAN", targets):
+            result = select(PR_352, base, head)
+        self.assertFalse(result["platforms"] or result["packages"])
+        self.assertTrue(result["lint"])
+        self.assertNotRegex(result["app"], "Radarr|Sonarr|MagnesiumTests( |$)")
+        self.assertIn("-only-testing:TautulliUITests", result["app"])
+        self.assertIn("-only-testing:TautulliAPITests", result["app"])
+
     def test_tautulli_registration(self):
         # The PR adds this package and registers both targets in the app plan.
         modules = {"TautulliAPI", "TautulliUI"}
-        with patch.dict(PACKAGES, Tautulli=modules), patch("select_tests.PLAN", PLAN | {m + "Tests" for m in modules}):
-            result = select(PR_352)
+        targets = {m + "Tests" for m in modules}
+        project = "  TautulliUI:\n    path: Packages/Tautulli\n      - package: TautulliUI\n"
+        plan = json.dumps({"testTargets": [{"target": {
+            "containerPath": "container:Packages/Tautulli", "identifier": name, "name": name,
+        }} for name in sorted(targets)]})
+        base_plan = '{"testTargets": []}'
+        with patch.dict(PACKAGES, Tautulli=modules), patch("select_tests.PLAN", PLAN | targets):
+            with patch("subprocess.check_output", side_effect=[project, "", plan, base_plan]):
+                result = select(PR_352, "base")
+            with patch("subprocess.check_output", side_effect=[project + "settings: {}\n", ""]):
+                self.assertEqual(select(PR_352, "base"), select(None))
+            with patch("subprocess.check_output", side_effect=[project, "", plan, '{"testTargets": [], "version": 1}']):
+                self.assertEqual(select(PR_352, "base"), select(None))
         self.assertNotIn("build", result)
         self.assertFalse(result["platforms"])
         self.assertTrue(result["lint"])
@@ -78,13 +111,19 @@ class SelectionTests(unittest.TestCase):
         self.assertTrue(select([".swiftlint.yml"])["lint"])
 
     def test_host_files(self):
-        for path in ("Sources/Magnesium/AppView.swift", "config/Package.resolved", "Tests/Future.swift"):
+        for path in ("Sources/Magnesium/AppView.swift", "Tests/Future.swift",
+                     "Tests/MagnesiumTests.swift", "Tests/IntegrationLogoTests.swift"):
             self.assert_targets([path], host=[""])
         for suite in ("FormattersTests", "IntegrationLifecycleTests", "RadarrCalendarJourneyTests"):
             self.assert_targets([f"Tests/{suite}.swift"], host=[suite])
         self.assert_targets(["Tests/RadarrJourneyTransport.swift"], host=JOURNEYS)
         self.assert_targets(["Sources/Magnesium/IntegrationCatalog.swift"], host=WIRING)
         self.assert_targets(["Packages/Lidarr/Sources/LidarrUI/Module.swift"], host=WIRING)
+
+    def test_shared_configuration(self):
+        for path in ("project.yml", "Magnesium.xctestplan", "config/Package.resolved", "config/Debug.xcconfig"):
+            with self.subTest(path=path):
+                self.assertEqual(select([path]), select(None))
 
     def test_ui_only(self):
         self.assert_targets(["Packages/Torrent/Sources/TorrentUI/Settings.swift"], "TorrentUI", host=WIRING)
@@ -131,7 +170,7 @@ class SelectionTests(unittest.TestCase):
             "Packages/Torrent/Sources/TorrentSession/Client.swift",
             "Packages/Torrent/Sources/TorrentManager/Manager.swift",
             "Tests/MagnesiumTests.swift",
-        ], "TorrentSession", "TorrentManager", "TorrentUI", host=WIRING | {"diagnosticsOnlyUseKnownTags()"})
+        ], "TorrentSession", "TorrentManager", "TorrentUI", host=[""])
 
     def test_package_graph_changes(self):
         self.assert_targets(["Packages/Torrent/Package.swift"], *PACKAGES["Torrent"], host=WIRING)

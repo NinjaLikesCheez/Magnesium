@@ -51,8 +51,6 @@ DIAGNOSTICS = "diagnosticsOnlyUseKnownTags()"
 WIRING = {"IntegrationLifecycleTests", LOGO}
 JOURNEYS = {"RadarrJourneyTests", "RadarrCalendarJourneyTests", "RadarrAdministrationJourneyTests"}
 HOST_FILES = {
-    "Tests/IntegrationLogoTests.swift": {LOGO},
-    "Tests/MagnesiumTests.swift": {DIAGNOSTICS},
     "Tests/IntegrationLifecycleTests.swift": {"IntegrationLifecycleTests"},
     "Tests/FormattersTests.swift": {"FormattersTests"},
     "Tests/RadarrJourneyTransport.swift": JOURNEYS,
@@ -82,8 +80,42 @@ def flags(targets):
     return " ".join(f"-only-testing:{target}" for target in sorted(targets))
 
 
-def select(paths):
+def registration_only(paths, base, head="HEAD"):
+    # A new integration can add a local product and its tests without altering
+    # any existing build settings or plan entries. Paths alone cannot prove it.
+    if not base or not {"project.yml", "Magnesium.xctestplan"}.issubset(paths):
+        return False
+    candidates = [p for p in PACKAGES if f"Packages/{p}/Package.swift" in paths]
+    if len(candidates) != 1:
+        return False
+    package = candidates[0]
+
+    def contents(ref, path):
+        return subprocess.check_output(["git", "show", f"{ref}:{path}"], text=True)
+
+    try:
+        project = contents(head, "project.yml")
+        for addition in (f"  {package}UI:\n    path: Packages/{package}\n", f"      - package: {package}UI\n"):
+            if project.count(addition) != 1:
+                return False
+            project = project.replace(addition, "")
+        if project != contents(base, "project.yml"):
+            return False
+        plan = json.loads(contents(head, "Magnesium.xctestplan"))
+        for module in PACKAGES[package]:
+            name = module + "Tests"
+            plan["testTargets"].remove({"target": {
+                "containerPath": f"container:Packages/{package}", "identifier": name, "name": name,
+            }})
+        return plan == json.loads(contents(base, "Magnesium.xctestplan"))
+    except (subprocess.CalledProcessError, KeyError, ValueError):
+        return False
+
+
+def select(paths, base=None, head="HEAD"):
     full = paths is None
+    if paths and {"project.yml", "Magnesium.xctestplan"}.intersection(paths):
+        full = not registration_only(paths, base, head)
     lint = False
     sources, tests, host, standalone = set(), set(), set(), set()
     for path in paths or ():
@@ -102,7 +134,7 @@ def select(paths):
             host.update(WIRING)
             if path.endswith("MagnesiumApp.swift"):
                 host.add(DIAGNOSTICS)
-        elif path.startswith(("Sources/", "Tests/", "config/")):
+        elif path.startswith(("Sources/", "Tests/")):
             host.add("*")
         elif path.startswith("Packages/") and len(file.parts) >= 3:
             _, package, folder, *rest = file.parts
@@ -168,5 +200,5 @@ if __name__ == "__main__":
         # Compare the tested merge tree to its base. Include both sides of moves.
         diff = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", base, "HEAD"])
         paths = diff.decode(errors="surrogateescape").split("\0")[:-1]
-    for key, value in select(paths).items():
+    for key, value in select(paths, base).items():
         print(f"{key}={value if isinstance(value, str) else json.dumps(value)}")
