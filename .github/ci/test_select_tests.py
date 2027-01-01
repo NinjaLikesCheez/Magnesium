@@ -194,6 +194,31 @@ class SelectionTests(unittest.TestCase):
                                          cwd=ROOT, text=True)
         self.assertIn("app=", output.splitlines())
 
+    def test_sonarr_scheme_exercises_platforms(self):
+        self.assert_targets(["Packages/Sonarr/.swiftpm/xcode/xcshareddata/xcschemes/SonarrUI.xcscheme"],
+                            "SonarrAPI", "SonarrUI", standalone=["Sonarr"], platforms=True)
+
+    def test_workflow_gates(self):
+        # Use Ruby's standard YAML parser so job-level conditions cannot be
+        # satisfied by commented-out lines or a condition on an unrelated step.
+        jobs = json.loads(subprocess.check_output([
+            "ruby", "-ryaml", "-rjson", "-e", 'puts JSON.generate(YAML.safe_load(STDIN.read).fetch("jobs"))',
+        ], input=(ROOT / ".github/workflows/ci.yml").read_bytes()))
+        for job, output, condition in (
+            ("lint", "lint", "== 'true'"), ("sonarr-platforms", "platforms", "== 'true'"),
+            ("package-tests", "packages", "!= '[]'"), ("test", "app", "!= ''"),
+        ):
+            with self.subTest(job=job):
+                self.assertEqual(jobs[job]["needs"], "changes")
+                self.assertEqual(jobs[job]["if"], f"needs.changes.outputs.{output} {condition}")
+                self.assertEqual(jobs["changes"]["outputs"][output], "${{ steps.select.outputs." + output + " }}")
+
+    def test_package_smoke_survives_rename(self):
+        with patch.dict(PACKAGES, {"Replacement": {"Replacement"}}, clear=True):
+            result = select([".github/workflows/ci.yml"])
+        self.assertEqual(result["packages"], [{"package": "Replacement", "scheme": "Replacement",
+                                               "flags": "-only-testing:ReplacementTests"}])
+
     def test_workflow_smoke(self):
         path = ".github/workflows/ci.yml"
         workflow = (ROOT / path).read_text()
@@ -207,10 +232,10 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(old=old), patch("subprocess.check_output", return_value=workflow.replace(old, new)):
                 result = select([path], "base")
                 self.assertEqual((result["lint"], result["platforms"]), (lint, platforms))
-                self.assertEqual(result["packages"], [{
-                    "package": "MagnesiumModule", "scheme": "MagnesiumModule",
-                    "flags": "-only-testing:MagnesiumModuleTests",
-                }] if package else [])
+                self.assertEqual(len(result["packages"]), 1 if package else 0)
+                if package:
+                    smoke = result["packages"][0]
+                    self.assertIn(smoke["flags"], {f"-only-testing:{m}Tests" for m in PACKAGES[smoke["package"]]})
                 self.assertIn("-only-testing:MagnesiumTests/IntegrationLifecycleTests", result["app"])
 
     def test_cli_preserves_flags_as_individual_arguments(self):

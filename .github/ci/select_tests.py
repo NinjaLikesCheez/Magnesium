@@ -159,15 +159,16 @@ def select(paths, base=None, head="HEAD"):
         if file.suffix == ".md" or file.name == ".gitignore" or path.startswith("documentation/"):
             continue
         if path == ".github/workflows/ci.yml":
-            checks = workflow_checks(path, base)
+            checks.update(workflow_checks(path, base))
             if "package-tests" in checks:
-                # Exercise the standalone command with one single-target package.
-                tests.add("MagnesiumModule")
-                standalone.add("MagnesiumModule")
+                # Prefer the smallest available package for the standalone smoke run.
+                smoke = min(PACKAGES, key=lambda name: (len(PACKAGES[name]), name))
+                tests.add(min(PACKAGES[smoke]))
+                standalone.add(smoke)
             host.update(WIRING | {DIAGNOSTICS})
             continue
         if path in {".github/ci/select_tests.py", ".github/ci/test_select_tests.py"}:
-            continue  # Validated on Linux, without starting an Apple runner.
+            continue
         lint |= file.suffix == ".swift" or path in {".swift-format", ".swiftlint.yml"}
         if path in {".swift-format", ".swiftlint.yml"}:
             continue
@@ -188,6 +189,8 @@ def select(paths, base=None, head="HEAD"):
                               (package == "Torrent" and target == "TorrentTestSupport")):
                 tests.update(modules)
                 standalone.add(package)
+                if "SonarrUI" in modules and file.suffix == ".xcscheme":
+                    checks.add("sonarr-platforms")
             elif folder == "Sources" and target in modules:
                 sources.add(target)
             elif modules and folder in {"Package.swift", "Package.resolved"}:

@@ -12,7 +12,8 @@ The [factory check](../factory/extensions/check.md) lints a temporary copy, gene
 
 ## Check CI selection without Xcode
 
-Run `python3 -m unittest discover -s .github/ci` from the repository root. Inspect the selected jobs for a committed
+Run `python3 -m unittest discover -s .github/ci` from the repository root with Python 3 and Ruby (standard YAML library).
+Inspect the selected jobs for a committed
 branch with `python3 .github/ci/select_tests.py origin/main`.
 
 When adding an integration, update [the selector](../.github/ci/select_tests.py) and the app test plan together.
