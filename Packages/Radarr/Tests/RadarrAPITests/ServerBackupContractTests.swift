@@ -3,7 +3,7 @@ import Testing
 
 @testable import RadarrAPI
 
-@Suite struct ServerBackupContractTests {
+@Suite(.tags(.radarrRecovery)) struct ServerBackupContractTests {
 	@Test func missingCreatedCommandIsUncertainWithoutReplay() async throws {
 		let spy = Spy(Data(), status: 404)
 		let api = try client(spy)

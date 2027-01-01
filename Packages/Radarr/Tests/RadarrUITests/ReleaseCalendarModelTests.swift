@@ -46,7 +46,7 @@ private actor CalendarTransport: RadarrTransport {
 	}
 }
 
-@Suite @MainActor struct ReleaseCalendarModelTests {
+@Suite(.tags(.radarrCalendar)) @MainActor struct ReleaseCalendarModelTests {
 	private func makeModel(_ transport: CalendarTransport = CalendarTransport()) async throws -> ReleaseCalendar.Model {
 		let session = RadarrSession(installationID: UUID(), store: VaultDouble(), transport: transport)
 		let editor = ConnectionForm.Model(session: session)

@@ -228,7 +228,7 @@ class TorrentManagerTests {
 		#expect(mockClient.refreshCallCount == 1)  // Called after delete
 	}
 
-	@Test("Verify torrents calls session and refreshes")
+	@Test("Verify torrents calls session and refreshes", .tags(.torrentVerify))
 	func verifyTorrentsCallsSessionAndRefreshes() async throws {
 		// Arrange
 		let testTorrents = TestDataFactory.createMultipleTorrents(count: 2)
@@ -244,7 +244,7 @@ class TorrentManagerTests {
 		#expect(mockClient.refreshCallCount == 1)  // Called after verify
 	}
 
-	@Test("Update trackers calls session and refreshes")
+	@Test("Update trackers calls session and refreshes", .tags(.torrentTrackers))
 	func updateTrackersCallsSessionAndRefreshes() async throws {
 		// Arrange
 		let testTorrents = TestDataFactory.createMultipleTorrents(count: 2)
@@ -484,7 +484,7 @@ class TorrentManagerTests {
 		#expect(mockClient.refreshCallCount == 0)  // Refresh not called due to error
 	}
 
-	@Test("Verify handles client errors gracefully")
+	@Test("Verify handles client errors gracefully", .tags(.torrentVerify))
 	func verifyHandlesClientErrorsGracefully() async throws {
 		// Arrange
 		let testTorrents = TestDataFactory.createMultipleTorrents(count: 1)
@@ -500,7 +500,7 @@ class TorrentManagerTests {
 		#expect(mockClient.refreshCallCount == 0)  // Refresh not called due to error
 	}
 
-	@Test("Update trackers handles client errors gracefully")
+	@Test("Update trackers handles client errors gracefully", .tags(.torrentTrackers))
 	func updateTrackersHandlesClientErrorsGracefully() async throws {
 		// Arrange
 		let testTorrents = TestDataFactory.createMultipleTorrents(count: 1)

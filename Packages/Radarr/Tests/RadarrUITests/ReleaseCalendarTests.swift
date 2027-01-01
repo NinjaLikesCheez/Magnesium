@@ -4,7 +4,7 @@ import Testing
 
 @testable import RadarrUI
 
-@Suite struct ReleaseCalendarTests {
+@Suite(.tags(.radarrCalendar)) struct ReleaseCalendarTests {
 	private func events(_ zone: String) throws -> [ReleaseEvent] {
 		var calendar = Calendar(identifier: .gregorian)
 		calendar.timeZone = try #require(TimeZone(identifier: zone))

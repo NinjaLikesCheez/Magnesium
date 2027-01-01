@@ -13,7 +13,7 @@ private func sample(_ id: Int, _ date: String, timed: Bool = true, season: Int =
 		"""
 	return try JSONDecoder().decode(Airing.self, from: Data(json.utf8))
 }
-@Test func dateOnlyMidnightAndMovedEpisodeAcrossPages() throws {
+@Test(.tags(.sonarrSchedule)) func dateOnlyMidnightAndMovedEpisodeAcrossPages() throws {
 	var calendar = Calendar(identifier: .gregorian)
 	calendar.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
 	let start = try Date("2026-03-01T08:00:00Z", strategy: .iso8601)
@@ -39,7 +39,7 @@ private func sample(_ id: Int, _ date: String, timed: Bool = true, season: Int =
 	let occurrences = episodes.count { $0.id == moved.id }
 	#expect(occurrences == 1)
 }
-@MainActor @Test func calendarSettingsArePerInstallation() throws {
+@MainActor @Test(.tags(.sonarrSchedule)) func calendarSettingsArePerInstallation() throws {
 	let suite = UUID().uuidString
 	let defaults = try #require(UserDefaults(suiteName: suite))
 	defer { defaults.removePersistentDomain(forName: suite) }
@@ -56,14 +56,14 @@ private func sample(_ id: Int, _ date: String, timed: Bool = true, season: Int =
 	#expect(restored.settings == model.settings)
 }
 
-@MainActor @Test func exportDocumentContainsOnlySnapshotBytes() throws {
+@MainActor @Test(.tags(.sonarrSchedule)) func exportDocumentContainsOnlySnapshotBytes() throws {
 	let snapshot = Data("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n".utf8)
 	let document = ScheduleDocument(data: snapshot)
 	#expect(document.data == snapshot)
 	#expect(ScheduleDocument.readableContentTypes.first?.preferredFilenameExtension == "ics")
 }
 
-@MainActor @Test func failedFilterChangeNeverMixesSchedules() async throws {
+@MainActor @Test(.tags(.sonarrSchedule)) func failedFilterChangeNeverMixesSchedules() async throws {
 	let now = Date(timeIntervalSince1970: 0)
 	let client = try Client(
 		address: "https://example.invalid", key: { UUID().uuidString },
@@ -90,7 +90,7 @@ private func sample(_ id: Int, _ date: String, timed: Bool = true, season: Int =
 	#expect(model.index.items.isEmpty && model.problem != nil)
 }
 
-@Test func currentEpisodeIsOnAirUntilItsEnd() throws {
+@Test(.tags(.sonarrSchedule)) func currentEpisodeIsOnAirUntilItsEnd() throws {
 	let row = try sample(42, "2026-03-10T00:00:00Z")
 	let start = try #require(row.episode.airtime)
 	#expect(!row.onAir(at: start.addingTimeInterval(-1)))

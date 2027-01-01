@@ -1,0 +1,79 @@
+import unittest
+from unittest.mock import patch
+
+import impact
+import select_tests as ci
+
+STORE = "Packages/MagnesiumModule/Sources/MagnesiumModule/IntegrationStore.swift"
+TEST = "Packages/MagnesiumModule/Tests/MagnesiumModuleTests/MagnesiumModuleTests.swift"
+PREFIX = "MagnesiumModuleTests/MagnesiumModuleTests/"
+ASSERTION = 'store.add("unsupported") == nil'
+VALIDATION = "return !trimmed.isEmpty && installed.contains"
+
+
+class ImpactTests(unittest.TestCase):
+    def replay(self, path, old, new):
+        source = (ci.ROOT / path).read_text()
+        self.assertEqual(source.count(old), 1)
+        changed = source.replace(old, new)
+        with patch("subprocess.check_output", return_value=source.encode()), patch.object(
+            type(ci.ROOT), "read_bytes", autospec=True, side_effect=self.reader(path, changed)
+        ):
+            return ci.select([path], "HEAD")
+
+    def reader(self, path, changed):
+        original = type(ci.ROOT).read_bytes
+        return lambda file: changed.encode() if file == ci.ROOT / path else original(file)
+
+    def test_trial_assertion(self):
+        result = self.replay(TEST, ASSERTION, ASSERTION.replace("==", "!="))
+        self.assertEqual(result["app"], "")
+        self.assertEqual(result["packages"][0]["flags"],
+                         "-only-testing:" + PREFIX + "installationAndRemovalSurviveRelaunch()")
+
+    def test_trial_rename(self):
+        result = self.replay(STORE, VALIDATION, VALIDATION.replace("!", ""))
+        self.assertFalse(result["platforms"] or result["packages"])
+        self.assertCountEqual(result["app"].split(), ["-only-testing:" + name for name in (
+            PREFIX + "duplicateLabelsAndInvalidEditsCannotMakeInstancesAmbiguous()",
+            "RadarrUITests/ModuleTests/previewUpgradePreservesIdentityAndOpensOnlyOnDemand()",
+            "SonarrUITests/restorePreviewAndRemoveOnlySelectedRecord()",
+            "MagnesiumTests/IntegrationLifecycleTests/removalRequiresConfirmationAndFollowsTheInstallationAfterReordering()",
+            "MagnesiumTests/RadarrJourneyTests/readOnlyJourney()",
+        )])
+
+    def test_feature_boundaries(self):
+        index = impact.tagged(ci.ROOT)
+        for stem, category in impact.FILES.items():
+            module = stem.split("/")[0]
+            package = module.removesuffix("UI").removesuffix("API")
+            path = f"Packages/{package}/Sources/{stem}.swift"
+            with self.subTest(path=path):
+                result = ci.select([path], "HEAD")
+                expected = {entry for entry in index[category] if not (
+                    module.endswith("UI") and entry.startswith(package + "APITests/"))}
+                actual = [result["app"]] + [row["flags"] for row in result["packages"]]
+                self.assertCountEqual(" ".join(actual).split(), ["-only-testing:" + e for e in expected])
+                self.assertEqual(result["platforms"], package == "Sonarr")
+
+    def test_torrent_actions_are_independent(self):
+        for action in ("verify", "updateTrackers"):
+            with self.subTest(action=action):
+                result = self.replay(impact.MANAGER, f"client.{action}(torrents)", f"client.{action}([])")
+                flags = result["packages"][0]["flags"].split()
+                self.assertEqual(len(flags), 2)
+                self.assertTrue(all(f"/TorrentManagerTests/{action}" in flag for flag in flags))
+
+    def test_missing_category_falls_back(self):
+        with patch.object(ci, "tagged", return_value=impact.defaultdict(set)):
+            self.assertEqual(self.replay(STORE, VALIDATION, "return installed.contains"), ci.select([STORE]))
+
+    def test_shared_method_and_signature_use_original_plan(self):
+        for path, old in [(STORE, "private func save()"), (STORE, "public func canRename"),
+                          (TEST, "func installationAndRemovalSurviveRelaunch")]:
+            with self.subTest(old=old):
+                self.assertEqual(self.replay(path, old, old + "Changed"), ci.select([path]))
+
+    def test_broad_selection_wins(self):
+        paths = ["Packages/Radarr/Sources/RadarrAPI/ReleaseCalendar.swift", "config/Package.resolved"]
+        self.assertEqual(ci.select(paths, "HEAD"), ci.select(None))

@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, "ci/**"]
   workflow_dispatch:
 
 concurrency:
@@ -35,6 +35,11 @@ jobs:
         with:
           # Include the PR merge commit's first parent (the base being tested).
           fetch-depth: 2
+      - name: Install Swift syntax parser
+        run: |
+          python3 -m venv "$RUNNER_TEMP/selector"
+          "$RUNNER_TEMP/selector/bin/python" -m pip install --only-binary=:all: -r .github/ci/requirements.txt
+          echo "$RUNNER_TEMP/selector/bin" >> "$GITHUB_PATH"
       - name: Check test selection rules
         run: python3 -m unittest discover -s .github/ci
       - name: Select test targets

@@ -9,7 +9,7 @@ import Testing
 	#expect(ModuleDefinition.sonarr.id == "sonarr")
 }
 
-@MainActor @Test func restorePreviewAndRemoveOnlySelectedRecord() throws {
+@MainActor @Test(.tags(.integrationRename)) func restorePreviewAndRemoveOnlySelectedRecord() throws {
 	let suite = UUID().uuidString
 	let defaults = try #require(UserDefaults(suiteName: suite))
 	defer { defaults.removePersistentDomain(forName: suite) }

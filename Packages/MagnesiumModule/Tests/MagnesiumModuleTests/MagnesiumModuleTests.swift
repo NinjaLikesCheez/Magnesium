@@ -60,7 +60,7 @@ struct MagnesiumModuleTests {
 		#expect(launch().selected?.id == third.id)
 	}
 
-	@Test func duplicateLabelsAndInvalidEditsCannotMakeInstancesAmbiguous() throws {
+	@Test(.tags(.integrationRename)) func duplicateLabelsAndInvalidEditsCannotMakeInstancesAmbiguous() throws {
 		defer { defaults.removePersistentDomain(forName: suite) }
 		let store = launch()
 		let first = try #require(store.add("shows"))

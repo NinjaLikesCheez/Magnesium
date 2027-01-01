@@ -12,9 +12,23 @@ The [factory check](../factory/extensions/check.md) lints a temporary copy, gene
 
 ## Check CI selection without Xcode
 
-Run `python3 -m unittest discover -s .github/ci` from the repository root with Python 3 and Ruby (standard YAML library).
-Inspect the selected jobs for a committed
-branch with `python3 .github/ci/select_tests.py origin/main`.
+Use Python 3.12+ in a virtual environment and Ruby (standard YAML library). From the repository root run
+`python3 -m pip install --only-binary=:all: -r .github/ci/requirements.txt`, then
+`python3 -m unittest discover -s .github/ci`. Inspect a committed branch with
+`python3 .github/ci/select_tests.py origin/main`.
+
+### Swift Testing categories
+
+A change inside an existing zero-argument `@Test` can select that test alone. For production code,
+[impact.py](../.github/ci/impact.py) maps reviewed feature files and method bodies to Swift Testing tags.
+Define the same `@Tag` on `Testing.Tag` in each consuming test target and attach `.tags(.featureName)` to
+an entire suite (including parameterized cases) or a zero-argument test. The Linux selector reads these
+attributes and emits ordinary `-only-testing:` identifiers. It does not build a Swift dependency graph.
+
+When adding consumers, update their tags, required targets and selector regressions together. Avoid mapping
+shared files. A helper, signature, unsupported test shape, missing required target or unrecognized boundary
+keeps the existing target-level selection. A broader target always covers narrower filters in a mixed diff.
+Use a manual workflow dispatch for full coverage.
 
 When adding an integration, update [the selector](../.github/ci/select_tests.py) and the app test plan together.
 Add regression cases for its package sources, shared dependencies and hosted tests. Verify that unrelated suites

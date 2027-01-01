@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path, PurePosixPath
 
+from impact import narrow, tagged
+
 # Discover packages that follow the repository's Tests/<Module>Tests layout.
 def test_modules():
     packages = {}
@@ -76,7 +78,8 @@ def downstream(sources):
 
 
 def flags(targets):
-    return " ".join(f"-only-testing:{target}" for target in sorted(targets))
+    return " ".join(f"-only-testing:{target}" for target in sorted(targets)
+                    if not any(target.startswith(parent + "/") for parent in targets))
 
 
 def registration_only(paths, base, head="HEAD"):
@@ -154,6 +157,10 @@ def select(paths, base=None, head="HEAD"):
     lint = False
     checks = set()
     sources, tests, host, standalone = set(), set(), set(), set()
+    precise = set()
+    index = None
+    refine = (base and head == "HEAD" and not full and not any(
+        p.endswith(("Package.swift", ".xctestplan", "project.yml")) for p in paths or ()))
     for path in paths or ():
         file = PurePosixPath(path)
         if file.suffix == ".md" or file.name == ".gitignore" or path.startswith("documentation/"):
@@ -167,9 +174,23 @@ def select(paths, base=None, head="HEAD"):
                 standalone.add(smoke)
             host.update(WIRING | {DIAGNOSTICS})
             continue
-        if path in {".github/ci/select_tests.py", ".github/ci/test_select_tests.py"}:
+        if path in {".github/ci/select_tests.py", ".github/ci/test_select_tests.py", ".github/ci/impact.py",
+                    ".github/ci/test_impact.py", ".github/ci/requirements.txt"}:
             continue
         lint |= file.suffix == ".swift" or path in {".swift-format", ".swiftlint.yml"}
+        if refine and file.suffix == ".swift":
+            try:
+                if index is None:
+                    index = tagged(ROOT)
+                selected = narrow(ROOT, path, base, index)
+            except (ValueError, OSError, subprocess.CalledProcessError) as error:
+                print(f"Using target coverage: {type(error).__name__}", file=sys.stderr)
+                selected = None
+            if selected and all(name.split("/")[0] in PLAN for name in selected):
+                precise.update(selected)
+                if path.startswith("Packages/Sonarr/Sources/"):
+                    checks.add("sonarr-platforms")
+                continue
         if path in {".swift-format", ".swiftlint.yml"}:
             continue
         if path in {"Sources/Magnesium/IntegrationCatalog.swift", "Sources/Magnesium/MagnesiumApp.swift",
@@ -217,15 +238,20 @@ def select(paths, base=None, head="HEAD"):
         host.add("*")
 
     app = {"MagnesiumTests"} if "*" in host else {f"MagnesiumTests/{name}" for name in host}
+    if "*" not in host:
+        app.update(name for name in precise if name.startswith("MagnesiumTests/"))
+    focused_modules = {name.split("/")[0][:-5] for name in precise}
     packages = []
     for package, modules in PACKAGES.items():
         selected = modules if full else modules & tests
-        if not selected:
+        bundles = {module + "Tests" for module in (selected | (modules & focused_modules))}
+        if not bundles:
             continue
         targets = {module + "Tests" for module in selected}
+        targets.update(name for name in precise if name.split("/")[0] in bundles - targets)
         # Batch registered targets into an already necessary host invocation.
         # Standalone test edits don't need to compile the entire app.
-        if app and package not in standalone and targets <= PLAN:
+        if app and package not in standalone and bundles <= PLAN:
             app.update(targets)
         else:
             scheme = package if modules == {package} else f"{package}-Package"
