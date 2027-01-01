@@ -1,0 +1,38 @@
+name: SwiftTestSelection trial
+on:
+  push:
+    branches: [experiment/swift-test-selection]
+    paths: ['spikes/swift-test-selection/**', '.github/workflows/sts-trial.yml']
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            Packages/MagnesiumModule
+            spikes/swift-test-selection
+      - name: Build pinned SwiftTestSelection from source
+        shell: bash
+        run: |
+          set -euo pipefail
+          swift --version
+          cd "$RUNNER_TEMP"
+          revision=82b0796fdd20229ae0f24d12407b92d5247f4337
+          git init -q tool
+          cd tool
+          git fetch -q --depth=1 https://github.com/twodayslate/SwiftTestSelection.git "$revision"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$revision"
+          time env -i HOME="$HOME" PATH="$PATH" TMPDIR="$TMPDIR" swift build --disable-automatic-resolution --jobs 3 --product swift-test-impact
+      - name: Measure selection against two known failures
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/trial-home"
+          env -i HOME="$RUNNER_TEMP/trial-home" PATH="$PATH" TMPDIR="$TMPDIR" GIT_CONFIG_NOSYSTEM=1 \
+            python3 -u spikes/swift-test-selection/trial.py "$RUNNER_TEMP/tool/.build/debug/swift-test-impact"
