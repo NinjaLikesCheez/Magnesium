@@ -121,6 +121,11 @@ private struct ActivitySection: View {
 				} label: {
 					Label("Viewers and Access", systemImage: "person.2.badge.key")
 				}
+				NavigationLink {
+					LibraryBrowserView(client: client, connection: server.connection)
+				} label: {
+					Label("Libraries and Media", systemImage: "books.vertical")
+				}
 			}
 			if let problem = server.storageProblem {
 				ErrorPanelCard(error: problem, primaryButtonTitle: "Retry") { server.restore() }
