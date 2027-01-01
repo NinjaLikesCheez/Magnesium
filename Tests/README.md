@@ -22,7 +22,10 @@ Use Python 3.12+ in a virtual environment and Ruby (standard YAML library). From
 A change inside an existing zero-argument `@Test` can select that test alone. For production code,
 [impact.py](../.github/ci/impact.py) maps reviewed feature files and method bodies to Swift Testing tags.
 Define the same `@Tag` on `Testing.Tag` in each consuming test target and attach `.tags(.featureName)` to
-an entire suite (including parameterized cases) or a zero-argument test. The Linux selector reads these
+an entire suite (including parameterized cases) or a zero-argument test. Multiple tags may share a `.tags(...)`
+trait. Tag the enclosing suite for parameterized tests: a directly tagged parameterized method disables
+narrowing for its category. Keep replay inputs in synthetic fixtures, not exact strings from live sources.
+The Linux selector reads these
 attributes and emits ordinary `-only-testing:` identifiers. It does not build a Swift dependency graph.
 
 When adding consumers, update their tags, required targets and selector regressions together. Avoid mapping

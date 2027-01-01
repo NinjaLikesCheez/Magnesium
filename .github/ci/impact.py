@@ -1,5 +1,5 @@
 """Refine only reviewed Swift boundaries. Return None to keep the target-level plan."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 import re
 import subprocess
@@ -78,16 +78,26 @@ def target(path):
 
 def tagged(root):
     index = defaultdict(set)
+    missing = Counter()
+    category = re.compile(rb"\b(?:" + b"|".join(name.encode() for name in REQUIRED) + rb")\b")
     for folder in [root / "Tests", *(root / "Packages").glob("*/Tests")]:
         for file in folder.rglob("*.swift"):
             data = file.read_bytes()
-            if b".tags(" not in data:
+            if b"tags" not in data or not category.search(data):
                 continue
+            # Count independently of declaration discovery. A parameterized test
+            # or unsupported attribute must not disappear behind a tagged sibling.
+            missing.update(category.findall(data))
             for key, _, attrs in declarations(data):
                 for attr in attrs:
                     if attr.startswith((b"@Test(", b"@Suite(")):
-                        for tag in re.findall(rb"\.tags\(\.(\w+)\)", attr):
-                            index[tag.decode()].add(target(file.relative_to(root)) + "/" + key)
+                        for args in re.findall(rb"\.tags\s*\(([^()]*)\)", attr):
+                            for tag in category.findall(args):
+                                missing[tag] -= 1
+                                index[tag.decode()].add(target(file.relative_to(root)) + "/" + key)
+    for tag, count in missing.items():
+        if count:
+            index.pop(tag.decode(), None)
     return index
 
 

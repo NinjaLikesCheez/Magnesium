@@ -1,4 +1,6 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import impact
@@ -10,10 +12,26 @@ PREFIX = "MagnesiumModuleTests/MagnesiumModuleTests/"
 ASSERTION = 'store.add("unsupported") == nil'
 VALIDATION = "return !trimmed.isEmpty && installed.contains"
 
+# Keep both sides of each mutation independent of the PR's implementation.
+FIXTURES = {
+    TEST: '''@Suite struct MagnesiumModuleTests {
+        @Test func installationAndRemovalSurviveRelaunch() throws { #expect(store.add("unsupported") == nil) }
+        @Test func unrelated() {}
+    }''',
+    STORE: '''class IntegrationStore {
+        private func save() {}
+        public func canRename() -> Bool { return !trimmed.isEmpty && installed.contains(id) }
+    }''',
+    impact.MANAGER: '''class TorrentManager {
+        func verify() async throws { try await client.verify(torrents) }
+        func updateTrackers() async throws { try await client.updateTrackers(torrents) }
+    }''',
+}
+
 
 class ImpactTests(unittest.TestCase):
     def replay(self, path, old, new):
-        source = (ci.ROOT / path).read_text()
+        source = FIXTURES[path]
         self.assertEqual(source.count(old), 1)
         changed = source.replace(old, new)
         with patch("subprocess.check_output", return_value=source.encode()), patch.object(
@@ -24,6 +42,23 @@ class ImpactTests(unittest.TestCase):
     def reader(self, path, changed):
         original = type(ci.ROOT).read_bytes
         return lambda file: changed.encode() if file == ci.ROOT / path else original(file)
+
+    def test_multiple_tags_and_parameterized_sibling(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            tests = root / "Tests"
+            tests.mkdir()
+            file = tests / "Actions.swift"
+            source = '''@Test(.tags(.torrentVerify)) func first() {}
+            @Test(.tags(.torrentVerify, .torrentTrackers)) func second() {}'''
+            file.write_text(source)
+            index = impact.tagged(root)
+            self.assertEqual(index["torrentVerify"], {"MagnesiumTests/first()", "MagnesiumTests/second()"})
+            self.assertEqual(index["torrentTrackers"], {"MagnesiumTests/second()"})
+            file.write_text(source + '\n@Test(.tags(.torrentVerify), arguments: [1]) func third(_ x: Int) {}')
+            index = impact.tagged(root)
+            self.assertFalse(index["torrentVerify"])
+            self.assertTrue(index["torrentTrackers"])
 
     def test_trial_assertion(self):
         result = self.replay(TEST, ASSERTION, ASSERTION.replace("==", "!="))
