@@ -213,7 +213,11 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 
 	// v6 returns the literal {} (sometimes JSON string encoded); v7 returns NoContent.
 	package func testProvider(_ resource: ProviderResource, kind: ProviderKind) async throws {
-		let url = try endpoint(kind.rawValue + "/test", query: [])
+		try await testProviderResource(resource, route: kind.rawValue)
+	}
+
+	func testProviderResource(_ resource: ProviderResource, route: String) async throws {
+		let url = try endpoint(route + "/test", query: [])
 		guard let body = try? JSONEncoder().encode(resource) else { throw RadarrError.validation }
 		_ = try await request(url, accept: "application/json", method: .post,
 			body: body, expectedStatuses: [200, 204], providerReply: .single)
@@ -274,14 +278,14 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 
 	private func request(
 		_ url: URL, accept: String, limit: Int? = nil, method: Method = .get, body: Data? = nil,
-		expectedStatuses: Set<Int>? = nil, providerReply: ProviderReply? = nil
+		contentType: String = "application/json", expectedStatuses: Set<Int>? = nil, providerReply: ProviderReply? = nil
 	) async throws -> Data {
 		let key = try await credential()
 		var request = URLRequest(url: url)
 		request.httpMethod = method.rawValue
 		if let body {
 			request.httpBody = body
-			request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+			request.setValue(contentType, forHTTPHeaderField: "Content-Type")
 		}
 		request.setValue(key, forHTTPHeaderField: "X-Api-Key")
 		request.setValue(accept, forHTTPHeaderField: "Accept")
@@ -350,6 +354,55 @@ public struct RadarrClient: Sendable, CustomStringConvertible {
 		case 400, 422: throw RadarrError.validation
 		default: throw RadarrError.http(http.statusCode)
 		}
+	}
+
+	package func removeProviders(_ ids: Set<Int>, kind: ProviderKind) async throws {
+		guard kind != .notification, !ids.isEmpty, ids.allSatisfy(validID) else { throw RadarrError.validation }
+		let data = try JSONEncoder().encode(["ids": ids.sorted()])
+		_ = try await request(
+			endpoint(kind.rawValue + "/bulk", query: []), accept: "application/json", method: .delete,
+			body: data, expectedStatuses: [200])
+	}
+
+	func adminLogData(_ path: String, limit: Int) async throws -> Data {
+		try await request(endpoint(path, query: []), accept: "text/plain", limit: limit)
+	}
+
+	func adminPost(_ path: String) async throws {
+		let data = try await request(endpoint(path, query: []), accept: "application/json", method: .post)
+		if path.hasPrefix("system/backup/restore/") { try checkRestore(data) }
+	}
+
+	private func checkRestore(_ data: Data) throws {
+		struct Reply: Decodable { let restartRequired: Bool }
+		guard (try? JSONDecoder().decode(Reply.self, from: data))?.restartRequired == true else {
+			throw RadarrWriteError.uncertain
+		}
+	}
+
+	func uploadBackup(_ data: Data) async throws {
+		guard data.starts(with: [80, 75, 3, 4]), data.count <= 128 * 1024 * 1024 else { throw RadarrError.validation }
+		let boundary = UUID().uuidString
+		let disposition = "Content-Disposition: form-data; name=\"file\"; filename=\"backup.zip\""
+		var body = Data("--\(boundary)\r\n\(disposition)\r\nContent-Type: application/zip\r\n\r\n".utf8)
+		body.append(data)
+		body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+		let reply = try await request(
+			endpoint("system/backup/restore/upload", query: []), accept: "application/json", method: .post,
+			body: body, contentType: "multipart/form-data; boundary=\(boundary)")
+		try checkRestore(reply)
+	}
+
+	func downloadBackup(_ path: String) async throws -> Data {
+		let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+		guard parts.count == 4, parts[0].isEmpty, parts[1] == "backup", !parts[2].isEmpty,
+			parts[2].allSatisfy({ $0.isASCII && $0.isLetter }), parts[3].hasSuffix(".zip"),
+			!parts[3].hasPrefix("."), parts[3].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "-_. ".contains($0)) })
+		else { throw RadarrError.invalidURL }
+		let url = root.appending(path: String(path.dropFirst()), directoryHint: .notDirectory)
+		let data = try await request(url, accept: "*/*", limit: 128 * 1024 * 1024)
+		guard data.starts(with: [80, 75, 3, 4]) else { throw RadarrError.invalidResponse }
+		return data
 	}
 
 	private static func checkCancellation(_ error: any Error) throws {

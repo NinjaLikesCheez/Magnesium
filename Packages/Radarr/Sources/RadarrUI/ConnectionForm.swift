@@ -41,6 +41,10 @@ struct ConnectionForm: View {
 					}.padding(.vertical, 6)
 				}.listRowBackground(Color.clear)
 				if model.session.isConfigured {
+					NavigationLink("Administration") {
+						RadarrAdministration(session: model.session, name: name).id(model.session.generation)
+					}
+					.disabled(model.attempt != nil || !canReuse || !model.secret.isEmpty)
 					NavigationLink("Quality Sizes") {
 						QualitySizes(session: model.session, name: name).id(model.session.generation)
 					}

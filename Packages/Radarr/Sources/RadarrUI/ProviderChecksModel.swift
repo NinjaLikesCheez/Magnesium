@@ -4,7 +4,7 @@ import Foundation
 import Observation
 import RadarrAPI
 
-private extension FilterValue {
+extension FilterValue {
 	// Preserve JSON types and compare the actual UTF-8 spelling, including nested keys.
 	func matchesProviderValue(_ other: FilterValue) -> Bool {
 		switch (self, other) {
@@ -19,6 +19,16 @@ private extension FilterValue {
 			}
 		default: return self == other
 		}
+	}
+}
+
+extension ProviderResource {
+	nonisolated func matchesReview(_ other: ProviderResource) -> Bool {
+		self == other && name.utf8.elementsEqual(other.name.utf8)
+			&& self["fields"].matchesProviderValue(other["fields"])
+			&& self["tags"].matchesProviderValue(other["tags"])
+			&& self["implementation"].matchesProviderValue(other["implementation"])
+			&& self["configContract"].matchesProviderValue(other["configContract"])
 	}
 }
 
@@ -70,16 +80,17 @@ extension ProviderChecks {
 
 		var current: Bool { generation == session.generation && activity == session.activityRevision }
 		var visible: [ProviderField] {
-			(original?.fields ?? []).map { ProviderField(row: $0, selection: selection) }
+			(original?.fields ?? []).map { ProviderField(row: $0, selection: selection, notification: kind == .notification) }
 				.filter { $0.shown && (advanced || $0.row["advanced"] != .flag(true)) }
 				.sorted { (Int($0.row["order"].string) ?? 0) < (Int($1.row["order"].string) ?? 0) }
 		}
 		var ready: Bool { current && !busy && (problem == nil || problem == .invalid) }
 		var canTest: Bool {
-			guard ready, let draft, let original,
+			guard ready, session.adminWrite == nil, let draft, let original,
 				draft.fields.allSatisfy({ ProviderField(row: $0, selection: selection).valid }),
 				!edits.values.contains(.replace("********")) else { return false }
 			// Do not forward saved secrets to a newly entered endpoint, proxy or script.
+			if original.id == 0 { return !draft.fields.contains { $0["value"] == .text("********") } }
 			let fields = zip(original.fields, draft.fields)
 			let stored = fields.contains { before, after in
 				let field = ProviderField(row: before, selection: selection)
@@ -104,8 +115,29 @@ extension ProviderChecks {
 
 		func select(_ id: Int?) {
 			guard !busy else { return }
+			begin(rows.first { $0.id == id })
+		}
+
+		func create(from template: ProviderResource) {
+			guard ready, template["id"] == .null || template["id"] == .integer(0) else { return }
+			begin(template)
+			if kind != .notification && !(1...50).contains(Int(template["priority"].string) ?? 0) {
+				draft?["priority"] = .integer(1)
+			}
+			if template["tags"] == .null { draft?["tags"] = .list([]) }
+		}
+
+		func change(_ key: String, _ value: FilterValue) {
+			guard ready, let original, original.supports(key, kind: kind) || key == "name" || key == "tags"
+				|| (key == "priority" && kind != .notification) else { return }
+			draft?[key] = value
+			result = nil
+			problem = nil
+		}
+
+		private func begin(_ item: ProviderResource?) {
 			selection = UUID()
-			original = rows.first { $0.id == id }
+			original = item
 			draft = original
 			advanced = false
 			authorizing = false
@@ -184,11 +216,15 @@ extension ProviderChecks {
 			}
 		}
 
-		func run(_ operation: Operation) async {
-			guard ready, operation == .all || canTest else { return }
+		func run(_ operation: Operation, approved: ProviderResource? = nil) async {
+			guard ready, session.adminWrite == nil, operation == .all || canTest else { return }
+			if let approved, draft?.matchesReview(approved) != true { problem = .stale; return }
+			let owner = UUID()
+			session.adminWrite = owner
+			defer { if session.adminWrite == owner { session.adminWrite = nil } }
 			let reviewed = rows
 			let ticket = token
-			let item = draft
+			let item = approved ?? draft
 			busy = true
 			result = nil
 			problem = nil
@@ -196,11 +232,12 @@ extension ProviderChecks {
 			do {
 				let fresh = try await session.withClient { [kind] in try await $0.providers(kind) }
 				guard ticket == token, generation == session.generation, !Task.isCancelled else { return }
-				guard current, reviewed.elementsEqual(fresh, by: { saved, latest in
-					saved == latest && FilterValue.list(saved.fields).matchesProviderValue(.list(latest.fields))
-				}) else { problem = .stale; return }
+				guard current, session.adminWrite == owner,
+					reviewed.elementsEqual(fresh, by: { $0.matchesReview($1) }) else { problem = .stale; return }
 				let outcome: (String, [FilterValue]) = try await session.withMutation(
-					activity: activity, isCurrent: { self.token == ticket && self.current },
+					activity: activity, isCurrent: {
+						self.token == ticket && self.current && self.session.adminWrite == owner
+					},
 					{ [kind] client in
 					if operation == .all {
 						let results = try await client.testAllProviders(kind)

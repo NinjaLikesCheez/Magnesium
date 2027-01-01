@@ -56,8 +56,15 @@ package struct ProviderResource: Codable, Equatable, Sendable, CustomStringConve
 	}
 	package var name: String { resource["name"]?.string ?? "" }
 	package var fields: [FilterValue] { resource["fields"]?.items ?? [] }
+	package subscript(key: String) -> FilterValue {
+		get { resource[key] ?? .null }
+		set { resource[key] = newValue }
+	}
+
 	package var supportsCategories: Bool {
-		resource["implementation"] == .text("Newznab") && resource["configContract"] == .text("NewznabSettings")
+		let implementation = self["implementation"].string
+		return ["Newznab", "Torznab"].contains(implementation)
+			&& resource["configContract"] == .text(implementation + "Settings")
 			&& fields.contains {
 				$0["name"] == .text("categories") && $0["type"] == .text("select")
 					&& $0["selectOptionsProviderAction"] == .text("newznabCategories")
@@ -99,9 +106,11 @@ extension RadarrClient {
 		struct Reply: Decodable { let options: [FilterValue] }
 		let reply: Reply = try await post("indexer/action/newznabCategories", body: resource, expectedStatus: 200)
 		guard reply.options.allSatisfy({ option in
-			guard case .integer = option["value"] else { return false }
+			guard case .integer(let id) = option["value"], id >= 0, Int32(exactly: id) != nil else { return false }
 			return !option["name"].string.isEmpty
-		}) else { throw RadarrWriteError.uncertain }
+		}), Set(reply.options.map { $0["value"].string }).count == reply.options.count else {
+			throw RadarrWriteError.uncertain
+		}
 		return reply.options
 	}
 }
