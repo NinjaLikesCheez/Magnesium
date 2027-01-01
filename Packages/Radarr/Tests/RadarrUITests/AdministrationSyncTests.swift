@@ -43,7 +43,10 @@ import Testing
 			} else if url.path.hasSuffix("/config/importlist") {
 				body = #"{"id":1,"listSyncLevel":"disabled"}"#
 			} else if url.lastPathComponent == "importlist" {
-				body = #"[{"id":1,"name":"Example","enabled":true,"fields":[]}]"#
+				body = #"""
+					[{"id":1,"name":"Example","enabled":true,"implementation":"Example",
+					"configContract":"ExampleSettings","fields":[]}]
+					"""#
 			}
 			return (Data(body.utf8), try #require(HTTPURLResponse(url: url, statusCode: status,
 				httpVersion: nil, headerFields: nil)))

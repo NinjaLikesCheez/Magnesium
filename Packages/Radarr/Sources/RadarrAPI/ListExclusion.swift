@@ -49,12 +49,6 @@ extension RadarrClient {
 		return rows
 	}
 
-	package func changeExclusions(_ rows: [ListExclusion], removing: Bool) async throws -> Set<Int> {
-		let result = try await exclusionChangeResult(rows, removing: removing)
-		guard let confirmed = result.confirmed else { throw RadarrWriteError.uncertain }
-		return confirmed
-	}
-
 	package struct ExclusionChangeResult: Sendable {
 		package let confirmed: Set<Int>?
 		package let omitted: Set<Int>

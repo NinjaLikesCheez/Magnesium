@@ -196,6 +196,8 @@ private struct Connection: Codable, Sendable, CustomStringConvertible {
 		return Connection(address: address, secret: secret, generation: UUID())
 	}
 
+	/// GET requests only. Even read-only POSTs (such as manual import reprocessing)
+	/// must use withMutation so the restore barrier is checked at dispatch.
 	func withClient<Value: Sendable>(
 		_ operation: @escaping @Sendable (RadarrClient) async throws -> Value
 	) async throws -> Value {

@@ -124,8 +124,9 @@ struct ListServiceTests {
 		let first = #"[{"id":42,"tmdbId":7,"movieTitle":"First","movieYear":2001}]"#
 		let script = Script([("GET /api/v3/exclusions", 200, "[]"), ("POST /api/v3/exclusions/bulk", 200, first),
 			("GET /api/v3/exclusions", 200, first)])
-		let confirmed = try await script.client().changeExclusions([one, two], removing: false)
-		#expect(confirmed == [7])
+		let result = try await script.client().exclusionChangeResult([one, two], removing: false)
+		#expect(result.confirmed == [7])
+		#expect(result.omitted == [8])
 		#expect(await script.writes == 1)
 	}
 
@@ -134,7 +135,7 @@ struct ListServiceTests {
 		let first = #"[{"id":42,"tmdbId":7,"movieTitle":"First","movieYear":2001}]"#
 		let script = Script([("GET /api/v3/exclusions", 200, first)])
 		await #expect(throws: RadarrError.validation) {
-			_ = try await script.client().changeExclusions([row], removing: false)
+			_ = try await script.client().exclusionChangeResult([row], removing: false)
 		}
 		#expect(await script.writes == 0)
 	}

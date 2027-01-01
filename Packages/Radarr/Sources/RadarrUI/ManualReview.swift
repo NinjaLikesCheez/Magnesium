@@ -150,9 +150,10 @@ import RadarrAPI
 		problem = nil
 		defer { busy = false }
 		do {
-			let rows = try await preview.session.withClient { [selected] in
-				try await $0.reprocess(selected, options: options)
-			}
+			let rows = try await preview.session.withMutation(
+				isCurrent: { self.current && self.revision == token },
+				{ [selected] in try await $0.reprocess(selected, options: options) }
+			)
 			guard current, revision == token, !Task.isCancelled else { return }
 			results = rows
 			guard rows.allSatisfy({ $0.rejections?.isEmpty == true && ($0.movieFileId ?? 0) == 0 }) else { return }
@@ -221,9 +222,10 @@ import RadarrAPI
 			_ = try await targets(matching: previous)
 			guard current, token == revision, mode == review.mode, !Task.isCancelled else { return }
 			// The scan contains automatic matches, not Radarr's decision for the edited selection.
-			let rows = try await preview.session.withClient { [selected] in
-				try await $0.reprocess(selected, options: options)
-			}
+			let rows = try await preview.session.withMutation(
+				isCurrent: { self.current && self.revision == token },
+				{ [selected] in try await $0.reprocess(selected, options: options) }
+			)
 			guard token == revision, mode == review.mode, !Task.isCancelled else { return }
 			guard let activity = confirmingActivity, activity == preview.session.activityRevision else {
 				invalidate()
