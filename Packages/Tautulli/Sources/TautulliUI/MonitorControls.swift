@@ -24,8 +24,8 @@ struct MonitorControls: View {
 			Text("Counts only. No background polling or push. Leaving activity clears the snapshot.")
 				.font(.footnote).foregroundStyle(.secondary)
 		}
-		TimelineView(.periodic(from: .now, by: 10)) { context in
-			if let updated = monitor.updated, monitor.count(at: context.date) != nil {
+		TimelineView(.periodic(from: .now, by: 10)) { _ in
+			if let updated = monitor.freshUpdate {
 				LabeledContent("Last refresh") { Text(updated, style: .time) }
 				if let pinned = monitor.pinned {
 					Button("Pinned stream · \(pinned.state)") { select(pinned) }

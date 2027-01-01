@@ -30,6 +30,9 @@ import TautulliAPI
 
 	func pin(_ stream: LiveStream?) { pinned = stream }
 
+	// A periodic timeline's scheduled date can predate the most recent response.
+	var freshUpdate: Date? { count(at: .now) == nil ? nil : updated }
+
 	func count(at date: Date) -> Int? {
 		guard let updated, (0..<60).contains(date.timeIntervalSince(updated)) else { return nil }
 		return total

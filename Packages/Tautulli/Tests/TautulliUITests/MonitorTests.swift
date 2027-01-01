@@ -26,11 +26,22 @@ import Testing
 		#expect(monitor.events.isEmpty)
 	}
 
+	@Test func freshResponseBetweenTimelineTicks() {
+		let monitor = ForegroundMonitor()
+		let tick = Date().addingTimeInterval(-2)
+		monitor.record(.demo, at: Date())
+		#expect(monitor.count(at: tick) == nil)
+		#expect(monitor.freshUpdate != nil)
+		monitor.record(.demo, at: tick.addingTimeInterval(-60))
+		#expect(monitor.freshUpdate == nil)
+	}
+
 	@Test func expirationAndRemoval() throws {
 		let monitor = ForegroundMonitor()
 		let now = Date()
 		monitor.record(.demo, at: now)
-		monitor.pin(try #require(Activity.demo.sessions.first))
+		let stream = try #require(Activity.demo.sessions.first)
+		monitor.pin(stream)
 		#expect(monitor.pinned != nil)
 		#expect(monitor.count(at: now) == 4)
 		#expect(monitor.count(at: now.addingTimeInterval(61)) == nil)
