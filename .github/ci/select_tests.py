@@ -114,12 +114,13 @@ def registration_only(paths, base, head="HEAD"):
 def workflow_checks(path, base):
     # Compare executable job definitions, not the selector gates themselves.
     # A missing section conservatively enables its check.
+    jobs = {"lint", "sonarr-platforms", "package-tests"}
     if not base:
-        return True, True
+        return jobs
     try:
         before = subprocess.check_output(["git", "show", f"{base}:{path}"], text=True)
     except subprocess.CalledProcessError:
-        return True, True
+        return jobs
     after = (ROOT / path).read_text()
 
     def definition(text, section):
@@ -142,8 +143,8 @@ def workflow_checks(path, base):
         return not previous or previous != definition(after, section)
 
     if changed("env"):
-        return True, True
-    return changed("  lint"), changed("  sonarr-platforms")
+        return jobs
+    return {job for job in jobs if changed("  " + job)}
 
 
 def select(paths, base=None, head="HEAD"):
@@ -151,15 +152,18 @@ def select(paths, base=None, head="HEAD"):
     if paths and {"project.yml", "Magnesium.xctestplan"}.intersection(paths):
         full = not registration_only(paths, base, head)
     lint = False
-    platforms = False
+    checks = set()
     sources, tests, host, standalone = set(), set(), set(), set()
     for path in paths or ():
         file = PurePosixPath(path)
         if file.suffix == ".md" or file.name == ".gitignore" or path.startswith("documentation/"):
             continue
         if path == ".github/workflows/ci.yml":
-            check_lint, platforms = workflow_checks(path, base)
-            lint |= check_lint
+            checks = workflow_checks(path, base)
+            if "package-tests" in checks:
+                # Exercise the standalone command with one single-target package.
+                tests.add("MagnesiumModule")
+                standalone.add("MagnesiumModule")
             host.update(WIRING | {DIAGNOSTICS})
             continue
         if path in {".github/ci/select_tests.py", ".github/ci/test_select_tests.py"}:
@@ -167,10 +171,8 @@ def select(paths, base=None, head="HEAD"):
         lint |= file.suffix == ".swift" or path in {".swift-format", ".swiftlint.yml"}
         if path in {".swift-format", ".swiftlint.yml"}:
             continue
-        if path == "Tests/RadarrJourneyTransport.swift":
-            host.update(JOURNEYS)
-        elif path in {"Sources/Magnesium/IntegrationCatalog.swift", "Sources/Magnesium/MagnesiumApp.swift",
-                      "project.yml", "Magnesium.xctestplan"}:
+        if path in {"Sources/Magnesium/IntegrationCatalog.swift", "Sources/Magnesium/MagnesiumApp.swift",
+                    "project.yml", "Magnesium.xctestplan"}:
             host.update(WIRING)
             if path.endswith("MagnesiumApp.swift"):
                 host.add(DIAGNOSTICS)
@@ -228,8 +230,8 @@ def select(paths, base=None, head="HEAD"):
     return {
         "packages": packages,
         "app": flags(app),
-        "lint": full or lint,
-        "platforms": full or platforms or "SonarrUI" in affected,
+        "lint": full or lint or "lint" in checks,
+        "platforms": full or "sonarr-platforms" in checks or "SonarrUI" in affected,
     }
 
 

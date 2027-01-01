@@ -115,7 +115,7 @@ class SelectionTests(unittest.TestCase):
             self.assert_targets([path], host=[""])
         for suite in ("FormattersTests", "IntegrationLifecycleTests", "RadarrCalendarJourneyTests"):
             self.assert_targets([f"Tests/{suite}.swift"], host=[""])
-        self.assert_targets(["Tests/RadarrJourneyTransport.swift"], host=JOURNEYS)
+        self.assert_targets(["Tests/RadarrJourneyTransport.swift"], host=[""])
         self.assert_targets(["Sources/Magnesium/IntegrationCatalog.swift"], host=WIRING)
         self.assert_targets(["Packages/Lidarr/Sources/LidarrUI/Module.swift"], host=WIRING)
 
@@ -197,16 +197,20 @@ class SelectionTests(unittest.TestCase):
     def test_workflow_smoke(self):
         path = ".github/workflows/ci.yml"
         workflow = (ROOT / path).read_text()
-        for old, new, lint, platforms in (
-            ("swiftlint lint", "swiftlint lint --quiet", True, False),
-            ("-scheme SonarrUI", "-scheme Other", False, True),
-            ("latest-stable", "26.1", True, True),
-            ("-scheme Magnesium", "-scheme Other", False, False),
+        for old, new, lint, platforms, package in (
+            ("swiftlint lint", "swiftlint lint --quiet", True, False, False),
+            ("-scheme SonarrUI", "-scheme Other", False, True, False),
+            ("-scheme ${{ matrix.scheme }}", "-scheme Other", False, False, True),
+            ("latest-stable", "26.1", True, True, True),
+            ("-scheme Magnesium", "-scheme Other", False, False, False),
         ):
             with self.subTest(old=old), patch("subprocess.check_output", return_value=workflow.replace(old, new)):
                 result = select([path], "base")
                 self.assertEqual((result["lint"], result["platforms"]), (lint, platforms))
-                self.assertEqual(result["packages"], [])
+                self.assertEqual(result["packages"], [{
+                    "package": "MagnesiumModule", "scheme": "MagnesiumModule",
+                    "flags": "-only-testing:MagnesiumModuleTests",
+                }] if package else [])
                 self.assertIn("-only-testing:MagnesiumTests/IntegrationLifecycleTests", result["app"])
 
     def test_cli_preserves_flags_as_individual_arguments(self):
