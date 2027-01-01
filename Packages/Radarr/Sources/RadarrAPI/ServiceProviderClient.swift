@@ -55,7 +55,10 @@ extension RadarrClient {
 	}
 
 	package func syncProviderRSS() async throws -> ServiceProviderSync {
-		let command: ServiceProviderSync = try await post("command", body: ["name": "RssSync"], expectedStatus: 201)
+		let command: ServiceProviderSync
+		do {
+			command = try await post("command", body: ["name": "RssSync"], expectedStatus: 201)
+		} catch RadarrError.http(404) { throw RadarrWriteError.uncertain }
 		guard validID(command.id), command.name == "RssSync" else { throw RadarrWriteError.uncertain }
 		return command
 	}

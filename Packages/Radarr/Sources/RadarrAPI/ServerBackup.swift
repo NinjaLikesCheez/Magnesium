@@ -9,10 +9,14 @@ package struct ServerBackup: Decodable, Identifiable, Equatable, Sendable, Custo
 	package let time: String
 	package var description: String { "Radarr backup (redacted)" }
 
+	static func validFilename(_ name: some StringProtocol) -> Bool {
+		name.utf8.count <= 255 && name.hasSuffix(".zip") && !name.hasPrefix(".")
+			&& name.allSatisfy { $0.isRadarrPathCharacter || $0 == " " }
+	}
+
 	package var actionable: Bool {
 		guard let name, id > 0, size > 0, !time.isEmpty, ["manual", "scheduled", "update"].contains(type),
-			name.hasSuffix(".zip"), !name.hasPrefix("."), name.utf8.count <= 255,
-			name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "-_. ".contains($0)) })
+			Self.validFilename(name)
 		else { return false }
 		return path == "/backup/\(type)/\(name)"
 	}
@@ -89,8 +93,13 @@ extension RadarrClient {
 	}
 
 	package func createServerBackup() async throws -> ServerBackup.Job {
-		let job: ServerBackup.Job = try await post("command", body: ["name": "Backup"], expectedStatus: 201)
-		return try job.checked()
+		do {
+			let job: ServerBackup.Job = try await post("command", body: ["name": "Backup"], expectedStatus: 201)
+			return try job.checked()
+		} catch RadarrError.http(404) {
+			// The controller can enqueue before it resolves the created command.
+			throw RadarrWriteError.uncertain
+		}
 	}
 
 	package func backupProgress(_ job: ServerBackup.Job) async throws -> ServerBackup.Job {

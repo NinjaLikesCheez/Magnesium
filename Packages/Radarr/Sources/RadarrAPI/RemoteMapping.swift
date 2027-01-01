@@ -35,11 +35,15 @@ package struct RemoteMapping: Codable, Sendable, Identifiable, Equatable, Custom
 			path.rangeOfCharacter(from: .controlCharacters) == nil else { return false }
 		let portable = path.replacingOccurrences(of: "\\", with: "/")
 		let parts = portable.split(separator: "/")
-		guard !parts.isEmpty, !parts.contains("."), !parts.contains("..") else { return false }
-		if portable.hasPrefix("//") { return parts.count >= 2 && !portable.hasPrefix("///") }
+		guard !parts.contains("."), !parts.contains("..") else { return false }
+		if portable.hasPrefix("//") {
+			guard path.hasPrefix("//") || path.hasPrefix(#"\\"#) else { return false }
+			let share = portable.dropFirst(2).split(separator: "/", maxSplits: 2, omittingEmptySubsequences: false)
+			return share.count >= 2 && !share[0].isEmpty && !share[1].isEmpty && share[0] != "?"
+		}
 		if path.hasPrefix("/") { return true }
 		return portable.first?.isASCII == true && portable.first?.isLetter == true
-			&& portable.dropFirst().hasPrefix(":/") && parts.count > 1
+			&& portable.dropFirst().hasPrefix(":/") && !portable.dropFirst().hasPrefix("://")
 	}
 
 	package func hasClient(in hosts: [String]) -> Bool {
@@ -48,14 +52,18 @@ package struct RemoteMapping: Codable, Sendable, Identifiable, Equatable, Custom
 
 	package func conflicts(with rows: [Self]) -> Bool {
 		// Use portable components only for collision checking. Never rewrite a server path on the wire.
-		func prefix(_ path: String) -> String {
-			path.lowercased().split { $0 == "/" || $0 == "\\" }.joined(separator: "/") + "/"
+		func components(_ path: String) -> [Substring] {
+			let portable = path.lowercased().replacingOccurrences(of: "\\", with: "/")
+			let parts = portable.split(separator: "/")
+			if portable.hasPrefix("//") { return ["//"] + parts }
+			if portable.hasPrefix("/") { return ["/"] + parts }
+			return parts
 		}
-		let proposed = prefix(remotePath)
+		let proposed = components(remotePath)
 		return rows.contains { row in
 			guard row.id != id, hasClient(in: [row.host]) else { return false }
-			let existing = prefix(row.remotePath)
-			return existing == "/" || proposed == "/" || proposed.hasPrefix(existing) || existing.hasPrefix(proposed)
+			let existing = components(row.remotePath)
+			return proposed.starts(with: existing) || existing.starts(with: proposed)
 		}
 	}
 }

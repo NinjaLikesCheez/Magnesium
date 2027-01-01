@@ -43,13 +43,19 @@ extension RadarrClient {
 		return rows
 	}
 
-	private func allExclusions() async throws -> [ListExclusion] {
+	package func allExclusions() async throws -> [ListExclusion] {
 		let rows: [ListExclusion] = try await get("exclusions")
 		try validateExclusions(rows)
 		return rows
 	}
 
-	package func changeExclusions(_ rows: [ListExclusion], removing: Bool) async throws -> Set<Int> {
+	package struct ExclusionChangeResult: Sendable {
+		package let confirmed: Set<Int>?
+		package let omitted: Set<Int>
+	}
+
+	package func exclusionChangeResult(_ rows: [ListExclusion], removing: Bool) async throws -> ExclusionChangeResult {
+		var omitted = Set<Int>()
 		let ids = Set(rows.map(\.tmdbId))
 		guard !rows.isEmpty, ids.count == rows.count, rows.allSatisfy(\.valid) else { throw RadarrError.validation }
 		let before = try await allExclusions()
@@ -65,11 +71,21 @@ extension RadarrClient {
 				throw RadarrError.validation
 			}
 			do {
-				let _: [ListExclusion] = try await post("exclusions/bulk", body: rows, expectedStatus: 200)
+				let saved: [ListExclusion] = try await post("exclusions/bulk", body: rows, expectedStatus: 200)
+				// Only a valid subset of this submission identifies omissions. A lost or
+				// contradictory reply leaves absent movies pending, even after readback.
+				if !saved.isEmpty, (try? validateExclusions(saved)) != nil,
+					saved.allSatisfy({ ids.contains($0.tmdbId) }),
+					Set(saved.map(\.id)).isDisjoint(with: before.map(\.id)) {
+					omitted = ids.subtracting(saved.map(\.tmdbId))
+				}
 			} catch is RadarrWriteError { /* Read back the full inventory even after a lost reply. */ }
 		}
-		guard let after = try? await allExclusions() else { throw RadarrWriteError.uncertain }
+		guard let after = try? await allExclusions() else {
+			return ExclusionChangeResult(confirmed: nil, omitted: omitted)
+		}
 		let remaining = Set(after.map(\.tmdbId))
-		return removing ? ids.subtracting(remaining) : ids.intersection(remaining)
+		let confirmed = removing ? ids.subtracting(remaining) : ids.intersection(remaining)
+		return ExclusionChangeResult(confirmed: confirmed, omitted: omitted.subtracting(confirmed))
 	}
 }

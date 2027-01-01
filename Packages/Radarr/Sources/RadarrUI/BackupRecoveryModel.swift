@@ -55,14 +55,20 @@ extension BackupRecovery {
 		var available: Bool { current && !busy && reservation == nil && session?.adminWrite == nil }
 
 		private func release(_ id: UUID) {
-			guard session?.adminWrite == id else { return }
+			guard current, session?.adminWrite == id else { return }
 			reservation = nil
+			session?.finishRestore(id)
 			session?.adminWrite = nil
 		}
 
 		init(session: RadarrSession) {
 			self.session = session
 			generation = session.generation
+			if let id = session.restoreID {
+				reservation = id
+				recovering = true
+				message = "Verify the restore and restart in Radarr before acknowledging recovery."
+			}
 		}
 
 		func refresh() async {
@@ -211,7 +217,8 @@ extension BackupRecovery {
 
 		private func restore(_ id: UUID, operation: @escaping @Sendable (RadarrClient) async throws -> Void) async {
 			do {
-				try await mutate(id, operation)
+				guard let session, current else { return }
+				try await session.withRestore(id, operation)
 				message = "Restore accepted. Restart Radarr to finish applying the backup."
 			} catch is RadarrWriteError {
 				message = "Restore outcome unknown. Check Radarr before trying again. A restart may be needed."
@@ -226,6 +233,7 @@ extension BackupRecovery {
 
 		func reconnect(acknowledging acknowledgement: UUID? = nil) async {
 			guard let session, current, !busy, let id = acknowledgementID, session.adminWrite == id,
+				!recovering || session.canAcknowledgeRestore,
 				acknowledgement == nil || acknowledgement == id else { return }
 			busy = true
 			defer { busy = false }

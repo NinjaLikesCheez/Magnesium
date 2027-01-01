@@ -12,7 +12,8 @@ extension ProviderManagement.Review: Equatable {
 	private var configValue: FilterValue { config.map { .object($0.values) } ?? .null }
 
 	static func == (lhs: Self, rhs: Self) -> Bool {
-		guard lhs.action == rhs.action, lhs.selection == rhs.selection, lhs.bulk.ids == rhs.bulk.ids,
+		guard lhs.action == rhs.action, lhs.syncRevision == rhs.syncRevision,
+			lhs.selection == rhs.selection, lhs.bulk.ids == rhs.bulk.ids,
 			FilterValue.object(lhs.bulk.changes).matchesProviderValue(.object(rhs.bulk.changes)),
 			lhs.targets.elementsEqual(rhs.targets, by: { $0.matchesReview($1) }),
 			lhs.configValue.matchesProviderValue(rhs.configValue) else { return false }

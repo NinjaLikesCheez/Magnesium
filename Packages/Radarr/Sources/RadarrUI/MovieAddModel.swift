@@ -11,6 +11,7 @@ extension RadarrSession {
 		@Observable @MainActor final class Attempt {
 			fileprivate(set) var phase = Addition.submitting
 			fileprivate(set) var confirmation: Confirmation?
+			fileprivate(set) var omitted = false
 		}
 
 		private(set) var attempts: [Int: Attempt] = [:]
@@ -23,8 +24,14 @@ extension RadarrSession {
 			return attempt
 		}
 
-		mutating func markUncertain(_ id: Int, attempt: Attempt) {
+		mutating func releaseOmission(_ id: Int, attempt: Attempt) {
+			guard pending(id) === attempt, attempt.omitted else { return }
+			attempts[id] = nil
+		}
+
+		mutating func markUncertain(_ id: Int, attempt: Attempt, omitted: Bool = false) {
 			guard attempts[id] === attempt else { return }
+			attempt.omitted = omitted
 			attempt.phase = .uncertain
 		}
 
@@ -67,7 +74,8 @@ extension MovieAdd {
 		var folder: RootFolder? { root.flatMap { session.rootFolders.resolve($0) } }
 		private var current: Bool { session.generation == generation && savedID == nil }
 		var canAdd: Bool {
-			settingsReady && !uncertain && !session.hasPendingAddition(movie.id) && session.exclusions[movie.id] == nil
+			session.restoreID == nil && settingsReady && !uncertain
+				&& !session.hasPendingAddition(movie.id) && session.exclusions[movie.id] == nil
 				&& !session.edits.isRemoving(tmdbID: movie.tmdbId)
 		}
 		var settingsReady: Bool {
