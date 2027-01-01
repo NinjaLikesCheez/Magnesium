@@ -111,17 +111,55 @@ def registration_only(paths, base, head="HEAD"):
         return False
 
 
+def workflow_checks(path, base):
+    # Compare executable job definitions, not the selector gates themselves.
+    # A missing section conservatively enables its check.
+    if not base:
+        return True, True
+    try:
+        before = subprocess.check_output(["git", "show", f"{base}:{path}"], text=True)
+    except subprocess.CalledProcessError:
+        return True, True
+    after = (ROOT / path).read_text()
+
+    def definition(text, section):
+        indent = "  " if section == "env" else "    "
+        lines = iter(text.splitlines())
+        if section + ":" not in lines:
+            return []
+        result = []
+        for line in lines:
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            if not line.startswith(indent):
+                break
+            if not line.startswith(("    if:", "    needs:")):
+                result.append(line)
+        return result
+
+    def changed(section):
+        previous = definition(before, section)
+        return not previous or previous != definition(after, section)
+
+    if changed("env"):
+        return True, True
+    return changed("  lint"), changed("  sonarr-platforms")
+
+
 def select(paths, base=None, head="HEAD"):
     full = paths is None
     if paths and {"project.yml", "Magnesium.xctestplan"}.intersection(paths):
         full = not registration_only(paths, base, head)
     lint = False
+    platforms = False
     sources, tests, host, standalone = set(), set(), set(), set()
     for path in paths or ():
         file = PurePosixPath(path)
         if file.suffix == ".md" or file.name == ".gitignore" or path.startswith("documentation/"):
             continue
         if path == ".github/workflows/ci.yml":
+            check_lint, platforms = workflow_checks(path, base)
+            lint |= check_lint
             host.update(WIRING | {DIAGNOSTICS})
             continue
         if path in {".github/ci/select_tests.py", ".github/ci/test_select_tests.py"}:
@@ -191,7 +229,7 @@ def select(paths, base=None, head="HEAD"):
         "packages": packages,
         "app": flags(app),
         "lint": full or lint,
-        "platforms": full or "SonarrUI" in affected,
+        "platforms": full or platforms or "SonarrUI" in affected,
     }
 
 

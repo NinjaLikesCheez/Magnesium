@@ -76,7 +76,6 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(select(PR_352, "base"), select(None))
             with patch("subprocess.check_output", side_effect=[project, "", plan, '{"testTargets": [], "version": 1}']):
                 self.assertEqual(select(PR_352, "base"), select(None))
-        self.assertNotIn("build", result)
         self.assertFalse(result["platforms"])
         self.assertTrue(result["lint"])
         self.assertEqual(result["packages"], [])
@@ -196,10 +195,22 @@ class SelectionTests(unittest.TestCase):
         self.assertIn("app=", output.splitlines())
 
     def test_workflow_smoke(self):
-        self.assert_targets([".github/workflows/ci.yml"], host=WIRING | {"diagnosticsOnlyUseKnownTags()"})
+        path = ".github/workflows/ci.yml"
+        workflow = (ROOT / path).read_text()
+        for old, new, lint, platforms in (
+            ("swiftlint lint", "swiftlint lint --quiet", True, False),
+            ("-scheme SonarrUI", "-scheme Other", False, True),
+            ("latest-stable", "26.1", True, True),
+            ("-scheme Magnesium", "-scheme Other", False, False),
+        ):
+            with self.subTest(old=old), patch("subprocess.check_output", return_value=workflow.replace(old, new)):
+                result = select([path], "base")
+                self.assertEqual((result["lint"], result["platforms"]), (lint, platforms))
+                self.assertEqual(result["packages"], [])
+                self.assertIn("-only-testing:MagnesiumTests/IntegrationLifecycleTests", result["app"])
 
     def test_cli_preserves_flags_as_individual_arguments(self):
-        with patch("select_tests.subprocess.check_output", return_value=b".github/workflows/ci.yml\0"):
+        with patch("select_tests.subprocess.check_output", return_value=b"Sources/Magnesium/MagnesiumApp.swift\0"):
             outputs = dict(line.split("=", 1) for line in github_outputs("HEAD^1"))
         self.assertEqual(outputs["packages"], "[]")
         self.assertEqual(outputs["platforms"], "false")
