@@ -6,6 +6,7 @@ public struct StreamDetail: View {
 	private let client: TautulliClient?
 	private let name: String
 	@State private var update: StreamData?
+	@State private var latestRequest = UUID()
 	@State private var snapshotNote: String?
 
 	public init(stream: LiveStream, client: TautulliClient?, name: String) {
@@ -20,6 +21,11 @@ public struct StreamDetail: View {
 				Text(stream.title).font(.headline)
 				Text("\(stream.viewer) · \(stream.player)")
 				if let snapshotNote { Text(snapshotNote).foregroundStyle(.secondary) }
+				if let client, let key = stream.ratingKey, let number = Int(key), number > 0 {
+					NavigationLink("Compare with a Previous Play") {
+						HistoryView(client: client, name: name, stream: stream)
+					}
+				}
 			}
 			Section("Reported playback") {
 				LabeledContent("Decision", value: update?.decision ?? stream.decision)
@@ -61,9 +67,11 @@ public struct StreamDetail: View {
 
 	@MainActor private func load() async {
 		guard let client else { return }
+		let token = UUID()
+		latestRequest = token
 		do {
 			let result = try await client.streamData(for: stream)
-			guard !Task.isCancelled else { return }
+			guard latestRequest == token, !Task.isCancelled else { return }
 			if let result {
 				update = result
 				snapshotNote = nil
@@ -73,7 +81,7 @@ public struct StreamDetail: View {
 		} catch is CancellationError {
 			return
 		} catch {
-			guard !Task.isCancelled else { return }
+			guard latestRequest == token, !Task.isCancelled else { return }
 			snapshotNote = "Showing the last snapshot. Pull to refresh."
 		}
 	}

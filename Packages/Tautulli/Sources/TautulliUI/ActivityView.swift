@@ -33,6 +33,9 @@ struct ActivityView: View {
 					Text("This Server").tag(false)
 					Text("All Servers").tag(true)
 				}.pickerStyle(.segmented)
+				if combined {
+					CombinedSummary(servers: servers.map { directory.session($0.id) })
+				}
 			}
 			ForEach(servers.filter { combined || $0.id == session.id }) { item in
 				let server = directory.session(item.id)
@@ -54,6 +57,31 @@ struct ActivityView: View {
 	}
 }
 
+private struct CombinedSummary: View {
+	let servers: [ServerSession]
+
+	var body: some View {
+		let live = servers.filter { !$0.isDemo }
+		let current = live.compactMap { $0.feed.stale ? nil : $0.feed.value }
+		let bandwidth = current.compactMap(\.bandwidth)
+		if !live.isEmpty {
+			VStack(alignment: .leading, spacing: 6) {
+				Text("\(current.count) of \(live.count) servers reporting").font(.headline)
+				if !current.isEmpty {
+					Text("\(current.map(\.sessions.count).reduce(0, +)) active streams")
+					if bandwidth.count == current.count {
+						Text("\(bandwidth.map(Double.init).reduce(0, +).formatted()) kbps")
+					}
+				}
+				if current.count < live.count {
+					Text("Partial results · stale or unavailable servers excluded").font(.caption)
+				}
+				if live.count < servers.count { Text("Demo streams excluded").font(.caption) }
+			}
+		}
+	}
+}
+
 private struct ActivitySection: View {
 	let server: ServerSession
 	let name: String
@@ -63,6 +91,13 @@ private struct ActivitySection: View {
 	var body: some View {
 		let feed = server.feed
 		Section {
+			if let client = server.client {
+				NavigationLink {
+					HistoryView(client: client, name: name)
+				} label: {
+					Label("Playback History", systemImage: "clock.arrow.circlepath")
+				}
+			}
 			if let problem = server.storageProblem {
 				ErrorPanelCard(error: problem, primaryButtonTitle: "Retry") { server.restore() }
 			} else if !server.isConfigured {
@@ -80,7 +115,11 @@ private struct ActivitySection: View {
 						Label("No active streams", systemImage: "play.slash").foregroundStyle(.secondary)
 					}
 					ForEach(activity.sessions) { stream in
-						Button { select(stream) } label: { StreamRow(stream: stream) }.buttonStyle(.plain)
+						Button {
+							select(stream)
+						} label: {
+							StreamRow(stream: stream)
+						}.buttonStyle(.plain)
 					}
 				} else if feed.problem == nil {
 					ProgressView("Loading activity")

@@ -18,6 +18,11 @@ struct MagnesiumApp: App {
 			options.attachViewHierarchy = false
 			options.enableLogs = false
 			options.maxBreadcrumbs = 0
+			// Service URLs, viewing searches and proxy headers must not enter automatic HTTP telemetry.
+			options.enableNetworkTracking = false
+			options.enableNetworkBreadcrumbs = false
+			options.enableCaptureFailedRequests = false
+			options.tracePropagationTargets = []
 			#if DEBUG
 				options.tracesSampleRate = 0
 			#else

@@ -59,6 +59,7 @@ public struct StreamData: Decodable, Sendable {
 	public let subtitleDecision: String?
 	public let hardwareDecode: String?
 	public let hardwareEncode: String?
+	public let playbackBitrate: Int?
 	public let comparisons: [Comparison]
 
 	public init(from decoder: Decoder) throws {
@@ -75,6 +76,7 @@ public struct StreamData: Decodable, Sendable {
 		subtitleDecision = Self.label(fields["stream_subtitle_decision"] ?? fields["subtitle_decision"])
 		hardwareDecode = Self.hardware(fields, "decode")
 		hardwareEncode = Self.hardware(fields, "encode")
+		playbackBitrate = fields.integer("stream_bitrate")
 		let keys = [
 			("Container", "container"), ("Bitrate (kbps)", "bitrate"), ("Resolution", "video_resolution"),
 			("Dynamic range", "video_dynamic_range"), ("Video", "video_codec"), ("Audio", "audio_codec"),
@@ -90,8 +92,9 @@ public struct StreamData: Decodable, Sendable {
 
 	private static func hardware(_ fields: StreamFields, _ step: String) -> String? {
 		let key = "transcode_hw_" + step
-		if fields.flag(key) == false { return "No" }
-		return fields[key + "r"] ?? (fields.flag(key) == true ? "Yes" : nil)
+		let flag = fields.flag(String(key.dropLast()) + "ing") ?? fields.flag(key)
+		if flag == false { return "No" }
+		return fields[key + "_title"] ?? (flag == true ? "Yes" : fields[key])
 	}
 
 	private static func label(_ value: String?) -> String? {

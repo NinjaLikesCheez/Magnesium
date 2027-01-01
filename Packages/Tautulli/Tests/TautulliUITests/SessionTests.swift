@@ -9,7 +9,8 @@ import Testing
 @Suite @MainActor
 struct SessionTests {
 	private func example() throws -> Connection {
-		try Connection(address: "https://example.invalid/media", apiKey: String(repeating: "a", count: 32),
+		try Connection(
+			address: "https://example.invalid/media", apiKey: String(repeating: "a", count: 32),
 			headers: ["X-Example": "synthetic"])
 	}
 
@@ -51,7 +52,7 @@ struct SessionTests {
 		let model = ConnectionForm.Model(session: session)
 		#expect(try model.candidate() == value)
 		model.address += "/other"
-		#expect(throws: Problem.invalidConnection) { _ = try model.candidate() }
+		#expect(throws: TautulliError.invalidConnection) { _ = try model.candidate() }
 		model.key = String(repeating: "b", count: 32)
 		let edited = try model.candidate()
 		#expect(edited.headers.isEmpty)
@@ -75,7 +76,7 @@ struct SessionTests {
 		model.beginTest()
 		let retry = try #require(model.attempt)
 		await model.test(retry) { _ in throw TautulliError.rejected }
-		#expect(model.problem == .rejected)
+		#expect(model.problem == .api(.rejected))
 		#expect(model.tested == nil)
 	}
 

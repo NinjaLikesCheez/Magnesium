@@ -49,6 +49,14 @@ import Testing
 		#expect(data.hardwareEncode == nil)
 	}
 
+	@Test func hardwareTitles() throws {
+		let data = try decode(
+			StreamData.self,
+			#"{"transcode_hw_decoding":1,"transcode_hw_decode_title":"VideoToolbox","transcode_hw_encoding":0}"#)
+		#expect(data.hardwareDecode == "VideoToolbox")
+		#expect(data.hardwareEncode == "No")
+	}
+
 	@Test func endingOrReplacedSession() throws {
 		let stream = try #require(Activity.demo.sessions.first)
 		let idle = try decode(Activity.self, #"{"sessions":[]}"#)

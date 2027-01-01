@@ -1,6 +1,6 @@
 import Foundation
 
-public enum TautulliError: Error, Equatable {
+public enum TautulliError: Error, Hashable {
 	case invalidConnection, tls, http(Int), proxy, rejected, malformed, unreachable, plexOffline
 }
 
@@ -86,7 +86,8 @@ public struct TautulliClient: Sendable {
 		guard let base = URL(string: connection.address),
 			var parts = URLComponents(url: base.appending(path: "api/v2"), resolvingAgainstBaseURL: false)
 		else { throw TautulliError.invalidConnection }
-		parts.queryItems = [URLQueryItem(name: "cmd", value: command)] + parameters.map { URLQueryItem(name: $0, value: $1) }
+		let items = parameters.map { URLQueryItem(name: $0, value: $1) }
+		parts.queryItems = [URLQueryItem(name: "cmd", value: command)] + items
 		parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
 		guard let url = parts.url else { throw TautulliError.invalidConnection }
 		var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)

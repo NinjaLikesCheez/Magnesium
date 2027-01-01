@@ -20,7 +20,8 @@ import Testing
 			if url.query == "cmd=server_status" { throw TautulliError.rejected }
 			#expect(url.query == "cmd=get_activity")
 			let body = #"{"response":{"result":"success","data":{"sessions":[]}}}"#
-			return (Data(body.utf8), try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)))
+			let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+			return (Data(body.utf8), response)
 		}
 		let activity = try await client.activity()
 		#expect(activity.sessions.isEmpty)

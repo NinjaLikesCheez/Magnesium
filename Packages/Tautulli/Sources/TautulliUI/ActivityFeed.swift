@@ -46,7 +46,11 @@ final class ActivityFeed {
 			let delay = problem == nil && value?.sessions.isEmpty == false ? 5 : 30
 			let timer = Task<Void, Never> { try? await Task.sleep(for: .seconds(delay)) }
 			sleeper = timer
-			await withTaskCancellationHandler { await timer.value } onCancel: { timer.cancel() }
+			await withTaskCancellationHandler {
+				await timer.value
+			} onCancel: {
+				timer.cancel()
+			}
 			if owner == token { sleeper = nil }
 		}
 	}

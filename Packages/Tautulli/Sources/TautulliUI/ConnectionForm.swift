@@ -128,14 +128,14 @@ extension ConnectionForm {
 		func candidate() throws -> Connection {
 			guard session.generation == generation else { throw Problem.storage }
 			let secret = canReuse && key.isEmpty ? session.connection?.apiKey ?? "" : key
-			guard !secret.isEmpty else { throw Problem.invalidConnection }
+			guard !secret.isEmpty else { throw TautulliError.invalidConnection }
 			var values: [String: String] = [:]
 			if usingSavedHeaders {
 				values = session.connection?.headers ?? [:]
 			} else {
 				var names = Set<String>()
 				for header in headers {
-					guard names.insert(header.name.lowercased()).inserted else { throw Problem.invalidConnection }
+					guard names.insert(header.name.lowercased()).inserted else { throw TautulliError.invalidConnection }
 					values[header.name] = header.value
 				}
 			}
