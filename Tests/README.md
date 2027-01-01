@@ -37,6 +37,17 @@ When adding an integration, update [the selector](../.github/ci/select_tests.py)
 Add regression cases for its package sources, shared dependencies and hosted tests. Verify that unrelated suites
 are absent and that non-registration changes to shared configuration still select full coverage.
 
+### CI build scope and timing
+
+Torrent internals and list edits run in the package with downstream consumers. Module registration,
+resources, preferences and app changes retain hosted coverage. Single-product checks use the product
+scheme where available. The runner temporarily filters the app or Torrent test plan to selected bundles,
+keeps required product dependencies and restores the original plan. It preboots one iPhone simulator.
+
+Compare the actual target graph, boot elapsed time, compiler hit/miss remarks and test-run timestamps
+in the job log. A restored Actions cache is not proof of compiler reuse. Do not upload raw result bundles
+or simulator logs. Never count zero passing tests as evidence of a successful selection.
+
 ## Run a focused test
 
 The repository root has no Swift package manifest. Use an iOS simulator because some SwiftUI APIs are unavailable on macOS. To run the Torrent core model suite from the repository root, use

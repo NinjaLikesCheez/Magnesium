@@ -158,6 +158,7 @@ def select(paths, base=None, head="HEAD"):
     checks = set()
     sources, tests, host, standalone = set(), set(), set(), set()
     precise = set()
+    needs_wiring = False
     index = None
     refine = (base and head == "HEAD" and not full and not any(
         p.endswith(("Package.swift", ".xctestplan", "project.yml")) for p in paths or ()))
@@ -165,17 +166,15 @@ def select(paths, base=None, head="HEAD"):
         file = PurePosixPath(path)
         if file.suffix == ".md" or file.name == ".gitignore" or path.startswith("documentation/"):
             continue
-        if path == ".github/workflows/ci.yml":
-            checks.update(workflow_checks(path, base))
-            if "package-tests" in checks:
-                # Prefer the smallest available package for the standalone smoke run.
-                smoke = min(PACKAGES, key=lambda name: (len(PACKAGES[name]), name))
-                tests.add(min(PACKAGES[smoke]))
-                standalone.add(smoke)
+        if path in {".github/workflows/ci.yml", ".github/ci/xcode_ci.py"}:
+            if path.endswith(".py"):
+                checks.add("package-tests")
+            else:
+                checks.update(workflow_checks(path, base))
             host.update(WIRING | {DIAGNOSTICS})
             continue
         if path in {".github/ci/select_tests.py", ".github/ci/test_select_tests.py", ".github/ci/impact.py",
-                    ".github/ci/test_impact.py", ".github/ci/requirements.txt"}:
+                    ".github/ci/test_impact.py", ".github/ci/test_xcode_ci.py", ".github/ci/requirements.txt"}:
             continue
         lint |= file.suffix == ".swift" or path in {".swift-format", ".swiftlint.yml"}
         if refine and file.suffix == ".swift":
@@ -214,8 +213,15 @@ def select(paths, base=None, head="HEAD"):
                     checks.add("sonarr-platforms")
             elif folder == "Sources" and target in modules:
                 sources.add(target)
+                # Torrent internals have no hosted journey. Keep the UI consumer,
+                # but only require the app for wiring, migration and resources.
+                internal = (package == "Torrent" and file.suffix == ".swift" and file.name != "module.swift"
+                            and (target in {"TorrentCore", "TorrentMapping", "TorrentManager", "TorrentSession"}
+                                 or (target == "TorrentUI" and rest[1:2] == ["TorrentList"])))
+                needs_wiring |= not internal
             elif modules and folder in {"Package.swift", "Package.resolved"}:
                 sources.update(modules)
+                needs_wiring = True
                 # Exercise a package's own lockfile outside the app workspace.
                 if folder == "Package.resolved":
                     standalone.add(package)
@@ -230,8 +236,8 @@ def select(paths, base=None, head="HEAD"):
 
     affected = downstream(sources)
     tests.update(affected)
-    if sources:
-        host.update(WIRING)  # xcodebuild test also builds the app and links its products.
+    if needs_wiring:
+        host.update(WIRING)
     for module in affected:
         host.update(HOST_DEPENDENTS.get(module, ()))
     if full or "Magnesium" in affected or "CommonUI" in sources or "CommonArrUI" in sources:
@@ -241,6 +247,11 @@ def select(paths, base=None, head="HEAD"):
     if "*" not in host:
         app.update(name for name in precise if name.startswith("MagnesiumTests/"))
     focused_modules = {name.split("/")[0][:-5] for name in precise}
+    if "package-tests" in checks:
+        smoke = min(PACKAGES, key=lambda name: (len(PACKAGES[name]), name))
+        if not PACKAGES[smoke] & (focused_modules | tests):
+            tests.add(min(PACKAGES[smoke]))
+        standalone.add(smoke)
     packages = []
     for package, modules in PACKAGES.items():
         selected = modules if full else modules & tests
@@ -255,6 +266,10 @@ def select(paths, base=None, head="HEAD"):
             app.update(targets)
         else:
             scheme = package if modules == {package} else f"{package}-Package"
+            # Single-product SwiftPM schemes avoid unrelated sibling products.
+            # Torrent uses its own explicit plan; graph/lock edits retain the package scheme.
+            if package in {"Common", "Radarr", "Sonarr"} and len(bundles) == 1 and package not in standalone:
+                scheme = next(iter(bundles)).removesuffix("Tests")
             packages.append({"package": package, "scheme": scheme, "flags": flags(targets)})
     return {
         "packages": packages,

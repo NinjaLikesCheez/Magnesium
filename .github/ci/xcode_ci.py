@@ -1,0 +1,129 @@
+"""Run on disposable iPhone CI runners only. Never publish raw simulator or result logs."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+
+def focused_plan(plan, flags):
+    wanted = set()
+    for flag in flags:
+        match = re.fullmatch(r"-only-testing:(\w+)(?:/[^\s]+)?", flag)
+        if not match:
+            raise ValueError("Invalid test selector")
+        wanted.add(match[1])
+    targets = [row for row in plan["testTargets"] if row["target"]["name"] in wanted and row.get("enabled", True)]
+    if not wanted or {row["target"]["name"] for row in targets} != wanted:
+        raise ValueError("Selected bundles missing from test plan")
+    return {**plan, "testTargets": targets}
+
+
+def simulator(devices):
+    candidates = []
+    for runtime, rows in devices.items():
+        if ".iOS-" in runtime:
+            version = tuple(map(int, runtime.split(".iOS-")[1].split("-")))
+            for device in rows:
+                if device["name"] == "iPhone 17" and device["isAvailable"]:
+                    candidates.append((version, device["udid"]))
+    if not candidates:
+        raise RuntimeError("No available iPhone 17")
+    return max(candidates)[1]
+
+
+def timings(node):
+    if isinstance(node, dict):
+        title = str(node.get("title", "")).lower()
+        duration = node.get("duration")
+        if isinstance(duration, (int, float)):
+            for phase in ("boot", "install", "launch", "attach", "test runner"):
+                if phase in title:
+                    yield phase, duration
+                    break
+        for child in node.values():
+            yield from timings(child)
+    elif isinstance(node, list):
+        for child in node:
+            yield from timings(child)
+
+
+def diagnose(result):
+    command = ["xcrun", "xcresulttool", "get"]
+    log = subprocess.run(command + ["log", "--type", "action", "--path", result], capture_output=True)
+    try:
+        phases = list(timings(json.loads(log.stdout)))
+    except ValueError:
+        phases = []
+    print("Longest recorded action phases (seconds):", sorted(phases, key=lambda x: -x[1])[:12])
+    summary = json.loads(subprocess.check_output(command + ["test-results", "summary", "--path", result]))
+    if not summary.get("passedTests"):
+        raise RuntimeError("No passing tests in selected build")
+    print("Passed tests:", summary["passedTests"])
+
+
+def run(device, flags, result):
+    start = time.monotonic()
+    command = ["xcodebuild", "test", *sys.argv[1:], *flags,
+               "-destination", f"platform=iOS Simulator,id={device}", "-parallel-testing-enabled", "NO",
+               "-resultBundlePath", result, "-showBuildTimingSummary", "-enableCodeCoverage", "NO",
+               "COMPILER_INDEX_STORE_ENABLE=NO", "COMPILATION_CACHE_ENABLE_CACHING=YES",
+               "COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES", "CODE_SIGNING_ALLOWED=NO",
+               "CODE_SIGNING_REQUIRED=NO"]
+    hits = misses = compiles = 0
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace") as proc:
+        for line in proc.stdout:
+            print(line, end="")
+            hits += "cache hit" in line.lower()
+            misses += "cache miss" in line.lower()
+            compiles += line.startswith("SwiftCompile normal ")
+            if any(marker in line for marker in ("Test run started.", "Test run with ", "Target dependency graph",
+                                                  "IDETestOperationsObserverDebug", "Build Timing Summary")):
+                print(f"CI elapsed: {time.monotonic() - start:.1f}s", flush=True)
+        status = proc.wait()
+    print(f"SwiftCompile lines={compiles}; compiler cache remarks: hits={hits}, misses={misses}")
+    if status:
+        raise SystemExit(status)
+    diagnose(result)
+
+
+def wait_for_boot(device):
+    start = time.monotonic()
+    subprocess.run(["xcrun", "simctl", "bootstatus", device], stdout=subprocess.DEVNULL,
+                   timeout=240, check=True)
+    print(f"Simulator ready after {time.monotonic() - start:.1f}s", flush=True)
+
+
+def main():
+    flags = os.environ["TEST_FLAGS"].split()
+    if not flags:
+        raise ValueError("Refusing unfiltered test run")
+    plan = Path("Magnesium.xctestplan" if "-project" in sys.argv else "Torrent.xctestplan")
+    original = plan.read_bytes() if plan.exists() else None
+    simctl = ["xcrun", "simctl"]
+    device = simulator(json.loads(subprocess.check_output(simctl + ["list", "devices", "available", "-j"]))["devices"])
+    result = str(Path(os.environ["RUNNER_TEMP"]) / "Focused.xcresult")
+    try:
+        if original is not None:
+            data = json.loads(original)
+            small = focused_plan(data, flags)
+            print(f'Build plan: {len(small["testTargets"])}/{len(data["testTargets"])} bundles')
+            if small != data:
+                plan.write_text(json.dumps(small))
+        # Request boot asynchronously; Xcode waits for this exact device when ready.
+        subprocess.run(simctl + ["boot", device], check=True)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            boot = pool.submit(wait_for_boot, device)
+            run(device, flags, result)
+            boot.result()
+    finally:
+        if original is not None and plan.read_bytes() != original:
+            plan.write_bytes(original)
+        subprocess.run(simctl + ["shutdown", device], check=False)
+
+
+if __name__ == "__main__":
+    main()
