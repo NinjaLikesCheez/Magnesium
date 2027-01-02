@@ -12,7 +12,7 @@ import UIKit
 @testable import SonarrUI
 
 @Suite @MainActor struct RadarrJourneyTests {
-	@Test func readOnlyJourney() async throws {
+	@Test(.tags(.integrationRename)) func readOnlyJourney() async throws {
 		let suite = UUID().uuidString
 		let defaults = try #require(UserDefaults(suiteName: suite))
 		defer { defaults.removePersistentDomain(forName: suite) }

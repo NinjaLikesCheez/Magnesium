@@ -12,13 +12,28 @@ The [factory check](../factory/extensions/check.md) lints a temporary copy, gene
 
 ## Check CI selection without Xcode
 
-Run `python3 -m unittest discover -s .github/ci` from the repository root with Python 3 and Ruby (standard YAML library).
-Inspect the selected jobs for a committed
-branch with `python3 .github/ci/select_tests.py origin/main`.
+Use Python 3.12+ in a virtual environment and Ruby (standard YAML library). From the repository root run
+`python3 -m pip install --only-binary=:all: -r .github/ci/requirements.txt`, then
+`python3 -m unittest discover -s .github/ci`. Inspect a committed branch with
+`python3 .github/ci/select_tests.py origin/main`.
+
+### Swift Testing categories
+
+Map only reviewed feature boundaries in [impact.py](../.github/ci/impact.py). Define the same `@Tag` in
+each consuming target. Apply `.tags(.featureName)` to zero-argument tests or suites; for parameterized
+tests, tag the enclosing suite. Update required targets and synthetic replay fixtures together.
 
 When adding an integration, update [the selector](../.github/ci/select_tests.py) and the app test plan together.
 Add regression cases for its package sources, shared dependencies and hosted tests. Verify that unrelated suites
 are absent and that non-registration changes to shared configuration still select full coverage.
+
+### CI build scope and timing
+
+Use the package scheme, not a library scheme without a test action. For formatters, run from
+`Packages/Common` with `-scheme Common-Package -only-testing:CommonTests/FormattersTests`.
+When moving tests, compile the original host and run the destination tests. Verify changed package locks
+in their own workspaces. Compare Xcode's cacheable-task total and target timings on equivalent jobs;
+overlapping times aren't additive. Keep raw result bundles and simulator logs private.
 
 ## Run a focused test
 
@@ -47,7 +62,7 @@ The [app tests](./) run inside the Magnesium app. For direct runs, configure a d
 xcodegen generate --spec project.yml
 xcodebuild test -project Magnesium.xcodeproj -scheme Magnesium -testPlan Magnesium \
   -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' \
-  -only-testing:MagnesiumTests/FormattersTests
+  -only-testing:MagnesiumTests/IntegrationLifecycleTests
 ```
 
 In Xcode, select the Magnesium scheme and an iPhone simulator. Use ⌘U for the full plan or the Test navigator for individual tests. Open the Report navigator to inspect coverage.

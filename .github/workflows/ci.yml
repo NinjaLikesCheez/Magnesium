@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, "ci/**"]
   workflow_dispatch:
 
 concurrency:
@@ -35,6 +35,11 @@ jobs:
         with:
           # Include the PR merge commit's first parent (the base being tested).
           fetch-depth: 2
+      - name: Install Swift syntax parser
+        run: |
+          python3 -m venv "$RUNNER_TEMP/selector"
+          "$RUNNER_TEMP/selector/bin/python" -m pip install --only-binary=:all: -r .github/ci/requirements.txt
+          echo "$RUNNER_TEMP/selector/bin" >> "$GITHUB_PATH"
       - name: Check test selection rules
         run: python3 -m unittest discover -s .github/ci
       - name: Select test targets
@@ -122,13 +127,15 @@ jobs:
           defaults write com.apple.dt.Xcode IDESkipPackagePluginFingerprintValidatation -bool YES
           defaults write com.apple.dt.Xcode IDESkipMacroFingerprintValidation -bool YES
 
-      - name: Cache DerivedData
+      - name: Restore compiler results and resolved package sources
         uses: actions/cache@v4
         with:
-          path: ~/Library/Developer/Xcode/DerivedData
-          key: deriveddata-pkg-${{ matrix.package }}-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles(format('Packages/{0}/Package.resolved', matrix.package)) }}
+          path: |
+            ~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex
+            ~/Library/Developer/Xcode/DerivedData/*/SourcePackages
+          key: swift-v1-${{ matrix.package }}-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('**/Package.resolved', '**/Package.swift', 'project.yml') }}-${{ hashFiles('Packages/**/*.swift') }}
           restore-keys: |
-            deriveddata-pkg-${{ matrix.package }}-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
+            swift-v1-${{ matrix.package }}-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('**/Package.resolved', '**/Package.swift', 'project.yml') }}-
 
       # Package code is iOS/visionOS-only (SwiftUI APIs like fullScreenCover aren't
       # available on macOS), so this builds against a simulator destination rather than
@@ -138,13 +145,7 @@ jobs:
         env:
           TEST_FLAGS: ${{ matrix.flags }}
         run: |
-          read -r -a flags <<< "$TEST_FLAGS"
-          xcodebuild test \
-            -scheme ${{ matrix.scheme }} \
-            "${flags[@]}" \
-            -destination "platform=iOS Simulator,name=iPhone 17" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO
+          python3 -u "$GITHUB_WORKSPACE/.github/ci/xcode_ci.py" -scheme ${{ matrix.scheme }}
 
   test:
     name: App and affected packages
@@ -173,13 +174,15 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate --spec project.yml
 
-      - name: Cache DerivedData
+      - name: Restore compiler results and resolved package sources
         uses: actions/cache@v4
         with:
-          path: ~/Library/Developer/Xcode/DerivedData
-          key: deriveddata-test-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('**/Package.resolved', 'project.yml') }}
+          path: |
+            ~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex
+            ~/Library/Developer/Xcode/DerivedData/*/SourcePackages
+          key: swift-v1-host-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('**/Package.resolved', '**/Package.swift', 'project.yml') }}-${{ hashFiles('Sources/**/*.swift', 'Tests/**/*.swift', 'Packages/**/*.swift') }}
           restore-keys: |
-            deriveddata-test-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
+            swift-v1-host-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('**/Package.resolved', '**/Package.swift', 'project.yml') }}-
 
       # config/Signing.xcconfig (gitignored, machine-specific) is what normally supplies
       # PRODUCT_BUNDLE_IDENTIFIER for the Magnesium/MagnesiumTests targets — write a
@@ -197,11 +200,5 @@ jobs:
         env:
           TEST_FLAGS: ${{ needs.changes.outputs.app }}
         run: |
-          read -r -a flags <<< "$TEST_FLAGS"
-          xcodebuild test \
-            -project Magnesium.xcodeproj -onlyUsePackageVersionsFromResolvedFile \
-            -scheme Magnesium \
-            "${flags[@]}" \
-            -destination "platform=iOS Simulator,name=iPhone 17" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO
+          python3 -u .github/ci/xcode_ci.py -project Magnesium.xcodeproj \
+            -onlyUsePackageVersionsFromResolvedFile -scheme Magnesium

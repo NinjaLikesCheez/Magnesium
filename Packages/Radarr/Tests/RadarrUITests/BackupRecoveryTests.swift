@@ -72,7 +72,7 @@ private actor BackupSpy: RadarrTransport {
 	}
 }
 
-@Suite @MainActor struct BackupRecoveryTests {
+@Suite(.tags(.radarrRecovery)) @MainActor struct BackupRecoveryTests {
 	private let spy: BackupSpy
 	private let session: RadarrSession
 

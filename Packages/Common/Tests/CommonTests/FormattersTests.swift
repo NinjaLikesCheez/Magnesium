@@ -2,8 +2,6 @@ import Common
 import Foundation
 import Testing
 
-@testable import Magnesium
-
 @Suite("Formatters Tests")
 struct FormattersTests {
 	// MARK: - Byte Count Formatting Tests

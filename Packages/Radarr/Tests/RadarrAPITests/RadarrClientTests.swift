@@ -111,7 +111,7 @@ import Testing
 	}
 }
 
-@Suite struct ReleaseCalendarClientTests {
+@Suite(.tags(.radarrCalendar)) struct ReleaseCalendarClientTests {
 	@Test func usesCivilBoundsAndHeaderOnly() async throws {
 		let spy = Spy(Data(#"[{"id":9,"digitalRelease":"2026-03-08T00:00:00Z","tags":[3]}]"#.utf8))
 		let start = try Date("2026-03-08T08:00:00Z", strategy: .iso8601)

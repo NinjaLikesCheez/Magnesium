@@ -3,7 +3,7 @@ import Testing
 
 @testable import RadarrAPI
 
-@Suite struct AdministrationTests {
+@Suite(.tags(.radarrRecovery)) struct AdministrationTests {
 	@Test(arguments: ["/backup/manual/../x.zip", "//host/backup/manual/x.zip", "/backup/manual/%2F.zip",
 		"/backup/manual/x.zip?key=x", "/backup/manual/x.zip#x", "/backup/manual/x\\y.zip", "/other/manual/x.zip"])
 	func invalidDownloadNeverAuthenticates(_ path: String) async throws {

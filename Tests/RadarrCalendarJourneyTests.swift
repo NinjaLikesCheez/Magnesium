@@ -8,7 +8,7 @@ import UIKit
 @testable import RadarrUI
 
 /// Isolated calendar destination, fixed local clock, synthetic installation. No file picker or network access.
-@Suite @MainActor struct RadarrCalendarJourneyTests {
+@Suite(.tags(.radarrCalendar)) @MainActor struct RadarrCalendarJourneyTests {
 	@Test func releaseCalendar() async throws {
 		let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
 		let window = UIWindow(windowScene: scene)

@@ -8,7 +8,7 @@ import Testing
 @Suite @MainActor struct ModuleTests {
 	private let vault = VaultDouble()
 
-	@Test func previewUpgradePreservesIdentityAndOpensOnlyOnDemand() throws {
+	@Test(.tags(.integrationRename)) func previewUpgradePreservesIdentityAndOpensOnlyOnDemand() throws {
 		let suite = UUID().uuidString
 		let defaults = try #require(UserDefaults(suiteName: suite))
 		defer { defaults.removePersistentDomain(forName: suite) }

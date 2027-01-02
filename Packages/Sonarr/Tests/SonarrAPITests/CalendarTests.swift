@@ -12,7 +12,7 @@ private func calendarClient(_ body: String, check: @escaping @Sendable (URLReque
 			return (Data(body.utf8), response)
 		})
 }
-@Test func agendaDefersToSonarrMonitoringAndSendsBounds() async throws {
+@Test(.tags(.sonarrSchedule)) func agendaDefersToSonarrMonitoringAndSendsBounds() async throws {
 	let start = Date(timeIntervalSince1970: 0)
 	let client = try calendarClient("[]") { request in
 		#expect(request.url?.path == "/proxy/tv/api/v3/calendar")
@@ -25,7 +25,7 @@ private func calendarClient(_ body: String, check: @escaping @Sendable (URLReque
 	}
 	_ = try await client.airings(in: start..<start.addingTimeInterval(86400), filter: ScheduleFilter())
 }
-@Test func privateFeedUsesHeaderAndReturnsOnlyCalendarBytes() async throws {
+@Test(.tags(.sonarrSchedule)) func privateFeedUsesHeaderAndReturnsOnlyCalendarBytes() async throws {
 	let file = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"
 	let client = try calendarClient(file) { request in
 		let secret = request.value(forHTTPHeaderField: "X-Api-Key") ?? ""
@@ -50,7 +50,7 @@ private func calendarClient(_ body: String, check: @escaping @Sendable (URLReque
 	let result = try await client.calendarFile(options)
 	#expect(result == Data(file.utf8))
 }
-@Test func rejectsReflectedCredentialsAndNonCalendarPayloads() async throws {
+@Test(.tags(.sonarrSchedule)) func rejectsReflectedCredentialsAndNonCalendarPayloads() async throws {
 	let secret = UUID().uuidString
 	let client = try Client(
 		address: "https://example.invalid", key: { secret },
