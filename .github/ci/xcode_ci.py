@@ -82,8 +82,41 @@ def verify_selection(tree, flags):
     print(f"Verified {len(requested)} selectors against passing cases")
 
 
+def target_times(node):
+    # Xcode activity sections overlap; report inclusive elapsed times, never their sum.
+    if isinstance(node, dict):
+        match = re.match(r"Build target ['\"]?([\w.-]+)", str(node.get("title", "")), re.I)
+        duration = node.get("duration")
+        if match and isinstance(duration, (int, float)):
+            yield match[1], round(duration, 2)
+            return
+        for child in node.values():
+            yield from target_times(child)
+    elif isinstance(node, list):
+        for child in node:
+            yield from target_times(child)
+
+
+def build_profile(command, result):
+    log = subprocess.run(command + ["log", "--type", "build", "--path", result], capture_output=True)
+    try:
+        targets = sorted(target_times(json.loads(log.stdout)), key=lambda row: -row[1])
+    except ValueError:
+        targets = []
+    if not targets:
+        print("::warning::No build target sections available from xcresult")
+        return
+    print("Target elapsed seconds (overlapping):", targets)
+    if os.getenv("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+            print("### Slowest targets (overlapping)\n\nTarget | Seconds\n---|---:", file=out)
+            for name, duration in targets[:20]:
+                print(f"{name} | {duration}", file=out)
+
+
 def diagnose(result, flags, status):
     command = ["xcrun", "xcresulttool", "get"]
+    build_profile(command, result)
     log = subprocess.run(command + ["log", "--type", "action", "--path", result], capture_output=True)
     if log.returncode:
         print(f"::warning::Action log extraction failed (exit {log.returncode})")
@@ -102,7 +135,7 @@ def diagnose(result, flags, status):
     verify_selection(json.loads(subprocess.check_output(command + ["test-results", "tests", "--path", result])), flags)
 
 
-def run(device, flags, result):
+def run(device, flags, result, pool):
     start = time.monotonic()
     command = ["xcodebuild", "test", *sys.argv[1:], *flags,
                "-destination", f"platform=iOS Simulator,id={device}", "-parallel-testing-enabled", "NO",
@@ -110,25 +143,41 @@ def run(device, flags, result):
                "COMPILER_INDEX_STORE_ENABLE=NO", "COMPILATION_CACHE_ENABLE_CACHING=YES",
                "COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES", "CODE_SIGNING_ALLOWED=NO",
                "CODE_SIGNING_REQUIRED=NO"]
-    hits = misses = compiles = 0
+    compiles = syntax = 0
+    boot = None
+    summary = None
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace") as proc:
         for line in proc.stdout:
             print(line, end="")
-            hits += "cache hit" in line.lower()
-            misses += "cache miss" in line.lower()
-            compiles += line.startswith("SwiftCompile normal ")
+            # Let Xcode initialize first. Do not contend for CPU during its cold start.
+            if boot is None and line.startswith(("Resolve Package Graph", "ComputeTargetDependencyGraph")):
+                print(f"Starting simulator after {time.monotonic() - start:.1f}s", flush=True)
+                boot = pool.submit(wait_for_boot, device)
+            if "cacheable tasks" in line:
+                summary = re.search(r"(\d+) hits / (\d+) cacheable tasks", line)
+            if line.startswith("SwiftCompile normal "):
+                compiles += 1
+                syntax += "from project 'swift-syntax'" in line
             if any(marker in line for marker in ("Test run started.", "Test run with ", "Target dependency graph",
                                                   "IDETestOperationsObserverDebug", "Build Timing Summary")):
                 print(f"CI elapsed: {time.monotonic() - start:.1f}s", flush=True)
         status = proc.wait()
-    print(f"SwiftCompile lines={compiles}; compiler cache remarks: hits={hits}, misses={misses}")
+    print(f"SwiftCompile lines={compiles}; SwiftSyntax source compile lines={syntax}")
+    if summary:
+        print(f"Xcode cacheable tasks: {summary[1]} hits out of {summary[2]}")
+    if boot is not None:
+        boot.result()
     diagnose(result, flags, status)
 
 
 def wait_for_boot(device):
     start = time.monotonic()
-    subprocess.run(["xcrun", "simctl", "bootstatus", device], stdout=subprocess.DEVNULL,
-                   timeout=240, check=True)
+    try:
+        subprocess.run(["xcrun", "simctl", "bootstatus", device, "-b"], stdout=subprocess.DEVNULL,
+                       timeout=240, check=True)
+    except (subprocess.SubprocessError, OSError):
+        print("::warning::Simulator preboot unavailable; Xcode controls destination readiness")
+        return
     print(f"Simulator ready after {time.monotonic() - start:.1f}s", flush=True)
 
 
@@ -148,12 +197,8 @@ def main():
             print(f'Build plan: {len(small["testTargets"])}/{len(data["testTargets"])} bundles')
             if small != data:
                 plan.write_text(json.dumps(small))
-        # Request boot asynchronously; Xcode waits for this exact device when ready.
-        subprocess.run(simctl + ["boot", device], check=True)
         with ThreadPoolExecutor(max_workers=1) as pool:
-            boot = pool.submit(wait_for_boot, device)
-            run(device, flags, result)
-            boot.result()
+            run(device, flags, result, pool)
     finally:
         if original is not None and plan.read_bytes() != original:
             plan.write_bytes(original)

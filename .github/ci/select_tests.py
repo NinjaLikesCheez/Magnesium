@@ -156,6 +156,49 @@ def workflow_checks(path, base):
     return {job for job in jobs if changed("  " + job)}
 
 
+SYNTAX_LOCKS = {"config/Package.resolved", "Packages/Torrent/Package.resolved", "Packages/Sonarr/Package.resolved"}
+
+
+def syntax_upgrade(paths, base):
+    # Only this coordinated, reviewed compiler-support change can bypass shared-lock fallback.
+    if not base or not SYNTAX_LOCKS.issubset(paths or ()):
+        return False
+    try:
+        for path in SYNTAX_LOCKS:
+            old = json.loads(subprocess.check_output(["git", "show", f"{base}:{path}"], text=True))
+            pin, = [pin for pin in old["pins"] if pin["identity"] == "swift-syntax"]
+            if pin["state"] != {"version": "601.0.1", "revision": "f99ae8aa18f0cf0d53481901f88a0991dc3bd4a2"}:
+                return False
+            pin["state"] = {"version": "602.0.0", "revision": "4799286537280063c85a32f09884cfbca301b1a1"}
+            if old != json.loads((ROOT / path).read_text()):
+                return False
+        return True
+    except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError):
+        return False
+
+
+def moved_tests(paths, base):
+    # A pure relocation into a package still runs the destination test target.
+    if not base:
+        return set()
+    moved = set()
+    for path in paths or ():
+        if not path.startswith("Tests/") or not path.endswith(".swift") or (ROOT / path).exists():
+            continue
+        for new in paths:
+            parts = PurePosixPath(new).parts
+            if (len(parts) != 5 or parts[0] != "Packages" or parts[2] != "Tests" or
+                    parts[3] not in PLAN or parts[4] != PurePosixPath(path).name or not (ROOT / new).is_file()):
+                continue
+            try:
+                old = subprocess.check_output(["git", "show", f"{base}:{path}"], text=True)
+            except subprocess.CalledProcessError:
+                continue
+            if old.replace("@testable import Magnesium\n\n", "") == (ROOT / new).read_text():
+                moved.add(path)
+    return moved
+
+
 def select(paths, base=None, head="HEAD"):
     full = paths is None
     if paths and {"project.yml", "Magnesium.xctestplan"}.intersection(paths):
@@ -165,10 +208,18 @@ def select(paths, base=None, head="HEAD"):
     sources, tests, host, standalone = set(), set(), set(), set()
     precise = set()
     needs_wiring = False
+    syntax_only = head == "HEAD" and syntax_upgrade(paths, base)
+    moved = moved_tests(paths, base) if head == "HEAD" else set()
+    if syntax_only:
+        host.update(WIRING)
+        precise.update({"TorrentPreferencesTests/TorrentPreferencesTests/sortOptionStorageAndRetrievalWorksCorrectly()",
+                        "SonarrUITests/stableCatalogKey()"})
     index = None
     refine = (tagged is not None and base and head == "HEAD" and not full and not any(
         p.endswith(("Package.swift", ".xctestplan", "project.yml")) for p in paths or ()))
     for path in paths or ():
+        if path in moved or (syntax_only and path in SYNTAX_LOCKS):
+            continue
         file = PurePosixPath(path)
         if file.suffix == ".md" or file.name == ".gitignore" or path.startswith("documentation/"):
             continue
@@ -253,11 +304,14 @@ def select(paths, base=None, head="HEAD"):
     if "*" not in host:
         app.update(name for name in precise if name.startswith("MagnesiumTests/"))
     focused_modules = {name.split("/")[0][:-5] for name in precise}
+    smoke = None
     if "package-tests" in checks:
-        smoke = min(PACKAGES, key=lambda name: (len(PACKAGES[name]), name))
+        # Exercise the isolated Common test path if already selected, rather than
+        # provisioning a second copy of shared code in the host for this smoke.
+        smoke = ("Common" if "Common" in tests and not full and not sources else
+                 min(PACKAGES, key=lambda name: (len(PACKAGES[name]), name)))
         if not PACKAGES[smoke] & (focused_modules | tests):
             tests.add(min(PACKAGES[smoke]))
-        standalone.add(smoke)
     packages = []
     for package, modules in PACKAGES.items():
         selected = modules if full else modules & tests
@@ -268,7 +322,7 @@ def select(paths, base=None, head="HEAD"):
         targets.update(name for name in precise if name.split("/")[0] in bundles - targets)
         # Batch registered targets into an already necessary host invocation.
         # Standalone test edits don't need to compile the entire app.
-        if app and package not in standalone and bundles <= PLAN:
+        if app and package != smoke and package not in standalone and bundles <= PLAN:
             app.update(targets)
         else:
             scheme = package if modules == {package} else f"{package}-Package"

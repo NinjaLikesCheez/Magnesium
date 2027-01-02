@@ -1,11 +1,55 @@
 import json
 import unittest
+from unittest.mock import patch
+
+import xcode_ci
 
 from select_tests import ROOT, WIRING, select
 from xcode_ci import focused_plan, simulator, timings, verify_selection
 
 
 class BuildTests(unittest.TestCase):
+    def test_isolated_formatter_suite(self):
+        path = "Packages/Common/Tests/CommonTests/FormattersTests.swift"
+        source = (ROOT / path).read_text()
+        self.assertNotIn("import Magnesium", source)
+        result = select([path])
+        self.assertFalse(result["app"])
+        self.assertEqual(result["packages"][0]["scheme"], "Common")
+
+    def test_pure_relocation_keeps_package_coverage_but_modified_deletion_keeps_host(self):
+        paths = ["Tests/FormattersTests.swift", "Packages/Common/Tests/CommonTests/FormattersTests.swift"]
+        source = (ROOT / paths[1]).read_text()
+        with patch("select_tests.tagged", None), patch("subprocess.check_output", return_value=source):
+            self.assertEqual(select(paths, "base"), select([paths[1]]))
+        with patch("select_tests.tagged", None), patch("subprocess.check_output", return_value="removed test"):
+            self.assertIn("-only-testing:MagnesiumTests", select(paths, "base")["app"].split())
+
+    def test_build_timings_exclude_nested_compiler_tasks(self):
+        log = {"subsections": [
+            {"title": "Build target Example of project App", "duration": 3,
+             "subsections": [{"title": "Compile private.swift", "duration": 2}]},
+            {"title": "Build target Other", "duration": 5},
+        ]}
+        self.assertEqual(dict(xcode_ci.target_times(log)), {"Example": 3, "Other": 5})
+
+    def test_only_exact_syntax_transition_is_focused(self):
+        paths = ["config/Package.resolved", "Packages/Torrent/Package.resolved", "Packages/Sonarr/Package.resolved"]
+        old = {"version": "601.0.1", "revision": "f99ae8aa18f0cf0d53481901f88a0991dc3bd4a2"}
+        new = {"version": "602.0.0", "revision": "4799286537280063c85a32f09884cfbca301b1a1"}
+
+        def fixture(state):
+            return json.dumps({"pins": [{"identity": "swift-syntax", "state": state}]})
+
+        with patch("subprocess.check_output", return_value=fixture(old)), \
+                patch("pathlib.Path.read_text", return_value=fixture(new)):
+            result = select(paths, "base")
+            self.assertIn("TorrentPreferencesTests/", result["app"])
+            self.assertFalse(result["platforms"] or result["packages"])
+            self.assertEqual(select(paths[:1], "base"), select(None))
+        with patch("subprocess.check_output", return_value='{"pins": []}'):
+            self.assertEqual(select(paths, "base"), select(paths))
+
     def test_internal_edits_keep_transitive_tests_without_host(self):
         for path, modules in [
             ("TorrentMapping/TorrentMapper.swift", {"TorrentMapping", "TorrentSession", "TorrentManager", "TorrentUI"}),

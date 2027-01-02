@@ -65,7 +65,7 @@ xcodebuild build -project Magnesium.xcodeproj -scheme Magnesium -destination 'ge
 xcodebuild test -project Magnesium.xcodeproj -scheme Magnesium -testPlan Magnesium -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest'
 ```
 
-Append `-only-testing:MagnesiumTests/FormattersTests` for one suite. For package tests use the iOS simulator schemes from [CI](.github/workflows/ci.yml) in each package directory. Some SwiftUI APIs are unavailable to native macOS `swift test`.
+Append `-only-testing:CommonTests/FormattersTests` for one suite. For package tests use the iOS simulator schemes from [CI](.github/workflows/ci.yml) in each package directory. Some SwiftUI APIs are unavailable to native macOS `swift test`.
 
 ### Code Quality
 ```bash

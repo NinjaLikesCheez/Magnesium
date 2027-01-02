@@ -39,6 +39,20 @@ are absent and that non-registration changes to shared configuration still selec
 
 ### CI build scope and timing
 
+Run formatter-only checks from `Packages/Common` with `-scheme Common -only-testing:CommonTests/FormattersTests`.
+The suite uses Common and Foundation, not the app, its catalog, or feature products. Keep UIKit host journeys
+and the live catalog check in the app. A moved test must retain its assertions and run in its destination.
+
+Only the coordinated SwiftSyntax 601.0.1 → 602.0.0 pin change is recognized as a compiler-support migration.
+The app compiles the macro consumers; focused tests exercise the catalog, preferences and Sonarr. Other shared
+lockfile changes retain full selection. Check for MacroSupport in the build log and compare SwiftSyntax source
+compile lines. A matching download alone does not prove that the build used it.
+
+CI starts the simulator during package resolution instead of before Xcode initialization. Compare elapsed times
+from Xcode startup to graph creation and first test against the same job type. The build summary lists inclusive
+target durations; overlapping targets cannot be added to estimate wall time. Use Xcode's cacheable-task total,
+not the number of repeated diagnostic lines. Keep raw logs and simulator data off published artifacts.
+
 Torrent internals and list edits run in the package with downstream consumers. Module registration,
 resources, preferences and app changes retain hosted coverage. Single-product checks use the product
 scheme where available. The runner temporarily filters the app or Torrent test plan to selected bundles,
@@ -75,7 +89,7 @@ The [app tests](./) run inside the Magnesium app. For direct runs, configure a d
 xcodegen generate --spec project.yml
 xcodebuild test -project Magnesium.xcodeproj -scheme Magnesium -testPlan Magnesium \
   -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' \
-  -only-testing:MagnesiumTests/FormattersTests
+  -only-testing:MagnesiumTests/IntegrationLifecycleTests
 ```
 
 In Xcode, select the Magnesium scheme and an iPhone simulator. Use ⌘U for the full plan or the Test navigator for individual tests. Open the Report navigator to inspect coverage.
