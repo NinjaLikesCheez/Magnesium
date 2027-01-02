@@ -39,78 +39,214 @@ DEPENDENTS = {
 }
 
 
-def select(paths):
+ROOT = Path(__file__).resolve().parents[2]
+PLAN = {
+    entry["target"]["name"]
+    for entry in json.loads((ROOT / "Magnesium.xctestplan").read_text())["testTargets"]
+    if entry.get("enabled", True) and "selectedTests" not in entry and "skippedTests" not in entry
+}
+
+LOGO = "bundledIntegrationLogosRenderInBothAppearances()"
+DIAGNOSTICS = "diagnosticsOnlyUseKnownTags()"
+WIRING = {"IntegrationLifecycleTests", LOGO}
+JOURNEYS = {"RadarrJourneyTests", "RadarrCalendarJourneyTests", "RadarrAdministrationJourneyTests"}
+HOST_DEPENDENTS = {
+    "RadarrUI": JOURNEYS,
+    "SonarrUI": {"RadarrJourneyTests"},  # The journey switches from Radarr to Sonarr.
+}
+APP_PROJECT = (ROOT / "project.yml").read_text().splitlines()
+
+
+def downstream(sources):
+    edges = DEPENDENTS.copy()
+    # API changes also affect the matching UI integration.
+    for package, modules in PACKAGES.items():
+        ui = package + "UI"
+        if ui in modules and package + "API" in modules:
+            edges[package + "API"] = {ui}
+            for shared in ("MagnesiumModule", "CommonUI"):
+                edges[shared] = edges[shared] | {ui}
+    affected = set()
+    pending = sources.copy()
+    while pending:
+        module = pending.pop()
+        affected.add(module)
+        pending.update(edges.get(module, set()) - affected)
+    return affected
+
+
+def flags(targets):
+    return " ".join(f"-only-testing:{target}" for target in sorted(targets))
+
+
+def registration_only(paths, base, head="HEAD"):
+    # A new integration can add a local product and its tests without altering
+    # any existing build settings or plan entries. Paths alone cannot prove it.
+    if not base or not {"project.yml", "Magnesium.xctestplan"}.issubset(paths):
+        return False
+    candidates = [p for p in PACKAGES if f"Packages/{p}/Package.swift" in paths]
+    if len(candidates) != 1:
+        return False
+    package = candidates[0]
+
+    def contents(ref, path):
+        return subprocess.check_output(["git", "show", f"{ref}:{path}"], text=True)
+
+    try:
+        project = contents(head, "project.yml")
+        for addition in (f"  {package}UI:\n    path: Packages/{package}\n", f"      - package: {package}UI\n"):
+            if project.count(addition) != 1:
+                return False
+            project = project.replace(addition, "")
+        if project != contents(base, "project.yml"):
+            return False
+        plan = json.loads(contents(head, "Magnesium.xctestplan"))
+        for module in PACKAGES[package]:
+            name = module + "Tests"
+            plan["testTargets"].remove({"target": {
+                "containerPath": f"container:Packages/{package}", "identifier": name, "name": name,
+            }})
+        return plan == json.loads(contents(base, "Magnesium.xctestplan"))
+    except (subprocess.CalledProcessError, KeyError, ValueError):
+        return False
+
+
+def workflow_checks(path, base):
+    # Compare executable job definitions, not the selector gates themselves.
+    # A missing section conservatively enables its check.
+    jobs = {"lint", "sonarr-platforms", "package-tests"}
+    if not base:
+        return jobs
+    try:
+        before = subprocess.check_output(["git", "show", f"{base}:{path}"], text=True)
+    except subprocess.CalledProcessError:
+        return jobs
+    after = (ROOT / path).read_text()
+
+    def definition(text, section):
+        indent = "  " if section == "env" else "    "
+        lines = iter(text.splitlines())
+        if section + ":" not in lines:
+            return []
+        result = []
+        for line in lines:
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            if not line.startswith(indent):
+                break
+            if not line.startswith(("    if:", "    needs:")):
+                result.append(line)
+        return result
+
+    def changed(section):
+        previous = definition(before, section)
+        return not previous or previous != definition(after, section)
+
+    if changed("env"):
+        return jobs
+    return {job for job in jobs if changed("  " + job)}
+
+
+def select(paths, base=None, head="HEAD"):
     full = paths is None
-    build = False
-    sources = set()
-    tests = set()
+    if paths and {"project.yml", "Magnesium.xctestplan"}.intersection(paths):
+        full = not registration_only(paths, base, head)
+    lint = False
+    checks = set()
+    sources, tests, host, standalone = set(), set(), set(), set()
     for path in paths or ():
         file = PurePosixPath(path)
-        if path == ".github/workflows/ci.yml" or path.startswith(".github/ci/"):
-            full = True
-        elif file.suffix == ".md" or file.name == ".gitignore":
+        if file.suffix == ".md" or file.name == ".gitignore" or path.startswith("documentation/"):
             continue
-        elif path.startswith("Tests/") or path == "Magnesium.xctestplan":
-            tests.add("Magnesium")
-        elif path.startswith(("Sources/", "config/")) or path == "project.yml":
-            build = True
-            tests.add("Magnesium")
-        elif path.startswith("Packages/"):
-            if len(file.parts) < 3:
-                full = True
-                continue
+        if path == ".github/workflows/ci.yml":
+            checks.update(workflow_checks(path, base))
+            if "package-tests" in checks:
+                # Prefer the smallest available package for the standalone smoke run.
+                smoke = min(PACKAGES, key=lambda name: (len(PACKAGES[name]), name))
+                tests.add(min(PACKAGES[smoke]))
+                standalone.add(smoke)
+            host.update(WIRING | {DIAGNOSTICS})
+            continue
+        if path in {".github/ci/select_tests.py", ".github/ci/test_select_tests.py"}:
+            continue
+        lint |= file.suffix == ".swift" or path in {".swift-format", ".swiftlint.yml"}
+        if path in {".swift-format", ".swiftlint.yml"}:
+            continue
+        if path in {"Sources/Magnesium/IntegrationCatalog.swift", "Sources/Magnesium/MagnesiumApp.swift",
+                    "project.yml", "Magnesium.xctestplan"}:
+            host.update(WIRING)
+            if path.endswith("MagnesiumApp.swift"):
+                host.add(DIAGNOSTICS)
+        elif path.startswith(("Sources/", "Tests/")):
+            host.add("*")
+        elif path.startswith("Packages/") and len(file.parts) >= 3:
             _, package, folder, *rest = file.parts
             modules = PACKAGES.get(package, set())
             target = rest[0] if rest else ""
-            if folder == "Tests":
-                # Changing a test doesn't change its subject or any consumers.
-                module = target.removesuffix("Tests")
-                tests.update({module} if module in modules else modules)
-                continue
-            if folder == ".swiftpm" or file.suffix == ".xctestplan" or target == "TorrentTestSupport":
+            if folder == "Tests" and target.endswith("Tests") and target[:-5] in modules:
+                tests.add(target[:-5])
+            elif modules and (folder == ".swiftpm" or file.suffix == ".xctestplan" or
+                              (package == "Torrent" and target == "TorrentTestSupport")):
                 tests.update(modules)
-                continue
-
-            build = True
-            if folder == "Sources" and target in modules:
+                standalone.add(package)
+                if "SonarrUI" in modules and file.suffix == ".xcscheme":
+                    checks.add("sonarr-platforms")
+            elif folder == "Sources" and target in modules:
                 sources.add(target)
-            else:
-                # Manifests, locks, generators and unmapped sources.
+            elif modules and folder in {"Package.swift", "Package.resolved"}:
                 sources.update(modules)
-            # The hosted logo test renders each integration's packaged artwork.
-            if not modules or folder == "Package.swift" or (
-                target.endswith("UI") and (file.name.lower() == "module.swift" or "Resources" in rest)
-            ):
-                tests.add("Magnesium")
+                # Exercise a package's own lockfile outside the app workspace.
+                if folder == "Package.resolved":
+                    standalone.add(package)
+            elif (not modules and folder == "Sources" and target and
+                  f"    path: Packages/{package}" in APP_PROJECT and
+                  (ROOT / "Packages" / package / "Sources" / target).is_dir()):
+                host.update(WIRING)  # App-linked sources without test bundles.
+            else:
+                full = True
+        else:
+            full = True
 
-    affected = set()
-    while sources:
-        module = sources.pop()
-        affected.add(module)
-        sources.update(DEPENDENTS.get(module, set()) - affected)
+    affected = downstream(sources)
     tests.update(affected)
+    if sources:
+        host.update(WIRING)  # xcodebuild test also builds the app and links its products.
+    for module in affected:
+        host.update(HOST_DEPENDENTS.get(module, ()))
+    if full or "Magnesium" in affected or "CommonUI" in sources or "CommonArrUI" in sources:
+        host.add("*")
 
+    app = {"MagnesiumTests"} if "*" in host else {f"MagnesiumTests/{name}" for name in host}
     packages = []
     for package, modules in PACKAGES.items():
-        selected = modules & tests
-        if full or selected:
-            umbrella = modules != {package}
-            scheme = f"{package}-Package" if umbrella else package
-            flags = "" if full else " ".join(f"-only-testing:{m}Tests" for m in sorted(selected))
-            packages.append({"package": package, "scheme": scheme, "flags": flags})
+        selected = modules if full else modules & tests
+        if not selected:
+            continue
+        targets = {module + "Tests" for module in selected}
+        # Batch registered targets into an already necessary host invocation.
+        # Standalone test edits don't need to compile the entire app.
+        if app and package not in standalone and targets <= PLAN:
+            app.update(targets)
+        else:
+            scheme = package if modules == {package} else f"{package}-Package"
+            packages.append({"package": package, "scheme": scheme, "flags": flags(targets)})
     return {
         "packages": packages,
-        "app": full or "Magnesium" in tests,
-        "build": full or build,
+        "app": flags(app),
+        "lint": full or lint or "lint" in checks,
+        "platforms": full or "sonarr-platforms" in checks or "SonarrUI" in affected,
     }
 
 
-if __name__ == "__main__":
-    base = sys.argv[1]
+def github_outputs(base):
     paths = None
     if base:
         # Compare the tested merge tree to its base. Include both sides of moves.
         diff = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", base, "HEAD"])
         paths = diff.decode(errors="surrogateescape").split("\0")[:-1]
-    for key, value in select(paths).items():
-        print(f"{key}={json.dumps(value)}")
+    for key, value in select(paths, base).items():
+        yield f"{key}={value if isinstance(value, str) else json.dumps(value)}"
+
+
+if __name__ == "__main__":
+    print(*github_outputs(sys.argv[1]), sep="\n")
