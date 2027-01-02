@@ -5,7 +5,7 @@ from unittest.mock import patch
 import xcode_ci
 
 from select_tests import ROOT, WIRING, select
-from xcode_ci import focused_plan, simulator, timings, verify_selection
+from xcode_ci import focused_plan, simulator, verify_selection
 
 
 class BuildTests(unittest.TestCase):
@@ -15,13 +15,18 @@ class BuildTests(unittest.TestCase):
         self.assertNotIn("import Magnesium", source)
         result = select([path])
         self.assertFalse(result["app"])
-        self.assertEqual(result["packages"][0]["scheme"], "Common")
+        self.assertEqual(result["packages"][0]["scheme"], "Common-Package")
 
     def test_pure_relocation_keeps_package_coverage_but_modified_deletion_keeps_host(self):
         paths = ["Tests/FormattersTests.swift", "Packages/Common/Tests/CommonTests/FormattersTests.swift"]
         source = (ROOT / paths[1]).read_text()
-        with patch("select_tests.tagged", None), patch("subprocess.check_output", return_value=source):
-            self.assertEqual(select(paths, "base"), select([paths[1]]))
+        original = source.replace('@Suite("Formatters Tests")', '@testable import Magnesium\n\n@Suite("Formatters Tests")')
+        self.assertIn("@testable import Magnesium", original)
+        with patch("select_tests.tagged", None), patch("subprocess.check_output", return_value=original):
+            result = select(paths, "base")
+            self.assertIn("-only-testing:CommonTests", result["app"].split())
+            self.assertIn("-only-testing:MagnesiumTests/IntegrationLifecycleTests", result["app"].split())
+            self.assertNotIn("-only-testing:MagnesiumTests", result["app"].split())
         with patch("select_tests.tagged", None), patch("subprocess.check_output", return_value="removed test"):
             self.assertIn("-only-testing:MagnesiumTests", select(paths, "base")["app"].split())
 
@@ -33,22 +38,30 @@ class BuildTests(unittest.TestCase):
         ]}
         self.assertEqual(dict(xcode_ci.target_times(log)), {"Example": 3, "Other": 5})
 
-    def test_only_exact_syntax_transition_is_focused(self):
+    def test_coordinated_syntax_only_upgrade(self):
         paths = ["config/Package.resolved", "Packages/Torrent/Package.resolved", "Packages/Sonarr/Package.resolved"]
-        old = {"version": "601.0.1", "revision": "f99ae8aa18f0cf0d53481901f88a0991dc3bd4a2"}
-        new = {"version": "602.0.0", "revision": "4799286537280063c85a32f09884cfbca301b1a1"}
+        old = {"version": "601.0.1", "revision": "a" * 40}
+        new = {"version": "602.0.0", "revision": "b" * 40}
 
         def fixture(state):
-            return json.dumps({"pins": [{"identity": "swift-syntax", "state": state}]})
+            return json.dumps({"pins": [{"identity": "swift-syntax", "state": state,
+                                         "location": "https://github.com/swiftlang/swift-syntax"}]})
 
         with patch("subprocess.check_output", return_value=fixture(old)), \
                 patch("pathlib.Path.read_text", return_value=fixture(new)):
             result = select(paths, "base")
-            self.assertIn("TorrentPreferencesTests/", result["app"])
-            self.assertFalse(result["platforms"] or result["packages"])
+            packages = {row["package"]: row["flags"] for row in result["packages"]}
+            self.assertEqual(set(packages), {"Sonarr", "Torrent"})
+            self.assertIn("-only-testing:TorrentPreferencesTests", packages["Torrent"].split())
+            self.assertIn("SonarrUITests/", packages["Sonarr"])
+            self.assertTrue(result["platforms"])
+            self.assertIn("MagnesiumTests/IntegrationLifecycleTests", result["app"])
             self.assertEqual(select(paths[:1], "base"), select(None))
-        with patch("subprocess.check_output", return_value='{"pins": []}'):
-            self.assertEqual(select(paths, "base"), select(paths))
+        for invalid in [fixture(old), '{"pins": []}', fixture(new).replace('swiftlang', 'unexpected'),
+                        json.dumps({**json.loads(fixture(new)), "other": 1})]:
+            with patch("subprocess.check_output", return_value=fixture(old)), \
+                    patch("pathlib.Path.read_text", return_value=invalid):
+                self.assertEqual(select(paths, "base"), select(paths))
 
     def test_internal_edits_keep_transitive_tests_without_host(self):
         for path, modules in [
@@ -66,9 +79,10 @@ class BuildTests(unittest.TestCase):
                 for name in WIRING:
                     self.assertIn("MagnesiumTests/" + name, mixed["app"])
 
-    def test_single_product_scheme(self):
-        result = select(["Packages/Radarr/Tests/RadarrAPITests/Example.swift"])
-        self.assertEqual(result["packages"][0]["scheme"], "RadarrAPI")
+    def test_library_schemes_do_not_guarantee_a_test_action(self):
+        for package in ("Radarr", "Sonarr"):
+            result = select([f"Packages/{package}/Tests/{package}APITests/Example.swift"])
+            self.assertEqual(result["packages"][0]["scheme"], package + "-Package")
 
     def test_plans_preserve_metadata_and_reject_missing_bundles(self):
         for path, target in [("Magnesium.xctestplan", "MagnesiumTests"),
@@ -88,10 +102,11 @@ class BuildTests(unittest.TestCase):
                    "runtime.iOS-26-10": [device("iPhone 17 Pro", "other"), device("iPhone 17", "latest")]}
         self.assertEqual(simulator(devices), "latest")
 
-    def test_only_aggregate_action_timings(self):
-        log = {"title": "Install app private", "duration": 2.5, "subsections": [
-            {"title": "Launch app private", "duration": 5}, {"title": "unrelated", "duration": 8}]}
-        self.assertEqual(list(timings(log)), [("install", 2.5), ("launch", 5)])
+    def test_activity_windows_exclude_filenames_and_single_events(self):
+        spans = {}
+        for name, elapsed in [("App", 1), ("Other", 3), ("App", 6)]:
+            xcode_ci.record_activity(spans, f"SwiftCompile normal arm64 private.swift (in target '{name}' from project 'Demo')", elapsed)
+        self.assertEqual(list(xcode_ci.activity_windows(spans)), [("App", 5)])
 
     def test_passing_sibling_cannot_mask_missing_or_skipped_selector(self):
         tree = {"testNodes": [{"nodeType": "Unit test bundle", "name": "ExampleTests", "children": [

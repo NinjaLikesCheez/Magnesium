@@ -36,20 +36,17 @@ def simulator(devices):
     return max(candidates)[1]
 
 
-def timings(node):
-    if isinstance(node, dict):
-        title = str(node.get("title", "")).lower()
-        duration = node.get("duration")
-        if isinstance(duration, (int, float)):
-            for phase in ("boot", "install", "launch", "attach", "test runner"):
-                if phase in title:
-                    yield phase, duration
-                    break
-        for child in node.values():
-            yield from timings(child)
-    elif isinstance(node, list):
-        for child in node:
-            yield from timings(child)
+def record_activity(spans, line, elapsed):
+    if line.startswith(("SwiftDriver ", "SwiftCompile normal ", "SwiftEmitModule ", "Ld ")):
+        match = re.search(r"\(in target '([\w.-]+)' from project ", line)
+        if match:
+            spans.setdefault(match[1], [elapsed, elapsed])[1] = elapsed
+
+
+def activity_windows(spans):
+    for name, (start, end) in spans.items():
+        if end > start:
+            yield name, round(end - start, 2)
 
 
 def verify_selection(tree, flags):
@@ -97,35 +94,30 @@ def target_times(node):
             yield from target_times(child)
 
 
-def build_profile(command, result):
+def build_profile(command, result, spans):
     log = subprocess.run(command + ["log", "--type", "build", "--path", result], capture_output=True)
     try:
         targets = sorted(target_times(json.loads(log.stdout)), key=lambda row: -row[1])
     except ValueError:
         targets = []
+    label = "Target elapsed seconds"
     if not targets:
-        print("::warning::No build target sections available from xcresult")
+        label = "First-to-last build log events in seconds (not CPU time)"
+        targets = sorted(activity_windows(spans), key=lambda row: -row[1])
+    if not targets:
+        print("::warning::No target activity available")
         return
-    print("Target elapsed seconds (overlapping):", targets)
+    print(label, "(overlapping):", targets[:20])
     if os.getenv("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
-            print("### Slowest targets (overlapping)\n\nTarget | Seconds\n---|---:", file=out)
+            print(f"### {label} (overlapping)\n\nTarget | Seconds\n---|---:", file=out)
             for name, duration in targets[:20]:
                 print(f"{name} | {duration}", file=out)
 
 
-def diagnose(result, flags, status):
+def diagnose(result, flags, status, spans):
     command = ["xcrun", "xcresulttool", "get"]
-    build_profile(command, result)
-    log = subprocess.run(command + ["log", "--type", "action", "--path", result], capture_output=True)
-    if log.returncode:
-        print(f"::warning::Action log extraction failed (exit {log.returncode})")
-    else:
-        try:
-            phases = list(timings(json.loads(log.stdout)))
-            print("Longest recorded action phases (seconds):", sorted(phases, key=lambda x: -x[1])[:12])
-        except ValueError:
-            print("::warning::Action log was not JSON")
+    build_profile(command, result, spans)
     if status:
         raise SystemExit(status)
     summary = json.loads(subprocess.check_output(command + ["test-results", "summary", "--path", result]))
@@ -143,9 +135,11 @@ def run(device, flags, result, pool):
                "COMPILER_INDEX_STORE_ENABLE=NO", "COMPILATION_CACHE_ENABLE_CACHING=YES",
                "COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES", "CODE_SIGNING_ALLOWED=NO",
                "CODE_SIGNING_REQUIRED=NO"]
+    if "-project" not in sys.argv and Path("Package.resolved").is_file():
+        command.append("-onlyUsePackageVersionsFromResolvedFile")
     compiles = syntax = 0
     boot = None
-    summary = None
+    spans = {}
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace") as proc:
         for line in proc.stdout:
             print(line, end="")
@@ -153,21 +147,15 @@ def run(device, flags, result, pool):
             if boot is None and line.startswith(("Resolve Package Graph", "ComputeTargetDependencyGraph")):
                 print(f"Starting simulator after {time.monotonic() - start:.1f}s", flush=True)
                 boot = pool.submit(wait_for_boot, device)
-            if "cacheable tasks" in line:
-                summary = re.search(r"(\d+) hits / (\d+) cacheable tasks", line)
+            record_activity(spans, line, time.monotonic() - start)
             if line.startswith("SwiftCompile normal "):
                 compiles += 1
                 syntax += "from project 'swift-syntax'" in line
-            if any(marker in line for marker in ("Test run started.", "Test run with ", "Target dependency graph",
-                                                  "IDETestOperationsObserverDebug", "Build Timing Summary")):
-                print(f"CI elapsed: {time.monotonic() - start:.1f}s", flush=True)
         status = proc.wait()
     print(f"SwiftCompile lines={compiles}; SwiftSyntax source compile lines={syntax}")
-    if summary:
-        print(f"Xcode cacheable tasks: {summary[1]} hits out of {summary[2]}")
     if boot is not None:
         boot.result()
-    diagnose(result, flags, status)
+    diagnose(result, flags, status, spans)
 
 
 def wait_for_boot(device):

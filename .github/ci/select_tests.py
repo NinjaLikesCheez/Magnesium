@@ -1,6 +1,7 @@
 """Select Xcode test targets for a PR, or the full CI suite without a base SHA."""
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
@@ -160,19 +161,27 @@ SYNTAX_LOCKS = {"config/Package.resolved", "Packages/Torrent/Package.resolved", 
 
 
 def syntax_upgrade(paths, base):
-    # Only this coordinated, reviewed compiler-support change can bypass shared-lock fallback.
+    # Compiler-only dependency: exercise each workspace, not every runtime feature.
     if not base or not SYNTAX_LOCKS.issubset(paths or ()):
         return False
     try:
+        transitions = set()
         for path in SYNTAX_LOCKS:
             old = json.loads(subprocess.check_output(["git", "show", f"{base}:{path}"], text=True))
-            pin, = [pin for pin in old["pins"] if pin["identity"] == "swift-syntax"]
-            if pin["state"] != {"version": "601.0.1", "revision": "f99ae8aa18f0cf0d53481901f88a0991dc3bd4a2"}:
+            new = json.loads((ROOT / path).read_text())
+            states = []
+            for lock in (old, new):
+                pin, = [p for p in lock["pins"] if p["identity"] == "swift-syntax"]
+                state = pin.pop("state")
+                if (pin["location"] != "https://github.com/swiftlang/swift-syntax" or
+                        set(state) != {"version", "revision"} or not re.fullmatch(r"[0-9a-f]{40}", state["revision"]) or
+                        not re.fullmatch(r"\d+\.\d+\.\d+", state["version"])):
+                    return False
+                states.append((tuple(map(int, state["version"].split("."))), state["revision"]))
+            if old != new or states[0][0] >= states[1][0] or states[0][1] == states[1][1]:
                 return False
-            pin["state"] = {"version": "602.0.0", "revision": "4799286537280063c85a32f09884cfbca301b1a1"}
-            if old != json.loads((ROOT / path).read_text()):
-                return False
-        return True
+            transitions.add(tuple(states))
+        return len(transitions) == 1
     except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError):
         return False
 
@@ -210,11 +219,25 @@ def select(paths, base=None, head="HEAD"):
     needs_wiring = False
     syntax_only = head == "HEAD" and syntax_upgrade(paths, base)
     moved = moved_tests(paths, base) if head == "HEAD" else set()
+    if moved:
+        # A relocated declaration may still be referenced by another host file.
+        # Compile the original bundle as well as running the destination tests.
+        host.update(WIRING)
+    index = None
     if syntax_only:
         host.update(WIRING)
-        precise.update({"TorrentPreferencesTests/TorrentPreferencesTests/sortOptionStorageAndRetrievalWorksCorrectly()",
-                        "SonarrUITests/stableCatalogKey()"})
-    index = None
+        standalone.update({"Torrent", "Sonarr"})
+        checks.add("sonarr-platforms")
+        tests.add("TorrentPreferences")
+        try:
+            index = tagged(ROOT) if tagged else {}
+        except (OSError, ValueError):
+            index = {}
+        consumers = {item for item in index.get("sonarrSchedule", ()) if item.startswith("SonarrUITests/")}
+        if consumers:
+            precise.update(consumers)
+        else:
+            tests.add("SonarrUI")
     refine = (tagged is not None and base and head == "HEAD" and not full and not any(
         p.endswith(("Package.swift", ".xctestplan", "project.yml")) for p in paths or ()))
     for path in paths or ():
@@ -305,7 +328,7 @@ def select(paths, base=None, head="HEAD"):
         app.update(name for name in precise if name.startswith("MagnesiumTests/"))
     focused_modules = {name.split("/")[0][:-5] for name in precise}
     smoke = None
-    if "package-tests" in checks:
+    if "package-tests" in checks and not standalone:
         # Exercise the isolated Common test path if already selected, rather than
         # provisioning a second copy of shared code in the host for this smoke.
         smoke = ("Common" if "Common" in tests and not full and not sources else
@@ -326,10 +349,7 @@ def select(paths, base=None, head="HEAD"):
             app.update(targets)
         else:
             scheme = package if modules == {package} else f"{package}-Package"
-            # Single-product SwiftPM schemes avoid unrelated sibling products.
-            # Torrent uses its own explicit plan; graph/lock edits retain the package scheme.
-            if package in {"Common", "Radarr", "Sonarr"} and len(bundles) == 1 and package not in standalone:
-                scheme = next(iter(bundles)).removesuffix("Tests")
+            # Library schemes can lack a test action. Filter the package scheme instead.
             packages.append({"package": package, "scheme": scheme, "flags": flags(targets)})
     return {
         "packages": packages,

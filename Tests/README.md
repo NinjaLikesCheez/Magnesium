@@ -19,19 +19,9 @@ Use Python 3.12+ in a virtual environment and Ruby (standard YAML library). From
 
 ### Swift Testing categories
 
-A change inside an existing zero-argument `@Test` can select that test alone. For production code,
-[impact.py](../.github/ci/impact.py) maps reviewed feature files and method bodies to Swift Testing tags.
-Define the same `@Tag` on `Testing.Tag` in each consuming test target and attach `.tags(.featureName)` to
-an entire suite (including parameterized cases) or a zero-argument test. Multiple tags may share a `.tags(...)`
-trait. Tag the enclosing suite for parameterized tests: a directly tagged parameterized method disables
-narrowing for its category. Keep replay inputs in synthetic fixtures, not exact strings from live sources.
-The Linux selector reads these
-attributes and emits ordinary `-only-testing:` identifiers. It does not build a Swift dependency graph.
-
-When adding consumers, update their tags, required targets and selector regressions together. Avoid mapping
-shared files. A helper, signature, unsupported test shape, missing required target or unrecognized boundary
-keeps the existing target-level selection. A broader target always covers narrower filters in a mixed diff.
-Use a manual workflow dispatch for full coverage.
+Map only reviewed feature boundaries in [impact.py](../.github/ci/impact.py). Define the same `@Tag` in
+each consuming target. Apply `.tags(.featureName)` to zero-argument tests or suites; for parameterized
+tests, tag the enclosing suite. Update required targets and synthetic replay fixtures together.
 
 When adding an integration, update [the selector](../.github/ci/select_tests.py) and the app test plan together.
 Add regression cases for its package sources, shared dependencies and hosted tests. Verify that unrelated suites
@@ -39,28 +29,11 @@ are absent and that non-registration changes to shared configuration still selec
 
 ### CI build scope and timing
 
-Run formatter-only checks from `Packages/Common` with `-scheme Common -only-testing:CommonTests/FormattersTests`.
-The suite uses Common and Foundation, not the app, its catalog, or feature products. Keep UIKit host journeys
-and the live catalog check in the app. A moved test must retain its assertions and run in its destination.
-
-Only the coordinated SwiftSyntax 601.0.1 → 602.0.0 pin change is recognized as a compiler-support migration.
-The app compiles the macro consumers; focused tests exercise the catalog, preferences and Sonarr. Other shared
-lockfile changes retain full selection. Check for MacroSupport in the build log and compare SwiftSyntax source
-compile lines. A matching download alone does not prove that the build used it.
-
-CI starts the simulator during package resolution instead of before Xcode initialization. Compare elapsed times
-from Xcode startup to graph creation and first test against the same job type. The build summary lists inclusive
-target durations; overlapping targets cannot be added to estimate wall time. Use Xcode's cacheable-task total,
-not the number of repeated diagnostic lines. Keep raw logs and simulator data off published artifacts.
-
-Torrent internals and list edits run in the package with downstream consumers. Module registration,
-resources, preferences and app changes retain hosted coverage. Single-product checks use the product
-scheme where available. The runner temporarily filters the app or Torrent test plan to selected bundles,
-keeps required product dependencies and restores the original plan. It preboots one iPhone simulator.
-
-Compare the actual target graph, boot elapsed time, compiler hit/miss remarks and test-run timestamps
-in the job log. A restored Actions cache is not proof of compiler reuse. Do not upload raw result bundles
-or simulator logs. Never count zero passing tests as evidence of a successful selection.
+Use the package scheme, not a library scheme without a test action. For formatters, run from
+`Packages/Common` with `-scheme Common-Package -only-testing:CommonTests/FormattersTests`.
+When moving tests, compile the original host and run the destination tests. Verify changed package locks
+in their own workspaces. Compare Xcode's cacheable-task total and target timings on equivalent jobs;
+overlapping times aren't additive. Keep raw result bundles and simulator logs private.
 
 ## Run a focused test
 
