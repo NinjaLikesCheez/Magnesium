@@ -59,19 +59,17 @@ extension ModuleDefinition {
 
 private struct SonarrModule: MagnesiumFeatureModule {
 	let session: Session
+
+	func mediaDestination(for reference: MediaReference, name: String) -> AnyView? {
+		guard let lookup = EpisodeLookup(reference) else { return nil }
+		return AnyView(LinkedEpisode(session: session, name: name, lookup: lookup).id(reference))
+	}
+
 	func root(name: String, menu: AnyView) -> some View {
 		Group {
 			if let library = session.library, let schedule = session.schedule {
 				AccessGate(library: library, schedule: schedule, name: name, menu: menu)
-					.alert(
-						"Monitoring",
-						isPresented: Binding(
-							get: { library.monitorMessage != nil }, set: { if !$0 { library.monitorMessage = nil } })
-					) {
-						Button("OK") { library.monitorMessage = nil }
-					} message: {
-						Text(library.monitorMessage ?? "")
-					}
+					.monitoringAlert(library)
 			} else {
 				ModuleStack(menu: menu) {
 					Group {
@@ -101,5 +99,19 @@ private struct ConnectionSettings: View {
 			session.reconnect()
 			dismiss()
 		}.task { session.restore() }
+	}
+}
+
+extension View {
+	func monitoringAlert(_ library: Library) -> some View {
+		alert(
+			"Monitoring",
+			isPresented: Binding(
+				get: { library.monitorMessage != nil }, set: { if !$0 { library.monitorMessage = nil } })
+		) {
+			Button("OK") { library.monitorMessage = nil }
+		} message: {
+			Text(library.monitorMessage ?? "")
+		}
 	}
 }
